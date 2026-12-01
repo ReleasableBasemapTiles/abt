@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Start the changelog workflow when a release is published
 - Drop dead lifecycle subclasses from the road tile filter
 
+### Fixed
+
+- Correct the "Rocky Mountains" spelling in physical_labels
+
 ## [2.2.1] - 2026-11-19
 
 ### Changed
