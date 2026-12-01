@@ -213,7 +213,7 @@ flowchart LR
     export_park_polygon["export.park_polygon"]
     script_010_park --> export_park_polygon
     script_029_physical_labels["Physical Labels<br/>(029_physical_labels.sql)"]
-    aux_data_ne_physical_centerlines -->|"static — see carto_sql/static_data/"| script_029_physical_labels
+    aux_data_ne_physical_centerlines -->|"static — static_data/ne_physical_centerlines.fgb.zip"| script_029_physical_labels
     export_physical_labels["export.physical_labels"]
     script_029_physical_labels --> export_physical_labels
 ```
@@ -225,7 +225,7 @@ flowchart LR
 | `export.landcover_label` | `009_land_cover.sql` | `osm.osm_landcover_polygon` | `landcover.preprocessed`<br/>`landcover.leveled`<br/>`landcover.z13_source`<br/>`landcover.z4_simplified`<br/>`landcover.dissolve_src` | point | 4–13 | Yes |
 | `export.landcover_small_polygon` | `009a_land_cover_small.sql` | `aux_data.overture_land_cover` | `landcover.small_leveled`<br/>`landcover.small_src`<br/>`landcover.small_urban` | polygon | 0–9 | Yes |
 | `export.park_polygon` | `010_park.sql` | `osm.osm_park_polygon`<br/>`osm.osm_landuse_polygon` | — | polygon | 9–13 | Yes |
-| `export.physical_labels` | `029_physical_labels.sql` | `aux_data.ne_physical_centerlines` (static — see carto_sql/static_data/) | — | linestring | 3–13 | Yes |
+| `export.physical_labels` | `029_physical_labels.sql` | `aux_data.ne_physical_centerlines` (static — static_data/ne_physical_centerlines.fgb.zip) | — | linestring | 3–13 | Yes |
 
 ## Boundaries & places
 

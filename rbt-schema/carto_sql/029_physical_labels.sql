@@ -1,7 +1,7 @@
 -- =============================================================================
 -- LAYER: Physical Labels
 -- Schema:  export
--- Sources: aux_data.ne_physical_centerlines  (static — see carto_sql/static_data/)
+-- Sources: aux_data.ne_physical_centerlines  (static — static_data/ne_physical_centerlines.fgb.zip)
 -- =============================================================================
 
 
@@ -13,7 +13,8 @@ BEGIN;
 DROP MATERIALIZED VIEW IF EXISTS export.physical_labels CASCADE;
 CREATE MATERIALIZED VIEW export.physical_labels AS
 SELECT
-    COALESCE(NULLIF(name_en, ''), NULLIF(name, ''))     AS name,
+    -- the bundled file's name_en has "Rocky Moutains"; fixed here until the file is rebuilt
+    replace(COALESCE(NULLIF(name_en, ''), NULLIF(name, '')), 'Moutains', 'Mountains') AS name,
     NULLIF(featurecla, '')                              AS featurecla,
     scalerank,
     min_label,
