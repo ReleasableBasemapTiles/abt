@@ -1,7 +1,7 @@
 -- =============================================================================
 -- LAYER: Bathymetry
 -- Schema:        export
--- Intermediates: water.bathymetry_depth
+-- Intermediates: water.bathymetry_depth, water.bathymetry_small
 -- Sources:       aux_data.ne_10m_bathymetry_k_200
 --                aux_data.ne_10m_bathymetry_j_1000
 --                aux_data.ne_10m_bathymetry_i_2000
@@ -83,6 +83,107 @@ COMMIT;
 
 
 -- -----------------------------------------------------------------------------
+-- water.bathymetry_small — generalized depth bands for z0–z3
+--
+-- Tiled from the full 1:10m polygons, the z0 tile held 537k bathymetry
+-- vertices in 20k features (1.5 MB of its 2.6 MB), 58–72% of every z0–z3
+-- tile's vertices: tippecanoe simplifies each feature, but keeps the
+-- thousands of small islands and the ST_Subdivide seams. That was slow to
+-- draw on mobile. So z0–z3 get their own level each, built before tiling:
+--
+--   1. Each depth's polygons smaller than min_px pixels across at that zoom,
+--      (min_px * ZRes(z))² in Web Mercator area, are dropped, measured on the
+--      outer ring, and holes under the same size are filled.
+--   2. What's left is simplified to tolerance_px pixels.
+--   3. Each depth is clipped to the generalized depth above it, shallowest
+--      first, so the depths stay nested after simplifying.
+--   4. The bands are cut from those nested depths as for the full layer, so
+--      they still don't overlap and leave no gaps between them.
+--
+-- Dropping a polygon can't open a hole: a deeper polygon lies inside a hole
+-- of the shallower one, so if the hole is too small to keep, the polygon in
+-- it is too. Not subdivided: at these zooms a band is a few thousand
+-- vertices, and the subdivide seams were part of the problem.
+--
+-- ZRes is for 256 px tiles, as in 009a: on RBT's 512 px tiles min_px 3 is
+-- about 6 screen pixels and tolerance_px 1 about 2. Web Mercator stops at ±85.0511°, so the depths are
+-- clipped there before they're projected.
+-- -----------------------------------------------------------------------------
+
+BEGIN;
+DROP TABLE IF EXISTS water.bathymetry_small CASCADE;
+CREATE TABLE water.bathymetry_small AS
+WITH RECURSIVE settings AS (
+    SELECT 3.0::double precision AS min_px,        -- drop polygons and fill holes smaller than this
+           1.0::double precision AS tolerance_px   -- simplify to this
+),
+levels AS (
+    SELECT z,
+           s.tolerance_px * ZRes(z)                                 AS tolerance,
+           power(s.min_px * ZRes(z), 2)                             AS min_area
+    FROM generate_series(0, 3) AS z, settings s
+),
+-- shallowest first; depth_max comes from the full set, so a band keeps its
+-- range when the deeper depth is dropped at a level
+depths AS (
+    SELECT
+        depth,
+        lead(depth) OVER (ORDER BY depth)                           AS depth_max,
+        row_number() OVER (ORDER BY depth)                          AS rn,
+        ST_Transform(ST_CollectionExtract(ST_Intersection(geometry,
+            ST_MakeEnvelope(-180, -85.0511, 180, 85.0511, 4326)), 3), 3857) AS geometry
+    FROM water.bathymetry_depth
+),
+polygons AS (
+    SELECT
+        l.z, l.tolerance, d.rn, d.depth, d.depth_max,
+        ST_MakePolygon(
+            ST_ExteriorRing(p.geom),
+            ARRAY(
+                SELECT ST_ExteriorRing(r.geom)
+                FROM ST_DumpRings(p.geom) r
+                WHERE r.path[1] > 0
+                  AND ST_Area(r.geom) >= l.min_area
+            )
+        )                                                           AS geometry
+    FROM depths d
+    CROSS JOIN levels l
+    CROSS JOIN LATERAL ST_Dump(d.geometry) p
+    WHERE ST_Area(ST_MakePolygon(ST_ExteriorRing(p.geom))) >= l.min_area
+),
+-- unioned first: a filled hole can cover another polygon of the same depth
+simplified AS (
+    SELECT
+        z, rn, depth, depth_max,
+        ST_CollectionExtract(ST_MakeValid(
+            ST_SimplifyPreserveTopology(ST_Union(geometry), max(tolerance)),
+            'method=structure'), 3)                                 AS geometry
+    FROM polygons
+    GROUP BY z, rn, depth, depth_max
+),
+nested AS (
+    SELECT z, rn, depth, depth_max, geometry
+    FROM simplified
+    WHERE rn = 1
+    UNION ALL
+    SELECT s.z, s.rn, s.depth, s.depth_max,
+           ST_CollectionExtract(ST_Intersection(s.geometry, n.geometry), 3)
+    FROM nested n
+    JOIN simplified s ON s.z = n.z AND s.rn = n.rn + 1
+)
+SELECT
+    n.z                                                             AS z_level,
+    n.depth,
+    n.depth_max,
+    ST_CollectionExtract(CASE WHEN d.geometry IS NULL THEN n.geometry
+                              ELSE ST_Difference(n.geometry, d.geometry)
+                         END, 3)                                    AS geometry
+FROM nested n
+LEFT JOIN nested d ON d.z = n.z AND d.rn = n.rn + 1;
+COMMIT;
+
+
+-- -----------------------------------------------------------------------------
 -- export.bathymetry_polygon — non-overlapping depth bands
 --
 -- Each band is its depth's polygon minus the next deeper one, so a style
@@ -91,6 +192,10 @@ COMMIT;
 -- reorders features). depth_max is NULL for the deepest band (10000 m).
 -- Subdivided to ≤1024 vertices like ocean_polygon: the 3000–5000 m bands are
 -- single multipolygons of ~900k vertices each.
+--
+-- z_level picks the rows each zoom tiles (the filter in
+-- export/bathymetry_polygon.json): 0–3 are water.bathymetry_small's levels,
+-- 4 is these full bands, tiled at z4–z8.
 -- -----------------------------------------------------------------------------
 
 BEGIN;
@@ -115,11 +220,24 @@ WITH bands AS (
 SELECT
     b.depth::int                                                    AS depth,
     b.depth_max::int                                                AS depth_max,
+    4                                                               AS z_level,
     p.geom::geometry(Polygon, 4326)                                 AS geometry
 FROM bands b,
 LATERAL ST_Subdivide(ST_CollectionExtract(ST_MakeValid(b.geometry), 3), 1024) AS sub(geom),
 LATERAL ST_Dump(sub.geom) AS p
+WHERE NOT ST_IsEmpty(p.geom)
+
+UNION ALL
+
+SELECT
+    s.depth::int                                                    AS depth,
+    s.depth_max::int                                                AS depth_max,
+    s.z_level,
+    ST_Transform(p.geom, 4326)::geometry(Polygon, 4326)             AS geometry
+FROM water.bathymetry_small s,
+LATERAL ST_Dump(s.geometry) AS p
 WHERE NOT ST_IsEmpty(p.geom);
 
 CREATE INDEX idx_bathymetry_polygon_geometry ON export.bathymetry_polygon USING gist (geometry);
+CREATE INDEX idx_bathymetry_polygon_z_level  ON export.bathymetry_polygon USING btree (z_level);
 COMMIT;
