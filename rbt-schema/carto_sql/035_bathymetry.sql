@@ -83,13 +83,14 @@ COMMIT;
 
 
 -- -----------------------------------------------------------------------------
--- water.bathymetry_small — generalized depth bands for z0–z3
+-- water.bathymetry_small — generalized depth bands for z0–z4
 --
 -- Tiled from the full 1:10m polygons, the z0 tile held 537k bathymetry
--- vertices in 20k features (1.5 MB of its 2.6 MB), 58–72% of every z0–z3
+-- vertices in 20k features (1.5 MB of its 2.6 MB), 54–72% of every z0–z4
 -- tile's vertices: tippecanoe simplifies each feature, but keeps the
 -- thousands of small islands and the ST_Subdivide seams. That was slow to
--- draw on mobile. So z0–z3 get their own level each, built before tiling:
+-- draw on mobile. At z5 the share falls to 31%, and at z6 to 10%, so only
+-- z0–z4 get their own level each, built before tiling:
 --
 --   1. Each depth's polygons smaller than min_px pixels across at that zoom,
 --      (min_px * ZRes(z))² in Web Mercator area, are dropped, measured on the
@@ -121,7 +122,7 @@ levels AS (
     SELECT z,
            s.tolerance_px * ZRes(z)                                 AS tolerance,
            power(s.min_px * ZRes(z), 2)                             AS min_area
-    FROM generate_series(0, 3) AS z, settings s
+    FROM generate_series(0, 4) AS z, settings s
 ),
 -- shallowest first; depth_max comes from the full set, so a band keeps its
 -- range when the deeper depth is dropped at a level
@@ -194,8 +195,8 @@ COMMIT;
 -- single multipolygons of ~900k vertices each.
 --
 -- z_level picks the rows each zoom tiles (the filter in
--- export/bathymetry_polygon.json): 0–3 are water.bathymetry_small's levels,
--- 4 is these full bands, tiled at z4–z8.
+-- export/bathymetry_polygon.json): 0–4 are water.bathymetry_small's levels,
+-- 5 is these full bands, tiled at z5–z8.
 -- -----------------------------------------------------------------------------
 
 BEGIN;
@@ -220,7 +221,7 @@ WITH bands AS (
 SELECT
     b.depth::int                                                    AS depth,
     b.depth_max::int                                                AS depth_max,
-    4                                                               AS z_level,
+    5                                                               AS z_level,
     p.geom::geometry(Polygon, 4326)                                 AS geometry
 FROM bands b,
 LATERAL ST_Subdivide(ST_CollectionExtract(ST_MakeValid(b.geometry), 3), 1024) AS sub(geom),

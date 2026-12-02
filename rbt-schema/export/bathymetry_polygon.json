@@ -1,11 +1,11 @@
 {
     "layer_id": "bathymetry_polygon",
-    "description": "Ocean depth bands from Natural Earth 1:10m bathymetry, 200 m to below 10000 m. The bands don't overlap; the 0–200 m shelf is left to ocean_polygon. z0–z3 use generalized bands, z4–z8 the full ones.",
+    "description": "Ocean depth bands from Natural Earth 1:10m bathymetry, 200 m to below 10000 m. The bands don't overlap; the 0–200 m shelf is left to ocean_polygon. z0–z4 use generalized bands, z5–z8 the full ones.",
     "geometry_type": "polygon",
     "attributes": [
         {"name": "depth",     "type": "int", "description": "Top of the band in metres below sea level: 200, 1000, 2000, … 10000"},
         {"name": "depth_max", "type": "int", "description": "Bottom of the band in metres below sea level; null for the deepest (10000 m) band"},
-        {"name": "z_level",   "type": "int", "description": "Zoom level this generalization is for: 0–3, or 4 for the full bands shown at z4–z8"}
+        {"name": "z_level",   "type": "int", "description": "Zoom level this generalization is for: 0–4, or 5 for the full bands shown at z5–z8"}
     ],
     "source_attribution": "Natural Earth",
     "tippecanoe_options": {
@@ -19,7 +19,8 @@
                 ["all", ["==", "$zoom", 1], ["==", "z_level", 1]],
                 ["all", ["==", "$zoom", 2], ["==", "z_level", 2]],
                 ["all", ["==", "$zoom", 3], ["==", "z_level", 3]],
-                ["all", [">=", "$zoom", 4], ["==", "z_level", 4]]
+                ["all", ["==", "$zoom", 4], ["==", "z_level", 4]],
+                ["all", [">=", "$zoom", 5], ["==", "z_level", 5]]
             ]
         }
     },
