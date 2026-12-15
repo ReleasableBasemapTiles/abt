@@ -16,7 +16,7 @@ the same dict `bundler` writes into the final `.mbtiles`.
 
 | Source | Origin | Format | Layers loaded |
 |---|---|---|---|
-| `disdi` | [https://www.acq.osd.mil/eie/imr/rpid/disdi/Downloads/installations_ranges.zip](https://www.acq.osd.mil/eie/imr/rpid/disdi/Downloads/installations_ranges.zip) | gdb | `aux_data.MirtaLocations`, `aux_data.MirtaLocations_A` |
+| `disdi` | [https://www.acq.osd.mil/eie/imr/rpid/disdi/Downloads/installations_ranges.zip](https://www.acq.osd.mil/eie/imr/rpid/disdi/Downloads/installations_ranges.zip) | gdb | `aux_data.MirtaLocations_A` |
 | `dos_lsib` | [https://data.geodata.state.gov/LSIB.gpkg](https://data.geodata.state.gov/LSIB.gpkg) | gpkg | `aux_data.dos_lsib` |
 | `fieldmaps_adm0_lines` | [https://data.fieldmaps.io/adm0/osm/all/adm0_lines.gpkg.zip](https://data.fieldmaps.io/adm0/osm/all/adm0_lines.gpkg.zip) | gpkg | `aux_data.fieldmaps_adm0_lines` |
 | `fieldmaps_adm0_points` | [https://data.fieldmaps.io/adm0/osm/all/adm0_points.gpkg.zip](https://data.fieldmaps.io/adm0/osm/all/adm0_points.gpkg.zip) | gpkg | `aux_data.fieldmaps_adm0_points` |

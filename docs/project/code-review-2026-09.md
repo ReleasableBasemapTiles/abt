@@ -139,7 +139,7 @@ These need a decision rather than a fix, or change the output in ways the mainta
 ### Unused data
 
 - **imposm tables no script reads (10):** `aerialway_linestring`, `aeroway_point`, `barrier_linestring`, `barrier_point`, `building_relation`, `country_point`, `highway_point`, `mountain_linestring`, `mountain_point`, `state_point`.
-- **Aux tables no script reads (5):** `MirtaLocations` (the points; `023` uses the areas), `fieldmaps_adm1_polygons`, `fieldmaps_adm2_polygons`, `osm_coastlines`, `osm_ocean_simplified`.
+- **Aux tables no script reads (5):** `MirtaLocations` (the points; `023` uses the areas; no longer loaded since 2026-12, when the DISDI release renamed the layer), `fieldmaps_adm1_polygons`, `fieldmaps_adm2_polygons`, `osm_coastlines`, `osm_ocean_simplified`.
 - **Views built but not tiled:** `export.golf_course` and `export.sports_ground`, from `025`, have no `export/*.json`.
 - **The building import**, of which only `017` and `023` read a sliver.
 
