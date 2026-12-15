@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Start the changelog workflow when a release is published
 - Drop dead lifecycle subclasses from the road tile filter
+- Generalize bathymetry for z0-z4
 
 ### Fixed
 
