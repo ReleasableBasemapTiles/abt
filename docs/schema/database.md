@@ -140,6 +140,8 @@ flowchart LR
     aux_data_ne_10m_bathymetry_a_10000 --> script_035_bathymetry
     inter_water_bathymetry_depth["water.bathymetry_depth"]
     script_035_bathymetry --> inter_water_bathymetry_depth
+    inter_water_bathymetry_small["water.bathymetry_small"]
+    script_035_bathymetry --> inter_water_bathymetry_small
     export_bathymetry_polygon["export.bathymetry_polygon"]
     script_035_bathymetry --> export_bathymetry_polygon
 ```
@@ -152,7 +154,7 @@ flowchart LR
 | `export.water_line` | `005b_water_line.sql` | `osm.osm_waterway_relation`<br/>`osm.osm_waterway_linestring` | `water.waterway_relation_union` | linestring | 6–13 | Yes |
 | `export.hydrographic_label` | `006_geonames_hydrographic.sql` | `aux_data.nga_geonames_hydrographic` (global coverage minus US)<br/>`aux_data.usgs_domestic_names` (US coverage)<br/>`aux_data.ne_10m_geography_marine_polys` (curated major water bodies) | — | point | 0–13 | Yes |
 | `export.culvert_point` | `033_culvert.sql` | `osm.osm_water_point` | — | point | 9–13 | Yes |
-| `export.bathymetry_polygon` | `035_bathymetry.sql` | `aux_data.ne_10m_bathymetry_k_200`<br/>`aux_data.ne_10m_bathymetry_j_1000`<br/>`aux_data.ne_10m_bathymetry_i_2000`<br/>`aux_data.ne_10m_bathymetry_h_3000`<br/>`aux_data.ne_10m_bathymetry_g_4000`<br/>`aux_data.ne_10m_bathymetry_f_5000`<br/>`aux_data.ne_10m_bathymetry_e_6000`<br/>`aux_data.ne_10m_bathymetry_d_7000`<br/>`aux_data.ne_10m_bathymetry_c_8000`<br/>`aux_data.ne_10m_bathymetry_b_9000`<br/>`aux_data.ne_10m_bathymetry_a_10000` | `water.bathymetry_depth` | polygon | 0–8 | Yes |
+| `export.bathymetry_polygon` | `035_bathymetry.sql` | `aux_data.ne_10m_bathymetry_k_200`<br/>`aux_data.ne_10m_bathymetry_j_1000`<br/>`aux_data.ne_10m_bathymetry_i_2000`<br/>`aux_data.ne_10m_bathymetry_h_3000`<br/>`aux_data.ne_10m_bathymetry_g_4000`<br/>`aux_data.ne_10m_bathymetry_f_5000`<br/>`aux_data.ne_10m_bathymetry_e_6000`<br/>`aux_data.ne_10m_bathymetry_d_7000`<br/>`aux_data.ne_10m_bathymetry_c_8000`<br/>`aux_data.ne_10m_bathymetry_b_9000`<br/>`aux_data.ne_10m_bathymetry_a_10000` | `water.bathymetry_depth`<br/>`water.bathymetry_small` | polygon | 0–8 | Yes |
 
 ## Terrain, landcover & parks
 
