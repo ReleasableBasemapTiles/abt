@@ -5,6 +5,9 @@
 -- Sources:       osm.osm_city_point
 --                aux_data.nga_geonames_populated_places
 --                aux_data.ne_10m_populated_places
+--                osm.osm_island_polygon            (island labels)
+--                osm.osm_island_point              (island labels)
+--                aux_data.ne_10m_geography_regions_polys (island groups)
 --
 --
 -- METHODOLOGY (Data Sources in Priority Order):

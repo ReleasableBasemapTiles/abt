@@ -4,7 +4,6 @@
 -- Sources:       osm.osm_utility_point
 --                osm.osm_building_polygon
 --                aux_data.mirtalocations_a
---                osm.osm_builtup_area
 -- =============================================================================
 
 

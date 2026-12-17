@@ -4,6 +4,7 @@
 -- Sources: aux_data.nga_geonames_hydrographic       (global coverage minus US)
 --          aux_data.usgs_domestic_names             (US coverage)
 --          aux_data.ne_10m_geography_marine_polys   (curated major water bodies)
+--          aux_data.ne_10m_lakes                    (curated lakes)
 -- =============================================================================
 
 

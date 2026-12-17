@@ -21,6 +21,10 @@ run time until hours into a build, or ever:
   in the prefix, or earlier in the same group. Otherwise the reader races
   the creator and fails, or reads the previous run's table, depending on
   which group gets a connection first.
+- A layer script's `-- Sources:` header must list exactly the osm.* and
+  aux_data.* tables its SQL reads. docs/schema/database.md is generated from
+  the headers, so a table missing from one is missing from the lineage page,
+  and a table that is no longer read stays on it.
 - The lifecycle helpers in 001_set_schema.sql run once per row of the road,
   rail, power and runway tables, hundreds of millions of times on the planet.
   PostgreSQL inlines a SQL function into the calling query only when its body
@@ -28,6 +32,7 @@ run time until hours into a build, or ever:
   function through the executor for every row and reports nothing.
 """
 
+import importlib.util
 import json
 import re
 import sys
@@ -62,6 +67,8 @@ CREATES_OBJECT = re.compile(
     r"(?:IF\s+NOT\s+EXISTS\s+)?(\w+\.\w+)",
     re.IGNORECASE,
 )
+# A table that `import` loads: imposm writes osm.*, ogr2ogr writes aux_data.*.
+SOURCE_TABLE = re.compile(r"\b((?:osm|aux_data)\.[a-z_][a-z_0-9]*)\b", re.IGNORECASE)
 # A LANGUAGE SQL function written the way 001_set_schema.sql writes them:
 # the options between RETURNS and AS, then a $func$-quoted body.
 SQL_FUNCTION = re.compile(
@@ -190,6 +197,33 @@ def test_scripts_read_only_objects_the_plan_creates_first(plan):
         "a script reads an object that a script in another group creates; put the reader after the "
         f"creator in one group, or create the object in a prefix script: {problems}"
     )
+
+
+def db_schema_hook():
+    """docs/_hooks/gen_db_schema.py, whose header parser decides what the
+    lineage page shows. Using it here keeps this check and the page in step."""
+    spec = importlib.util.spec_from_file_location("gen_db_schema", REPO_DIR / "docs" / "_hooks" / "gen_db_schema.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
+def test_sources_headers_list_exactly_the_tables_each_script_reads(plan):
+    hook = db_schema_hook()
+    intermediates = hook._build_intermediate_token_re(plan.custom_schemas)
+    wrong = {}
+    for sql in carto_sql_scripts():
+        header = hook._parse_script(sql, intermediates)
+        if header is None:  # 000, 001 and 099 build no layer and have no LAYER header
+            continue
+        listed = {table for table, _annotation in header["sources"]}
+        code = sql_code(sql)
+        # 027 creates two aux_data lookup tables of its own; those aren't sources.
+        own = {name.lower() for name in CREATES_OBJECT.findall(code)}
+        read = {name.lower() for name in SOURCE_TABLE.findall(code)} - own
+        if listed != read:
+            wrong[sql.name] = {"listed, not read": sorted(listed - read), "read, not listed": sorted(read - listed)}
+    assert not wrong, f"-- Sources: headers that disagree with the SQL below them: {wrong}"
 
 
 def why_not_inlinable(options: str, body: str) -> list[str]:

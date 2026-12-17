@@ -3,7 +3,9 @@
 -- Schema:        export
 -- Intermediates: transportation.usa_boundary
 -- Sources:       osm.osm_highway_linestring
---                aux_data.fieldmaps_adm0_polygon
+--                osm.osm_highway_relation          (US route networks)
+--                osm.osm_highway_polygon           (road_polygon)
+--                aux_data.ne_10m_admin_0_countries (USA boundary)
 -- =============================================================================
 
 
