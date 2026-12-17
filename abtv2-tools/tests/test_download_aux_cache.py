@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from abt.download.aux_cache import AuxCache, read_source, source_path, write_source
+from abt.download.aux_cache import AuxCache, AuxCacheMiss, CachedCopy, read_source, source_path, write_source
 from abt.publish import Destination
 from publish_fakes import BUCKET, FakeS3
 
@@ -118,6 +118,84 @@ def test_every_request_is_marked_requester_pays(tmp_path):
     calls = dict(client.calls)
     assert calls["list_objects_v2"]["RequestPayer"] == "requester"
     assert calls["upload_file"]["ExtraArgs"]["RequestPayer"] == "requester"
+
+
+# --- fetch --------------------------------------------------------------------
+
+def test_newest_with_is_the_newest_snapshot_that_holds_the_file():
+    cache, _ = make_cache({
+        "aux-cache/2026-11-16.9/lsib.zip": b"x",
+        "aux-cache/2026-11-16.10/lsib.zip": b"x",
+        "aux-cache/2026-12-16.0/dams.gpkg": b"x",       # newer, but lsib.zip isn't in it
+    })
+    # By date, then by build counter as a number: .10 is newer than .9.
+    assert cache.newest_with("lsib.zip") == "2026-11-16.10"
+    assert cache.newest_with("dams.gpkg") == "2026-12-16.0"
+    assert cache.newest_with("roads.zip") is None
+
+
+def test_fetch_brings_the_file_from_the_newest_snapshot_that_holds_it(tmp_path):
+    cache, client = make_cache({
+        "aux-cache/2026-10-16.0/lsib.zip": b"october",
+        "aux-cache/2026-11-16.0/lsib.zip": b"november",
+        "aux-cache/2026-12-16.0/dams.gpkg": b"dams",
+    })
+    client.metadata["aux-cache/2026-11-16.0/lsib.zip"] = {
+        "source-url": "https://example.com/lsib.zip", "fetched-at": "2026-11-16T03:00:00Z",
+    }
+    path = tmp_path / "lsib.zip"
+    copy = cache.fetch("lsib.zip", path)
+    assert path.read_bytes() == b"november"
+    assert copy == CachedCopy(snapshot="2026-11-16.0", fetched_at="2026-11-16T03:00:00Z", origin_snapshot="2026-11-16.0")
+    assert [p.name for p in tmp_path.iterdir()] == ["lsib.zip"]
+
+
+def test_a_copy_carried_from_an_earlier_snapshot_says_which(tmp_path):
+    # November's run found the source down too and carried October's copy
+    # forward: the bytes are October's however many snapshots repeat them.
+    cache, client = make_cache({"aux-cache/2026-11-16.0/lsib.zip": b"october"})
+    client.metadata["aux-cache/2026-11-16.0/lsib.zip"] = {
+        "fetched-at": "2026-10-16T03:00:00Z", "carried-from": "2026-10-16.0",
+    }
+    copy = cache.fetch("lsib.zip", tmp_path / "lsib.zip")
+    assert copy == CachedCopy(snapshot="2026-11-16.0", fetched_at="2026-10-16T03:00:00Z", origin_snapshot="2026-10-16.0")
+
+
+def test_a_copy_with_no_metadata_has_no_fetch_time(tmp_path):
+    # Put there by hand, say.
+    cache, _ = make_cache({"aux-cache/2026-11-16.0/lsib.zip": b"x"})
+    copy = cache.fetch("lsib.zip", tmp_path / "lsib.zip")
+    assert copy == CachedCopy(snapshot="2026-11-16.0", fetched_at=None, origin_snapshot="2026-11-16.0")
+
+
+def test_fetch_of_a_file_no_snapshot_holds_is_a_miss_and_writes_nothing(tmp_path):
+    cache, _ = make_cache({"aux-cache/2026-11-16.0/dams.gpkg": b"x"})
+    with pytest.raises(AuxCacheMiss, match=f"no snapshot in {CACHE_URL}/ holds lsib.zip"):
+        cache.fetch("lsib.zip", tmp_path / "lsib.zip")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_interrupted_fetch_never_reaches_the_final_path(tmp_path):
+    # As with a download: a file at its final path is always a whole file.
+    cache, client = make_cache({"aux-cache/2026-11-16.0/lsib.zip": b"november"})
+
+    def cut_short(Bucket, Key, Filename, ExtraArgs=None, Config=None):
+        with open(Filename, "wb") as f:
+            f.write(b"nov")
+        raise ConnectionError("connection reset")
+
+    client.download_file = cut_short
+    with pytest.raises(ConnectionError):
+        cache.fetch("lsib.zip", tmp_path / "lsib.zip")
+    assert not (tmp_path / "lsib.zip").exists()
+
+
+def test_a_fetch_is_marked_requester_pays(tmp_path):
+    cache, client = make_cache({"aux-cache/2026-11-16.0/lsib.zip": b"x"})
+    cache.fetch("lsib.zip", tmp_path / "lsib.zip")
+    calls = dict(client.calls)
+    assert calls["head_object"]["RequestPayer"] == "requester"
+    assert calls["download_file"]["ExtraArgs"] == REQUESTER_PAYS
 
 
 # --- surplus ------------------------------------------------------------------

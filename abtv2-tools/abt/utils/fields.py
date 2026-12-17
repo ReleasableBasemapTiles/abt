@@ -281,7 +281,9 @@ aux_cache_field = typer.Option(
     envvar="ABT_AUX_CACHE",
     help="Where dated snapshots of the aux downloads are kept in S3, as "
          "s3://bucket/prefix: one folder per data version, holding each remote source's "
-         "file as it was downloaded. Nothing is written there without --update-aux-cache.",
+         "file as it was downloaded. When a source's own download fails, its file is "
+         "taken from the newest snapshot that holds it, and the run says so. Nothing is "
+         "written there without --update-aux-cache.",
 )
 
 update_aux_cache_field = typer.Option(

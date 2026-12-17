@@ -9,8 +9,13 @@ Dated snapshots of the auxiliary downloads, kept in S3:
 
 The aux sources are other people's servers, and a planet build stops at its
 first step when one of them is down (NGA GeoNames was out for days). A run
-that updates the cache saves what it downloaded, so there is a copy of every
-source that doesn't depend on its host.
+that updates the cache saves what it downloaded, and a run whose source is
+down takes that file from the newest snapshot that holds it and carries on.
+
+An object's S3 user metadata says where its bytes are from: `source-url`,
+`fetched-at` (when they left that URL, UTC) and, for a copy a run took from
+the cache and put in its own snapshot, `carried-from` (the snapshot whose
+run fetched them). Every snapshot then holds every source, stale or not.
 
 Nothing here deletes from the cache. Old snapshots are reported (see
 AuxCache.surplus), as publish reports old releases.
@@ -19,10 +24,12 @@ AuxCache.surplus), as publish reports old releases.
 import json
 import os
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from ..publish import Destination, REQUESTER_PAYS, UPLOAD_CONFIG, version_key
+from .downloader import partial_path
 
 # Snapshots to keep in mind. Older ones are reported, never deleted.
 SNAPSHOTS_TO_KEEP = 3
@@ -52,6 +59,27 @@ def read_source(file_path: Path) -> Optional[Dict[str, Any]]:
     except (OSError, ValueError):
         return None
     return record if isinstance(record, dict) else None
+
+
+class AuxCacheMiss(Exception):
+    """No snapshot in the cache holds the file."""
+
+
+@dataclass(frozen=True)
+class CachedCopy:
+    """A file AuxCache.fetch brought back.
+
+    Attributes:
+        snapshot: The snapshot it was read from.
+        fetched_at: When its bytes left their source, as the object's
+            metadata has it, or None if the metadata doesn't say.
+        origin_snapshot: The snapshot whose run fetched those bytes. The
+            same as `snapshot` unless that run found the source down too and
+            carried an older copy forward.
+    """
+    snapshot: str
+    fetched_at: Optional[str]
+    origin_snapshot: str
 
 
 class AuxCache:
@@ -108,6 +136,37 @@ class AuxCache:
         version is not part of a snapshot and is left out."""
         with self._lock:
             return {version: dict(files) for version, files in self._load().items()}
+
+    def newest_with(self, filename: str) -> Optional[str]:
+        """The newest snapshot that holds `filename`, or None if none does.
+        Not simply the newest snapshot: one from a run that failed part-way,
+        or from before a source was added, doesn't hold everything."""
+        holding = [version for version, files in self.snapshots().items() if filename in files]
+        return max(holding, key=version_key) if holding else None
+
+    def fetch(self, filename: str, file_path: Path) -> CachedCopy:
+        """Downloads `filename` from the newest snapshot that holds it to
+        `file_path`, through `<name>.part` as a download from the source
+        goes, so a file at `file_path` is always a whole file.
+
+        Raises:
+            AuxCacheMiss: If no snapshot holds the file.
+        """
+        version = self.newest_with(filename)
+        if version is None:
+            raise AuxCacheMiss(f"no snapshot in {self.url()} holds {filename}")
+        key = self._key(version, filename)
+        metadata = self._client.head_object(
+            Bucket=self.destination.bucket, Key=key, **REQUESTER_PAYS).get("Metadata", {})
+        part = partial_path(file_path)
+        self._client.download_file(
+            Bucket=self.destination.bucket, Key=key, Filename=str(part), ExtraArgs=dict(REQUESTER_PAYS))
+        os.replace(part, file_path)
+        return CachedCopy(
+            snapshot=version,
+            fetched_at=metadata.get("fetched-at"),
+            origin_snapshot=metadata.get("carried-from", version),
+        )
 
     def store(self, path: Path, version: str, filename: str, metadata: Dict[str, str]) -> bool:
         """Uploads `path` into `version`'s snapshot as `filename`, with

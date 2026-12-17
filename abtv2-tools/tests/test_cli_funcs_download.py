@@ -1,7 +1,8 @@
 """Tests for abt.cli_funcs.download: each aux source is one task that
 downloads and then extracts it (prep_aux, AuxDownloadTask), and under -d all
 the OSM download runs alongside the aux downloads; and the S3 cache of the
-aux downloads, which a run uploads to only with --update-aux-cache.
+aux downloads, which a run uploads to only with --update-aux-cache and takes
+a file from only when that file's own source fails.
 Downloads, extractions, OSM prep and S3 are replaced, so nothing touches the
 network."""
 
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import NoCredentialsError
 from typer.testing import CliRunner
 
 from abt.cli_funcs import download as download_module
@@ -334,6 +336,171 @@ def test_the_run_ends_by_saying_what_it_uploaded_and_which_snapshots_are_old(tmp
     assert "2026-08-16.0, 2026-09-16.0" in out
     assert "2026-10-16.0" not in out.split("uploaded 2 files")[1]
     assert not any(operation == "delete" for operation, _ in s3.mutations)
+
+
+# --- the S3 cache: a source that is down ---------------------------------------
+
+NOVEMBER = "2026-11-16.0"
+
+
+def cached(s3, version, name, body, **metadata):
+    """Puts `name` in `version`'s snapshot, as an earlier run would have."""
+    key = f"aux-cache/{version}/{name}"
+    s3.objects[key] = body
+    s3.metadata[key] = {field.replace("_", "-"): value for field, value in metadata.items()}
+
+
+def aux_download(tmp_path, name):
+    return tmp_path / "work" / "aux_downloads" / name
+
+
+def test_a_source_that_is_down_is_taken_from_the_newest_snapshot_that_holds_it(tmp_path, origin, s3):
+    cached(s3, "2026-10-16.0", "LSIB.zip", b"october LSIB")
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB", fetched_at="2026-11-16T03:00:00Z")
+    origin.down = {"LSIB.zip"}
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert aux_download(tmp_path, "LSIB.zip").read_bytes() == b"november LSIB"
+    # The build carries on: the file is extracted like any other download.
+    assert ("extract", "LSIB.zip") in origin.ran
+    assert reporter.overall_status == "SUCCESS"
+    task = summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]
+    assert task["status"] == "SUCCESS"
+    assert task["message"] == (
+        f"taken from the S3 cache: snapshot {NOVEMBER}, fetched from its source 2026-11-16T03:00:00Z "
+        "(source failed: HTTP 503)"
+    )
+    assert s3.mutations == []
+
+
+def test_a_source_that_answers_is_never_looked_for_in_the_cache(tmp_path, origin, s3):
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB")
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert aux_download(tmp_path, "LSIB.zip").read_bytes() == b"fresh LSIB.zip"
+    assert s3.made == []
+    assert "message" not in summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]
+
+
+def test_a_source_that_is_down_and_not_in_the_cache_fails_with_both_reasons(tmp_path, origin, s3):
+    cached(s3, NOVEMBER, "dams.gpkg", b"november dams")
+    origin.down = {"LSIB.zip"}
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert reporter.overall_status == "PARTIAL_FAILURE"
+    tasks = summary_tasks(reporter, tmp_path)
+    assert tasks["download"]["LSIB.zip"]["error"] == f"HTTP 503; and no snapshot in {CACHE}/ holds LSIB.zip"
+    assert tasks["aux_extraction"]["LSIB.zip"]["error"] == "not attempted (download failed)"
+    assert not aux_download(tmp_path, "LSIB.zip").exists()
+
+
+def test_a_cache_that_cannot_be_read_fails_the_source_with_both_reasons(tmp_path, origin, monkeypatch):
+    def no_credentials():
+        raise NoCredentialsError()
+
+    monkeypatch.setattr(download_module, "make_s3_client", no_credentials)
+    origin.down = {"LSIB.zip"}
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]["error"] == (
+        "HTTP 503; and the S3 cache could not be read: Unable to locate credentials"
+    )
+
+
+def test_without_an_aux_cache_a_source_that_is_down_fails_as_it_always_did(tmp_path, origin, s3):
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB")
+    origin.down = {"LSIB.zip"}
+    reporter = run_aux(tmp_path)
+    assert summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]["error"] == "HTTP 503"
+    assert s3.made == []
+
+
+def test_a_source_whose_config_opts_out_is_never_taken_from_the_cache(tmp_path, origin, s3):
+    cached(s3, NOVEMBER, "dams.gpkg", b"november dams")
+    origin.down = {"dams.gpkg"}
+    configs = {**AUX_CONFIGS, "dams": {**AUX_CONFIGS["dams"], "cache": False}}
+    reporter = run_aux(tmp_path, configs, aux_cache=CACHE)
+    assert summary_tasks(reporter, tmp_path)["download"]["dams.gpkg"]["error"] == "HTTP 503"
+    assert s3.made == []
+
+
+def test_the_run_ends_by_naming_what_came_from_the_cache(tmp_path, origin, s3, capsys):
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB", fetched_at="2026-11-16T03:00:00Z")
+    origin.down = {"LSIB.zip"}
+    run_aux(tmp_path, aux_cache=CACHE)
+    lines = capsys.readouterr().out.splitlines()
+    warning = lines.index("--- WARNING: 1 aux source is a cached copy, because its own host failed ---")
+    assert lines[warning + 1] == (
+        f"  LSIB.zip: taken from the S3 cache: snapshot {NOVEMBER}, fetched from its source "
+        "2026-11-16T03:00:00Z (source failed: HTTP 503)"
+    )
+    assert "dams.gpkg" not in lines[warning + 1:warning + 3]
+
+
+def test_a_run_with_nothing_from_the_cache_ends_without_the_warning(tmp_path, origin, s3, capsys):
+    run_aux(tmp_path, aux_cache=CACHE)
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_a_rerun_still_says_which_files_are_cached_copies(tmp_path, origin, s3, capsys):
+    # The source is back, but download skips a file that is in place, so the
+    # copy on disk is still last month's and the build should still say so.
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB")
+    origin.down = {"LSIB.zip"}
+    run_aux(tmp_path, aux_cache=CACHE)
+    origin.down = set()
+    capsys.readouterr()
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert aux_download(tmp_path, "LSIB.zip").read_bytes() == b"november LSIB"
+    note = f"taken from the S3 cache: snapshot {NOVEMBER} (source failed: HTTP 503)"
+    assert summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]["message"] == note
+    assert f"  LSIB.zip: {note}" in capsys.readouterr().out.splitlines()
+
+
+def test_a_file_fetched_again_from_its_source_is_no_longer_a_cached_copy(tmp_path, origin, s3, capsys):
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB")
+    origin.down = {"LSIB.zip"}
+    run_aux(tmp_path, aux_cache=CACHE)
+    aux_download(tmp_path, "LSIB.zip").unlink()
+    origin.down = set()
+    capsys.readouterr()
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert aux_download(tmp_path, "LSIB.zip").read_bytes() == b"fresh LSIB.zip"
+    assert "message" not in summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_a_record_left_by_a_file_that_is_gone_names_no_cached_copy(tmp_path, origin, s3, capsys):
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB")
+    origin.down = {"LSIB.zip"}
+    run_aux(tmp_path, aux_cache=CACHE)
+    aux_download(tmp_path, "LSIB.zip").unlink()
+    del s3.objects[f"aux-cache/{NOVEMBER}/LSIB.zip"]
+    capsys.readouterr()
+    # A fresh process, as a rerun is: the bucket is listed again.
+    reporter = run_aux(tmp_path, aux_cache=CACHE)
+    assert summary_tasks(reporter, tmp_path)["download"]["LSIB.zip"]["status"] == "FAILED"
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_a_cached_copy_goes_into_the_runs_snapshot_marked_as_carried(tmp_path, origin, s3):
+    # Every snapshot holds every source, so a release's inputs are all in
+    # one place; the metadata says these bytes are not this month's.
+    cached(s3, NOVEMBER, "LSIB.zip", b"november LSIB", fetched_at="2026-11-16T03:00:00Z")
+    origin.down = {"LSIB.zip"}
+    reporter = run_aux(tmp_path, aux_cache=CACHE, update_aux_cache=True, data_version=VERSION)
+    assert reporter.overall_status == "SUCCESS"
+    assert s3.objects[SNAPSHOT + "LSIB.zip"] == b"november LSIB"
+    assert s3.metadata[SNAPSHOT + "LSIB.zip"] == {
+        "source-url": "https://example.com/d/LSIB.zip",
+        "fetched-at": "2026-11-16T03:00:00Z",
+        "carried-from": NOVEMBER,
+    }
+    assert "carried-from" not in s3.metadata[SNAPSHOT + "dams.gpkg"]
+
+
+def test_a_copy_carried_twice_still_names_the_snapshot_it_was_fetched_in(tmp_path, origin, s3):
+    cached(s3, NOVEMBER, "LSIB.zip", b"october LSIB", fetched_at="2026-10-16T03:00:00Z", carried_from="2026-10-16.0")
+    origin.down = {"LSIB.zip"}
+    run_aux(tmp_path, aux_cache=CACHE, update_aux_cache=True, data_version=VERSION)
+    assert s3.metadata[SNAPSHOT + "LSIB.zip"]["carried-from"] == "2026-10-16.0"
+    assert s3.metadata[SNAPSHOT + "LSIB.zip"]["fetched-at"] == "2026-10-16T03:00:00Z"
 
 
 # --- the command's own flags ---------------------------------------------------

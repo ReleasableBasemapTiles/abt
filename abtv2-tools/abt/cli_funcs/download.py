@@ -14,8 +14,9 @@ from ..aux_data_model import AuxDataLayer
 from ..osm_data_model import OSMProcessingModel, prep_osm
 from ..parallel import ParallelExecutor
 from ..publish import Destination, PublishError, format_bytes
+from ..utils.logger import get_logger
 from ..utils.run_reporter import RunReporter, run_stages
-from ..download.aux_cache import AuxCache, SNAPSHOTS_TO_KEEP, read_source, write_source
+from ..download.aux_cache import AuxCache, AuxCacheMiss, SNAPSHOTS_TO_KEEP, read_source, write_source
 from ..download.downloader import Downloader, DownloadFile, Extractor
 from ..utils.fields import (
     working_dir_field,
@@ -36,12 +37,27 @@ def utc_stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def cached_copy_note(record: dict) -> str:
+    """What a run says about a download that is a copy from the S3 cache,
+    from the record beside it (see AuxDownloadTask._take_from_cache)."""
+    fetched = f", fetched from its source {record['fetched_at']}" if record.get("fetched_at") else ""
+    return (
+        f"taken from the S3 cache: snapshot {record['snapshot']}{fetched} "
+        f"(source failed: {record['origin_error']})"
+    )
+
+
 class AuxDownloadTask(BaseModel):
     """One auxiliary source's download, then its extraction if it's zipped,
     then its upload to the S3 cache if the run updates it, as a single task,
     so each source is extracted as soon as its own download finishes. A
     local source has no download step and an unzipped one no extraction
     step.
+
+    With a cache, a source whose own download fails is taken from the
+    newest snapshot that holds it, and the task carries on: a planet build
+    shouldn't stop because one host is down for the day. The download is
+    then recorded as a success with a message saying it is a cached copy.
 
     Attributes:
         name: The task's name in logs and the run summary: the downloaded
@@ -70,27 +86,76 @@ class AuxDownloadTask(BaseModel):
     def source_url(self) -> str:
         return str(self.downloader.downloader.url)
 
-    def _download(self) -> None:
-        """Fetches the source and, for a cached one, records beside the
-        file when it was fetched. The downloader skips a file that is
-        already in place, and that file keeps the record it has."""
+    @property
+    def cached_copy(self) -> Optional[dict]:
+        """The record beside the downloaded file if it says the file is a
+        copy from the cache, else None. A record whose file has since been
+        deleted describes nothing."""
+        if self.cache is None or not self.download_path.exists():
+            return None
+        record = read_source(self.download_path)
+        return record if record is not None and record.get("source") == "cache" else None
+
+    def _download(self) -> Optional[str]:
+        """Fetches the source, or failing that takes it from the cache, and
+        records beside the file which it was. The downloader skips a file
+        that is already in place, and that file keeps the record it has: a
+        rerun after the source has come back still has last month's copy on
+        disk, and still says so.
+
+        Returns:
+            What cached_copy_note says if the file is a cached copy.
+        """
         if self.cache is None:
             self.downloader.download()
-            return
+            return None
         path = self.download_path
         in_place = path.exists()
-        self.downloader.download()
-        if not in_place:
-            write_source(path, {
-                "source": "origin",
-                "url": self.source_url,
-                "fetched_at": utc_stamp(datetime.now(timezone.utc)),
-            })
+        try:
+            self.downloader.download()
+        except Exception as origin_error:
+            self._take_from_cache(origin_error)
+        else:
+            if not in_place:
+                write_source(path, {
+                    "source": "origin",
+                    "url": self.source_url,
+                    "fetched_at": utc_stamp(datetime.now(timezone.utc)),
+                })
+        record = self.cached_copy
+        return cached_copy_note(record) if record is not None else None
+
+    def _take_from_cache(self, origin_error: Exception) -> None:
+        """Replaces a failed download with the newest cached copy. If there
+        is none, or the cache can't be reached, the download fails with
+        both reasons."""
+        path = self.download_path
+        try:
+            copy = self.cache.fetch(self.name, path)
+        except AuxCacheMiss as miss:
+            raise RuntimeError(f"{origin_error}; and {miss}") from origin_error
+        except Exception as cache_error:
+            raise RuntimeError(f"{origin_error}; and the S3 cache could not be read: {cache_error}") from origin_error
+        record = {
+            "source": "cache",
+            "url": self.source_url,
+            "snapshot": copy.snapshot,
+            "origin_snapshot": copy.origin_snapshot,
+            "fetched_at": copy.fetched_at,
+            "taken_at": utc_stamp(datetime.now(timezone.utc)),
+            "origin_error": str(origin_error),
+        }
+        write_source(path, record)
+        get_logger(
+            name=Path(self.name).stem, directory=self.downloader.log_dir, process_stage="download"
+        ).warning(f"{self.name} {cached_copy_note(record)}")
 
     def _upload(self) -> str:
         """Puts the downloaded file in this run's snapshot. A file with no
         record beside it was downloaded before the cache was in use, and
-        its own timestamp is the best there is for when."""
+        its own timestamp is the best there is for when. A cached copy goes
+        in too, marked with the snapshot its bytes were fetched in, so that
+        every snapshot holds every source."""
         path = self.download_path
         record = read_source(path) or {}
         metadata = {
@@ -98,6 +163,8 @@ class AuxDownloadTask(BaseModel):
             "fetched-at": record.get("fetched_at")
             or utc_stamp(datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)),
         }
+        if record.get("source") == "cache":
+            metadata["carried-from"] = record["origin_snapshot"]
         url = self.cache.url(self.snapshot, self.name)
         if self.cache.store(path, self.snapshot, self.name, metadata):
             return f"uploaded to {url} ({format_bytes(path.stat().st_size)})"
@@ -146,6 +213,23 @@ def init_aux_cache(
     # Requester Pays and answers an unsigned request with 403.
     cache = AuxCache(destination, lambda: make_s3_client())
     return cache, resolve_data_version(data_version) if update_aux_cache else None
+
+
+def report_cached_copies(tasks: List[AuxDownloadTask]) -> None:
+    """Prints which downloads are copies from the S3 cache, if any are. The
+    build carries on with them, so this is where it is said out loud that
+    part of it is not this month's data."""
+    copies = [(task.name, task.cached_copy) for task in tasks if task.downloader is not None]
+    copies = [(name, record) for name, record in copies if record is not None]
+    if not copies:
+        return
+    one = len(copies) == 1
+    print(
+        f"--- WARNING: {len(copies)} aux source{' is a cached copy' if one else 's are cached copies'}, "
+        f"because {'its' if one else 'their'} own host failed ---"
+    )
+    for name, record in copies:
+        print(f"  {name}: {cached_copy_note(record)}")
 
 
 def report_aux_cache(cache: AuxCache, snapshot: str) -> None:
@@ -301,6 +385,7 @@ def init_downloader(
                 instance='download'
             ).run(objects=aux_tasks, action=partial(AuxDownloadTask.run, reporter=reporter))
             print("--- Auxiliary data download complete ---")
+            report_cached_copies(aux_tasks)
             if cache is not None and snapshot is not None:
                 report_aux_cache(cache, snapshot)
     if osm_download is not None:
@@ -329,8 +414,10 @@ def cli_download(
     finished files from an earlier run are skipped. Each zipped aux source
     is extracted as soon as it downloads.
 
-    With --aux-cache and --update-aux-cache, each aux download is then
-    uploaded to a dated snapshot in S3. Nothing is written to S3 without
+    With --aux-cache, an aux source whose own download fails is taken from
+    the newest snapshot of it in S3, and the run ends by naming every file
+    that is such a copy. With --update-aux-cache as well, each aux download
+    is uploaded to this run's snapshot. Nothing is written to S3 without
     --update-aux-cache.
     \f
     Args:
