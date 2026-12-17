@@ -27,7 +27,9 @@ set -euo pipefail
 # unreadable. Defaults to "download", i.e. the full pipeline from the top.
 # --publish makes [7/7] write to S3. Without it [7/7] is a dry run: it checks
 # the build and prints what publishing would do. A release is 3857, 3395 and
-# 4087 together, so --publish needs all three listed.
+# 4087 together, so --publish needs all three listed. It also makes [1/7]
+# save the aux downloads to the S3 cache (see AUX_CACHE below): the one other
+# thing a run writes to S3, and like the release only under --publish.
 # --no-upload stops after [6/7]: no publish step at all, not even the dry
 # run, so nothing reads the bucket.
 # -h/--help prints the flags and the environment variables (see config).
@@ -40,6 +42,11 @@ projection, the projections in parallel, then converts the 3857 and 4087
 bundles to PMTiles and plans a publish to the S3 release layout. Nothing is
 written to S3 without --publish. Only one init.sh can run per run directory
 (ABT_RUN_DIR) at a time; a second exits before starting any work.
+
+An aux source whose own host is down is taken from the newest copy of it in
+the S3 cache (ABT_AUX_CACHE), and the download step ends by naming every such
+file. That read needs AWS credentials; without them the source fails the run,
+as it did before there was a cache.
 See docs/walkthroughs/init-sh.md.
 
 Options:
@@ -57,7 +64,9 @@ Options:
   --publish                     Publish the build to S3: move the release in
                                 latest/ to releases/, upload this one. Needs
                                 all of 3857 3395 4087 and ABT_STYLES_VERSION.
-                                Without it the last step is a dry run
+                                Without it the last step is a dry run. Also
+                                saves the aux downloads to the S3 cache, as
+                                <ABT_AUX_CACHE>/<ABT_DATA_VERSION>/
   --no-upload                   Skip the publish step, dry run included
   -h, --help                    Show this help
 
@@ -72,6 +81,9 @@ Environment variables (default in brackets):
   ABT_JOBS              Workers per stage, and per projection [12]
   ABT_S3_BUCKET_PREFIX  Root of the release layout (latest/, releases/)
                         [s3://releasable-basemap-tiles]
+  ABT_AUX_CACHE         S3 cache of the aux downloads, read when a source is
+                        down and written by --publish; set it empty for no
+                        cache [$ABT_S3_BUCKET_PREFIX/aux-cache]
   ABT_DATA_VERSION      Version stamped on every bundle and published,
                         YYYY-MM-DD.N [today's UTC date, with .0]
   ABT_STYLES_VERSION    Styles version for the manifest; needed by --publish
@@ -235,6 +247,13 @@ ZOOM=13
 # Root of the release layout [7/7] publishes to: latest/<srs>/RBT.* and
 # releases/<data version>/ (see abt/publish.py). A Requester Pays bucket.
 S3_BUCKET_PREFIX="${ABT_S3_BUCKET_PREFIX:-s3://releasable-basemap-tiles}"
+# Where [1/7] keeps dated snapshots of the aux downloads, one folder per data
+# version (see abt/download/aux_cache.py). The aux sources are other people's
+# servers, and one of them being down used to stop a planet build at its
+# first step: download now takes that source from the newest snapshot holding
+# it and says so. Beside the release layout by default; `-` rather than `:-`,
+# so an ABT_AUX_CACHE set to nothing means no cache.
+AUX_CACHE="${ABT_AUX_CACHE-${S3_BUCKET_PREFIX%/}/aux-cache}"
 # One data version for the whole run, fixed here rather than left to each
 # bundler's own default (the UTC date it starts on): the three bundlers start
 # together but can straddle midnight UTC, and publish refuses bundles that
@@ -611,8 +630,20 @@ if [[ "$RUN_OVERTURE" == true ]]; then
 fi
 
 if [[ "$START_STAGE" == download ]]; then
+    # The cache is read on every run and written only by one that publishes,
+    # so "nothing is written to S3 without --publish" stays true. The
+    # snapshot is named by $ABT_DATA_VERSION, exported above, which is the
+    # release it is the input of.
+    aux_cache_flags=()
+    if [[ -n "$AUX_CACHE" ]]; then
+        aux_cache_flags=(--aux-cache "$AUX_CACHE")
+        if [[ "$PUBLISH" == true ]]; then
+            aux_cache_flags+=(--update-aux-cache)
+        fi
+    fi
+
     echo "[1/7] download"
-    "$PYTHON" "$ABT_TOOLS" download -w "$WORKSPACE" -s "$SCHEMA" -d all -k "$KIND" -n "$JOBS"
+    "$PYTHON" "$ABT_TOOLS" download -w "$WORKSPACE" -s "$SCHEMA" -d all -k "$KIND" -n "$JOBS" "${aux_cache_flags[@]}"
 
     echo "[2/7] import"
     "$PYTHON" "$ABT_TOOLS" import -w "$WORKSPACE" -s "$SCHEMA" -d all -n "$JOBS" -p "$PROVIDER" -k "$KIND"
