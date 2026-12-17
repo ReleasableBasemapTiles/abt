@@ -36,6 +36,14 @@ Verify:
 psql --version
 ```
 
+For a newer major than Ubuntu ships, add the PostgreSQL project's own apt repository (PGDG) first, and install that major by number. This is what `setup_ubuntu.sh` does by default:
+
+```bash
+sudo apt install -y postgresql-common
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+sudo apt install -y postgresql-19 postgresql-19-postgis-3
+```
+
 ### Create a database and role
 
 The `carto` scripts run `CREATE EXTENSION IF NOT EXISTS dblink` and then open password-less internal connections via `dblink_connect` to fan out a parallel polygon dissolve (see `rbt-schema/carto_sql/005a_water_polygon.sql`). `dblink` accepts a password-less connection string like this only from a Postgres **superuser**, whatever `pg_hba.conf` says, so the pipeline's role must be one. Those connections name no user either, so each logs in as `postgres` over the local socket, which the stock `local all postgres peer` line in `pg_hba.conf` allows; keep it. A `setup_ubuntu.sh` cluster lets `postgres` in through `peer` too (see [Postgres authentication](#postgres-authentication)). The names below are the ones `setup_ubuntu.sh` uses by default (`PG_USER`, `PG_PASSWORD` and `PG_DB` are all `rbt`), so the walkthroughs and `init.sh` work the same on either path:
@@ -271,7 +279,12 @@ You'll be prompted for the `rbt` role's password by the `psql` line above unless
 ./setup_ubuntu.sh
 ```
 
-Safe to re-run — every stage checks whether its work is already done first (e.g. skips rebuilding `tippecanoe` if it's already on `PATH`, skips `initdb` if `PG_VERSION` already exists at `PG_DATA_DIR`). Output is mirrored to a timestamped log file under `$HOME` (override with `LOG_FILE`), which only its owner can read. The closing "next steps" show `PGPASSWORD` only when it's the default `rbt`; a `PG_PASSWORD` of your own is replaced by a placeholder, so it reaches neither the terminal nor the log.
+Safe to re-run, and a re-run is an upgrade: a stage that can ask for the newest release compares it with what is installed and skips the work when they match (e.g. it rebuilds `tippecanoe` only when `main` has moved, and skips `initdb` if `PG_VERSION` already exists at `PG_DATA_DIR`). The AWS CLI and micromamba are downloaded again each time. `UPGRADE_TOOLS=false` leaves installed tools and apt packages at the versions they have instead. An existing cluster keeps its PostgreSQL major: moving it to a newer one takes `PG_MAJOR` and `FORCE_REINIT_POSTGRES=true`, which start an empty cluster. On a host where the manual steps above created a packaged `main` cluster of the major the script installs, the script stops rather than drop it: see [Troubleshooting](../reference/troubleshooting.md#setup_ubuntush).
+
+!!! warning "A re-run restarts Postgres"
+    Every run re-applies the tuning and restarts Postgres, and with `UPGRADE_TOOLS=true` it also upgrades the host's apt packages. Never run it while a build is using the database.
+
+Output is mirrored to a timestamped log file under `$HOME` (override with `LOG_FILE`), which only its owner can read. The closing summary says when the host needs a reboot, for a new kernel or for huge pages the kernel couldn't reserve. The "next steps" show `PGPASSWORD` only when it's the default `rbt`; a `PG_PASSWORD` of your own is replaced by a placeholder, so it reaches neither the terminal nor the log.
 
 Configuration is entirely via environment variables, all optional. See [Configuration](configuration.md) for the full environment-variable reference, or read the "Configuration" block at the top of `setup_ubuntu.sh` itself for every variable with its inline reasoning.
 
@@ -281,6 +294,7 @@ The role, database and extensions, Postgres authentication, the `postgresql.conf
 
 | | Manual (this page) | `setup_ubuntu.sh` |
 |---|---|---|
+| Postgres version | Ubuntu's PostgreSQL 18 and PostGIS 3.6 | The newest major in PGDG that has a PostGIS build (`PG_APT_SOURCE`, `PG_MAJOR`): PostgreSQL 19 and PostGIS 3.7 at the time of writing. `PG_MAJOR=18` keeps 18 |
 | Postgres cluster | Ubuntu's packaged cluster and `postgresql` service, tuned in `postgresql.conf` | Its own `initdb` cluster in `PG_DATA_DIR`, run by a `postgresql-rbt` unit (`PG_SERVICE_NAME`), tuned with `ALTER SYSTEM`. Restart it with `sudo systemctl restart postgresql-rbt` |
 | Postgres tier | You pick one of the two blocks in step 2 | `PG_TIER=auto` picks it from the host's RAM |
 | imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`), with the newest Go release (`GO_VERSION`) |
@@ -317,7 +331,7 @@ sudo -u postgres psql -c "SELECT line_number, type, database, user_name, address
 sudo -u postgres psql -c "ALTER ROLE rbt PASSWORD 'rbt'"
 ```
 
-Then edit `pg_hba.conf`, which is in `PG_DATA_DIR` (`/var/lib/postgresql/<version>/main` by default). Change `trust` to `peer` on the `local` lines and to `scram-sha-256` on the `host` lines, so the rules read:
+Then edit `pg_hba.conf`, which is in `PG_DATA_DIR` (`sudo -u postgres psql -c 'SHOW hba_file'` prints its path). Change `trust` to `peer` on the `local` lines and to `scram-sha-256` on the `host` lines, so the rules read:
 
 ```text
 local   all             all                                     peer

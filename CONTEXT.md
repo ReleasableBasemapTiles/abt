@@ -485,7 +485,8 @@ Postgres tuning stage re-applies its settings and restarts Postgres on every run
 cover:
 
 - kernel and ulimit tuning
-- PostgreSQL and PostGIS, run under a custom systemd unit (`postgresql-rbt`)
+- PostgreSQL and PostGIS from the PGDG apt repository, the newest major on a fresh host, run
+  under a custom systemd unit (`postgresql-rbt`). An existing cluster keeps its major.
 - imposm (with the newest Go) and tippecanoe (against a SQLite built from source), both from
   source
 - the AWS CLI, duckdb, and the `pmtiles` CLI (a pinned, checksummed release)

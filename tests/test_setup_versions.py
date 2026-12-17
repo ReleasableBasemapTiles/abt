@@ -21,6 +21,195 @@ pytestmark = needs_bash
 
 REPO = Path(__file__).resolve().parents[1]
 
+# `apt-cache search --names-only '^postgresql-[0-9]+(-postgis-3)?$'` with the
+# PGDG repository added.
+APT_SEARCH = """\
+postgresql-17 - The World's Most Advanced Open Source Relational Database
+postgresql-17-postgis-3 - Geographic objects support for PostgreSQL 17
+postgresql-18 - The World's Most Advanced Open Source Relational Database
+postgresql-18-postgis-3 - Geographic objects support for PostgreSQL 18
+postgresql-19 - The World's Most Advanced Open Source Relational Database
+postgresql-19-postgis-3 - Geographic objects support for PostgreSQL 19
+postgresql-9 - made up, to check the majors are compared as numbers
+postgresql-9-postgis-3 - made up
+"""
+
+
+def test_the_newest_major_with_postgis_is_picked():
+    assert call("resolve_pg_major", stdin=APT_SEARCH) == "19"
+
+
+def test_a_major_without_a_postgis_build_is_passed_over():
+    # A new major reaches the repository before PostGIS is built for it.
+    listing = APT_SEARCH + "postgresql-20 - The World's Most Advanced Open Source Relational Database\n"
+
+    assert call("resolve_pg_major", stdin=listing) == "19"
+
+
+def test_no_major_at_all_is_an_error():
+    result = run("resolve_pg_major", stdin="postgresql-common - PostgreSQL database-cluster manager\n")
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "requested, existing, latest, force, expected",
+    [
+        ("", "", "19", "false", "19"),          # a fresh host gets the newest
+        ("", "18", "19", "false", "18"),        # an existing cluster keeps its major
+        ("", "18", "19", "true", "18"),         # ...and a reinit alone doesn't move it
+        ("18", "", "19", "false", "18"),        # a pinned major on a fresh host
+        ("18", "18", "19", "false", "18"),
+        ("19", "18", "19", "true", "19"),       # the documented way to move
+        ("latest", "", "19", "false", "19"),
+        ("latest", "19", "19", "false", "19"),
+    ],
+)
+def test_the_major_to_run(requested, existing, latest, force, expected):
+    assert call("pg_major_choice", requested, existing, latest, force) == expected
+
+
+@pytest.mark.parametrize(
+    "requested, existing",
+    [
+        ("19", "18"),
+        ("latest", "18"),
+        # Older than the cluster too: 18 can't read a 19 data directory
+        # either, which is what PG_MAJOR=18 on an upgraded host asks for.
+        ("18", "19"),
+    ],
+)
+def test_a_major_that_differs_from_the_cluster_is_refused(requested, existing):
+    # PostgreSQL 19 can't start on an 18 data directory, and the script would
+    # otherwise stop the running server before finding that out.
+    result = run("pg_major_choice", requested, existing, "19", "false")
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "FORCE_REINIT_POSTGRES=true" in result.stderr
+
+
+def test_the_running_clusters_data_directory_is_read_from_its_unit():
+    unit = """\
+[Service]
+Type=forking
+User=postgres
+Environment=PGDATA=/rbt/pgdata/18
+Environment=PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin
+ExecStart=/usr/lib/postgresql/18/bin/pg_ctl start -D /rbt/pgdata/18 -l /var/log/postgresql/postgresql-18-main.log -w -t 120
+"""
+
+    assert call("unit_pgdata", stdin=unit) == "/rbt/pgdata/18"
+
+
+UNIT_ARGS = (
+    "19", "/rbt/pgdata/19", "/usr/lib/postgresql/19/bin",
+    "/var/log/postgresql/postgresql-19-main.log", 1048576, 3600,
+)
+
+
+def test_the_unit_waits_for_the_filesystem_its_data_directory_is_on():
+    # An array mounted with nofail isn't ordered before local-fs.target, so
+    # at boot the unit could start first, on the empty mount point.
+    unit = call("pg_unit_file", *UNIT_ARGS)
+
+    assert "RequiresMountsFor=/rbt/pgdata/19" in unit.splitlines()
+
+
+def test_the_data_directory_is_read_back_from_the_unit_the_script_writes():
+    unit = call("pg_unit_file", *UNIT_ARGS)
+
+    assert call("unit_pgdata", stdin=unit) == "/rbt/pgdata/19"
+
+
+def test_systemd_gives_pg_ctl_longer_than_pg_ctl_gives_postgres():
+    # When pg_ctl gives up first it only reports the failure. When systemd
+    # does, it kills a postmaster that is still replaying WAL or writing its
+    # shutdown checkpoint, and the next start replays it all again.
+    unit = call("pg_unit_file", *UNIT_ARGS)
+
+    assert re.search(r"^ExecStart=.* -w -t 3600$", unit, re.M)
+    assert re.search(r"^ExecStop=.* -m fast -t 3600$", unit, re.M)
+    assert int(re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M)[1]) > 3600
+    assert int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M)[1]) > 3600
+
+
+@pytest.mark.parametrize(
+    "named, unit_dir, has_cluster, force, refused",
+    [
+        ("", "/rbt/pgdata/18", "false", "false", True),            # the array isn't mounted
+        ("", "/rbt/pgdata/18", "true", "false", False),
+        ("", "", "false", "false", False),                         # a fresh host: no unit yet
+        ("/data/pg", "/rbt/pgdata/18", "false", "false", False),   # the operator named a directory
+        ("", "/rbt/pgdata/18", "false", "true", False),            # and here asked for a new cluster
+    ],
+)
+def test_a_unit_whose_data_directory_holds_no_cluster_stops_the_run(named, unit_dir, has_cluster, force, refused):
+    # Read as a fresh host, it got the newest major and an empty cluster on
+    # the root disk, and the unit was rewritten to run that one.
+    result = run("pg_cluster_missing", named, unit_dir, has_cluster, force)
+
+    assert (result.returncode == 0) is refused
+
+
+@pytest.mark.parametrize(
+    "requested, cluster, client, expected",
+    [
+        ("", "18", "19", "18"),         # two majors installed: psql is the newer one's
+        ("latest", "18", "19", "18"),
+        ("19", "18", "19", "18"),       # only an 18 server can run an 18 directory
+        ("18", "", "19", "18"),         # no cluster to ask
+        ("", "", "19", "19"),
+        ("latest", "", "19", "19"),
+    ],
+)
+def test_without_an_install_the_major_is_the_clusters(requested, cluster, client, expected):
+    assert call("pg_major_without_install", requested, cluster, client) == expected
+
+
+# `pg_lsclusters -h` on a host where Ubuntu's postgresql package created its
+# usual cluster, and someone added a second one beside it.
+PG_LSCLUSTERS = """\
+17 main    5433 down   postgres /var/lib/postgresql/17/main /var/log/postgresql/postgresql-17-main.log
+18 main    5432 online postgres /var/lib/postgresql/18/main /var/log/postgresql/postgresql-18-main.log
+18 scratch 5434 online postgres /var/lib/postgresql/18/scratch /var/log/postgresql/postgresql-18-scratch.log
+"""
+
+
+def test_a_packaged_main_cluster_is_not_dropped_unasked():
+    # It was dropped on sight, to free the port for the script's own cluster.
+    # On a host set up by hand from the install guide, that cluster is the
+    # one holding the import.
+    result = run("pg_main_cluster_to_drop", "18", "false", stdin=PG_LSCLUSTERS)
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "/var/lib/postgresql/18/main" in result.stderr
+    assert "FORCE_REINIT_POSTGRES=true" in result.stderr
+    assert "pg_dropcluster --stop 18 main" in result.stderr
+
+
+def test_a_reinit_drops_the_packaged_main_cluster():
+    assert call("pg_main_cluster_to_drop", "18", "true", stdin=PG_LSCLUSTERS) == "/var/lib/postgresql/18/main"
+
+
+@pytest.mark.parametrize(
+    "major, listing",
+    [
+        ("19", PG_LSCLUSTERS),      # another major's cluster isn't on this one's port
+        ("18", PG_LSCLUSTERS.replace("18 main   ", "18 import ")),  # only main is the one a package creates
+        ("18", ""),                 # what create_main_cluster=false leaves: no cluster at all
+    ],
+)
+@pytest.mark.parametrize("force", ["false", "true"])
+def test_without_a_packaged_main_cluster_of_this_major_there_is_nothing_to_drop(major, listing, force):
+    result = run("pg_main_cluster_to_drop", major, force, stdin=listing)
+
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
 GO_RELEASES = json.dumps([
     {
         "version": "go1.28rc1", "stable": False,

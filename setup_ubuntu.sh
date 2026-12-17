@@ -13,9 +13,11 @@
 # "main" branches by default, see IMPOSM_REF/TIPPECANOE_REF below) rather
 # than installed from a pinned release. Python/GDAL dependencies are
 # managed with micromamba rather than a full Miniforge/conda install.
-# PostgreSQL's own cluster is initialized directly with initdb/pg_ctl rather
-# than Debian's postgresql-common tooling (pg_createcluster/pg_ctlcluster),
-# and runs under a small custom systemd unit; see section 3 below.
+# PostgreSQL and PostGIS come from the PostgreSQL project's own apt
+# repository (PGDG), which carries the newest major before Ubuntu does. The
+# cluster is initialized directly with initdb/pg_ctl rather than Debian's
+# postgresql-common tooling (pg_createcluster/pg_ctlcluster), and runs under
+# a small custom systemd unit; see section 3 below.
 #
 # Usage:
 #   ./setup_ubuntu.sh
@@ -132,6 +134,28 @@ PG_PORT="${PG_PORT:-5432}"
 # binaries, wrapped in a small systemd unit named PG_SERVICE_NAME.
 PG_SERVICE_NAME="${PG_SERVICE_NAME:-postgresql-rbt}"
 
+# Where PostgreSQL's packages come from. "pgdg" (the default) adds
+# apt.postgresql.org, the PostgreSQL project's own repository, which has
+# each new major and PostGIS release months before an Ubuntu LTS picks them
+# up, if it ever does. "ubuntu" installs what Ubuntu's own archive has.
+PG_APT_SOURCE="${PG_APT_SOURCE:-pgdg}"
+if [[ "$PG_APT_SOURCE" != "pgdg" && "$PG_APT_SOURCE" != "ubuntu" ]]; then
+    echo "PG_APT_SOURCE must be pgdg or ubuntu (got '${PG_APT_SOURCE}')." >&2
+    exit 1
+fi
+
+# The PostgreSQL major version to run: a number, or "latest" for the newest
+# one the repository has with a PostGIS build. Unset (the default) means the
+# major of the cluster this host already has, and "latest" on a host with
+# none. A newer server can't start on an older data directory, so a major
+# that differs from the existing cluster's is refused unless
+# FORCE_REINIT_POSTGRES=true says to throw that cluster away: section 3.
+PG_MAJOR="${PG_MAJOR:-}"
+if [[ -n "$PG_MAJOR" && "$PG_MAJOR" != "latest" && ! "$PG_MAJOR" =~ ^[0-9]+$ ]]; then
+    echo "PG_MAJOR must be a major version number or latest (got '${PG_MAJOR}')." >&2
+    exit 1
+fi
+
 # Data directory for the cluster, initialized by `initdb` directly. Defaults
 # to /var/lib/postgresql/<major>/main (the standard Debian/Ubuntu path, just
 # not populated by Debian's own tooling) once the installed major version is
@@ -143,6 +167,18 @@ PG_DATA_DIR="${PG_DATA_DIR:-}"
 # initdb fresh. Left "false" by default so the script fails loudly instead
 # of silently deleting data that happens to already live at that path.
 FORCE_REINIT_POSTGRES="${FORCE_REINIT_POSTGRES:-false}"
+
+# How long, in seconds, pg_ctl waits for Postgres to start and to stop; the
+# unit gives systemd a minute more than that. A start can be a crash
+# recovery through max_wal_size of WAL, and a stop first writes out every
+# dirty page of shared_buffers. A wait that ends before the work does is
+# worse than a long one: systemd then kills the postmaster, and the next
+# start replays the same WAL from the beginning.
+PG_CTL_TIMEOUT="${PG_CTL_TIMEOUT:-3600}"
+if [[ ! "$PG_CTL_TIMEOUT" =~ ^[0-9]+$ ]] || (( PG_CTL_TIMEOUT < 60 )); then
+    echo "PG_CTL_TIMEOUT must be a number of seconds, 60 or more (got '${PG_CTL_TIMEOUT}')." >&2
+    exit 1
+fi
 
 # How the pg_hba.conf that initdb writes for a fresh cluster authenticates
 # connections: PG_AUTH_LOCAL over the Unix socket, PG_AUTH_HOST over TCP
@@ -452,6 +488,12 @@ pg_is_running() {
 }
 
 pg_service_stop() {
+    # A checkpoint now leaves the shutdown checkpoint little to write, so the
+    # stop is quick whatever was dirty in shared_buffers -- and on the first
+    # run after an upgrade of this script it is still the old unit, with its
+    # two-minute limit, that does the stopping. Best effort: nothing may be
+    # listening, or not on the port PG_PORT now names.
+    sudo -u postgres psql -p "$PG_PORT" -qAtc "CHECKPOINT" >/dev/null 2>&1 || true
     if systemctl is-active --quiet "$PG_SERVICE_NAME" 2>/dev/null; then
         sudo systemctl stop "$PG_SERVICE_NAME"
     fi
@@ -461,7 +503,7 @@ pg_service_stop() {
     if pg_is_running; then
         echo "Stopping postmaster running against ${PG_DATA_DIR} (not managed by ${PG_SERVICE_NAME}.service)"
         sudo -u postgres env "PATH=${PG_BIN_DIR}:/usr/bin:/bin" \
-            pg_ctl stop -D "$PG_DATA_DIR" -m fast -w -t 60 2>/dev/null \
+            pg_ctl stop -D "$PG_DATA_DIR" -m fast -w -t "$PG_CTL_TIMEOUT" 2>/dev/null \
             || sudo kill "$(sudo head -n1 "$PG_DATA_DIR/postmaster.pid" 2>/dev/null)" 2>/dev/null \
             || true
     fi
@@ -499,6 +541,149 @@ pg_service_restart() {
 sqlite_cache_kib() {
     local kib=$(( $1 / 512 ))
     echo $(( kib < 131072 ? 131072 : (kib > 1048576 ? 1048576 : kib) ))
+}
+
+# Reads `apt-cache search --names-only` output on stdin and prints the
+# newest PostgreSQL major that has both a server package and a PostGIS 3
+# build for it. A new major reaches the repository before its PostGIS does.
+resolve_pg_major() {
+    awk '
+        $1 ~ /^postgresql-[0-9]+$/ { split($1, part, "-"); server[part[2]] = 1 }
+        $1 ~ /^postgresql-[0-9]+-postgis-3$/ { split($1, part, "-"); postgis[part[2]] = 1 }
+        END {
+            best = 0
+            for (major in server) if ((major in postgis) && major + 0 > best) best = major + 0
+            if (!best) exit 1
+            print best
+        }'
+}
+
+# Prints the PostgreSQL major to run. $1 is PG_MAJOR as the operator set it
+# (empty, "latest" or a number), $2 the major of the cluster this host
+# already has (empty for none), $3 the newest major available, $4
+# FORCE_REINIT_POSTGRES. An existing cluster keeps its major unless the
+# operator names another and says to reinitialize: a newer server can't
+# start on an older data directory, and this is asked before anything is
+# stopped.
+pg_major_choice() {
+    local requested="$1" existing="$2" latest="$3" force="$4" target
+    case "$requested" in
+        "") target="${existing:-$latest}" ;;
+        latest) target="$latest" ;;
+        *) target="$requested" ;;
+    esac
+    if [[ -z "$target" ]]; then
+        echo "Could not work out which PostgreSQL major to install; set PG_MAJOR." >&2
+        return 1
+    fi
+    if [[ -n "$existing" && "$target" != "$existing" && "$force" != "true" ]]; then
+        echo "This host's cluster is PostgreSQL ${existing}, and PG_MAJOR asks for ${target}. PostgreSQL ${target} can't" >&2
+        echo "start on a ${existing} data directory. Unset PG_MAJOR to keep ${existing}, or set" >&2
+        echo "PG_MAJOR=${target} FORCE_REINIT_POSTGRES=true to initialize a new, empty ${target} cluster" >&2
+        echo "(the database is then gone: run import and carto again)." >&2
+        return 1
+    fi
+    echo "$target"
+}
+
+# Reads a systemd unit written by section 3 on stdin and prints the data
+# directory it runs.
+unit_pgdata() {
+    sed -n 's/^Environment=PGDATA=//p' | head -n1
+}
+
+# Succeeds when the run has to stop: PG_SERVICE_NAME's unit names the data
+# directory $2, no cluster is in it ($3 is "true" when PG_VERSION is there),
+# and the operator neither named a directory ($1, PG_DATA_DIR) nor asked for
+# a new cluster ($4, FORCE_REINIT_POSTGRES). That is what a host looks like
+# while the filesystem its cluster is on isn't mounted. Read as a fresh
+# host, it would get the newest major and an empty cluster on whatever disk
+# is there, and the unit would be rewritten to run that one.
+pg_cluster_missing() {
+    [[ -z "$1" && -n "$2" && "$3" != "true" && "$4" != "true" ]]
+}
+
+# Reads `pg_lsclusters -h` on stdin. $1 is the major being installed, $2
+# FORCE_REINIT_POSTGRES. A postgresql-common "main" cluster of that major is
+# on the port this script's own cluster takes, so one of the two has to go.
+# Prints its data directory when it is to be dropped, and nothing when there
+# is none. Without FORCE_REINIT_POSTGRES it fails instead: pg_dropcluster
+# deletes the data directory, and on a host set up by hand (Ubuntu's
+# postgresql package, then an import) that cluster is the database.
+pg_main_cluster_to_drop() {
+    local major="$1" force="$2" dir
+    dir="$(awk -v v="$major" '$1 == v && $2 == "main" { print $6; exit }')"
+    if [[ -z "$dir" ]]; then
+        return 0
+    fi
+    if [[ "$force" != "true" ]]; then
+        echo "This host has a postgresql-common ${major}/main cluster at ${dir}. This script runs its own" >&2
+        echo "cluster on the same port, so that one has to be dropped, and its data goes with it. Nothing has" >&2
+        echo "been dropped or stopped. Dump anything you need from it, then drop it yourself" >&2
+        echo "(sudo pg_dropcluster --stop ${major} main) and rerun, or rerun with FORCE_REINIT_POSTGRES=true," >&2
+        echo "which drops it and initializes this script's cluster from empty." >&2
+        return 1
+    fi
+    echo "$dir"
+}
+
+# Prints the major to configure when INSTALL_POSTGRES=false installs none:
+# the cluster's own ($2, from its PG_VERSION) when there is one, since only
+# that major's binaries can run it; else PG_MAJOR as the operator set it
+# ($1); else the client's ($3, from psql), which with two majors installed
+# is the newer one's and not necessarily the server's.
+pg_major_without_install() {
+    local requested="$1" cluster="$2" client="$3"
+    if [[ -n "$cluster" ]]; then
+        if [[ -n "$requested" && "$requested" != "latest" && "$requested" != "$cluster" ]]; then
+            echo "PG_MAJOR=${requested}, but the cluster is PostgreSQL ${cluster}: configuring it as ${cluster}." >&2
+        fi
+        echo "$cluster"
+    elif [[ -n "$requested" && "$requested" != "latest" ]]; then
+        echo "$requested"
+    else
+        echo "$client"
+    fi
+}
+
+# Prints PG_SERVICE_NAME's unit: PostgreSQL $1 on the data directory $2,
+# with its binaries in $3, logging to $4, an open-file limit of $5, and $6
+# seconds for pg_ctl to wait on a start or a stop (PG_CTL_TIMEOUT).
+#
+# RequiresMountsFor orders the unit after the filesystem the data directory
+# is on, and keeps it from starting without it. local-fs.target does
+# neither for an array mounted with nofail, and Postgres started on the
+# empty mount point finds no cluster. systemd waits a minute longer than
+# pg_ctl: when pg_ctl gives up first it only reports the failure, but
+# systemd kills a postmaster that is still replaying WAL or writing its
+# shutdown checkpoint, and the next start replays it all again.
+pg_unit_file() {
+    local major="$1" data_dir="$2" bin_dir="$3" log_file="$4" nofile="$5" seconds="$6"
+    cat <<EOF
+# Managed by setup_ubuntu.sh -- wraps pg_ctl directly rather than using
+# postgresql-common's cluster tooling, since this cluster was initialized
+# with a plain initdb instead of pg_createcluster.
+[Unit]
+Description=PostgreSQL ${major} (${data_dir}, managed by setup_ubuntu.sh)
+After=network.target
+RequiresMountsFor=${data_dir}
+
+[Service]
+Type=forking
+User=postgres
+Group=postgres
+Environment=PGDATA=${data_dir}
+Environment=PATH=${bin_dir}:/usr/bin:/bin
+ExecStart=${bin_dir}/pg_ctl start -D ${data_dir} -l ${log_file} -w -t ${seconds}
+ExecStop=${bin_dir}/pg_ctl stop -D ${data_dir} -m fast -t ${seconds}
+ExecReload=${bin_dir}/pg_ctl reload -D ${data_dir}
+TimeoutStartSec=$(( seconds + 60 ))
+TimeoutStopSec=$(( seconds + 60 ))
+LimitNOFILE=${nofile}
+
+[Install]
+WantedBy=multi-user.target
+EOF
 }
 
 # Reads go.dev's release list (https://go.dev/dl/?mode=json&include=all) on
@@ -784,26 +969,81 @@ if [[ "$INSTALL_POSTGRES" == "true" ]]; then
 create_main_cluster = false
 EOF
 
-    sudo apt-get install -y postgresql postgresql-contrib
+    if [[ "$PG_APT_SOURCE" == "pgdg" ]]; then
+        # postgresql-common ships the script that adds apt.postgresql.org:
+        # it installs the repository's signing key, writes the source for
+        # this release's codename and runs apt-get update. -y answers its
+        # one prompt. Safe to repeat.
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+    fi
 
-    PG_MAJOR="$(psql --version | grep -oE '[0-9]+' | head -n1)"
-    if [[ -z "$PG_MAJOR" ]]; then
-        echo "Could not determine the installed PostgreSQL major version." >&2
+    # The cluster this host already has, if any: the one at PG_DATA_DIR when
+    # that is set, else the one PG_SERVICE_NAME's unit runs (this script
+    # wrote it, PGDATA included). PG_VERSION is the marker initdb leaves, and
+    # holds the major. Read through sudo: the directory is 0700 postgres.
+    PG_UNIT_FILE="/etc/systemd/system/${PG_SERVICE_NAME}.service"
+    UNIT_PG_DATA_DIR=""
+    if [[ -r "$PG_UNIT_FILE" ]]; then
+        UNIT_PG_DATA_DIR="$(unit_pgdata < "$PG_UNIT_FILE")"
+    fi
+    EXISTING_PG_DATA_DIR="${PG_DATA_DIR:-$UNIT_PG_DATA_DIR}"
+    EXISTING_HAS_CLUSTER=false
+    if [[ -n "$EXISTING_PG_DATA_DIR" ]] && sudo test -f "$EXISTING_PG_DATA_DIR/PG_VERSION"; then
+        EXISTING_HAS_CLUSTER=true
+    fi
+    # Before anything is installed or stopped: see pg_cluster_missing.
+    if pg_cluster_missing "$PG_DATA_DIR" "$UNIT_PG_DATA_DIR" "$EXISTING_HAS_CLUSTER" "$FORCE_REINIT_POSTGRES"; then
+        echo "${PG_UNIT_FILE} runs a cluster at ${UNIT_PG_DATA_DIR}, and none is there (no PG_VERSION)." >&2
+        echo "If its filesystem isn't mounted, mount it and rerun; Postgres has not been touched. To start a" >&2
+        echo "new, empty cluster instead, set PG_DATA_DIR to where it should go, or FORCE_REINIT_POSTGRES=true" >&2
+        echo "for the default location." >&2
         exit 1
     fi
-    echo "Detected PostgreSQL major version: ${PG_MAJOR}"
+    EXISTING_PG_MAJOR=""
+    if [[ "$EXISTING_HAS_CLUSTER" == "true" ]]; then
+        EXISTING_PG_MAJOR="$(sudo cat "$EXISTING_PG_DATA_DIR/PG_VERSION")"
+    else
+        EXISTING_PG_DATA_DIR=""
+    fi
 
-    # Package name is generated from the detected major version rather than
-    # hardcoded (e.g. postgresql-18-postgis-3), so this keeps working if
-    # Ubuntu 26.04 bumps its default PostgreSQL version in a point release.
-    sudo apt-get install -y "postgresql-${PG_MAJOR}-postgis-3"
+    # The major used to be read back from `psql --version` after installing
+    # Ubuntu's postgresql metapackage. That is the newest *client* on the
+    # host, which with two majors installed is not the server's.
+    if ! PG_LATEST_MAJOR="$(apt-cache search --names-only '^postgresql-[0-9]+(-postgis-3)?$' | resolve_pg_major)"; then
+        echo "apt has no postgresql-<major> package with a matching postgresql-<major>-postgis-3" >&2
+        echo "(PG_APT_SOURCE=${PG_APT_SOURCE}). Check the apt sources and rerun." >&2
+        exit 1
+    fi
+    if ! PG_MAJOR="$(pg_major_choice "$PG_MAJOR" "$EXISTING_PG_MAJOR" "$PG_LATEST_MAJOR" "$FORCE_REINIT_POSTGRES")"; then
+        exit 1
+    fi
+    echo "PostgreSQL major version: ${PG_MAJOR} (newest available: ${PG_LATEST_MAJOR}; existing cluster: ${EXISTING_PG_MAJOR:-none})"
+    if [[ "$EXISTING_PG_MAJOR" == "$PG_MAJOR" && "$PG_MAJOR" != "$PG_LATEST_MAJOR" ]]; then
+        echo "Keeping the PostgreSQL ${PG_MAJOR} cluster at ${EXISTING_PG_DATA_DIR}. To move to ${PG_LATEST_MAJOR}, rerun with"
+        echo "PG_MAJOR=${PG_LATEST_MAJOR} FORCE_REINIT_POSTGRES=true: that initializes a new, empty cluster, so import and carto"
+        echo "have to run again."
+    fi
 
-    # Defensive cleanup for hosts that ran an earlier version of this script
-    # (or had Postgres installed some other way) before create_main_cluster
-    # was disabled above: drop any postgresql-common-managed "main" cluster
-    # for this version so it can't fight our own cluster for the same port.
-    if command -v pg_lsclusters >/dev/null 2>&1 && pg_lsclusters -h 2>/dev/null | awk -v v="$PG_MAJOR" '$1==v && $2=="main"' | grep -q .; then
-        echo "Dropping pre-existing postgresql-common-managed ${PG_MAJOR}/main cluster"
+    # A postgresql-common "main" cluster of this major, from before
+    # create_main_cluster was disabled above: see pg_main_cluster_to_drop.
+    # Asked here, before the packages below are installed, so a refusal
+    # leaves that cluster running as it was. `|| true`: under pipefail a
+    # failing pg_lsclusters would otherwise read as a refusal.
+    PG_PACKAGED_MAIN_DIR=""
+    if command -v pg_lsclusters >/dev/null 2>&1; then
+        if ! PG_PACKAGED_MAIN_DIR="$({ pg_lsclusters -h 2>/dev/null || true; } | pg_main_cluster_to_drop "$PG_MAJOR" "$FORCE_REINIT_POSTGRES")"; then
+            exit 1
+        fi
+    fi
+
+    # The versioned packages, not the postgresql metapackage, which always
+    # pulls the repository's newest major. dblink, hstore and pg_trgm are
+    # part of postgresql-<major> itself.
+    "${APT_INSTALL[@]}" \
+        "postgresql-${PG_MAJOR}" "postgresql-client-${PG_MAJOR}" "postgresql-${PG_MAJOR}-postgis-3"
+
+    if [[ -n "$PG_PACKAGED_MAIN_DIR" ]]; then
+        echo "FORCE_REINIT_POSTGRES=true: dropping the postgresql-common ${PG_MAJOR}/main cluster at ${PG_PACKAGED_MAIN_DIR}"
         sudo pg_dropcluster --stop "$PG_MAJOR" main
     fi
 
@@ -832,13 +1072,32 @@ export PATH="${PG_BIN_DIR}:\$PATH"
 EOF
     sudo chmod 644 /etc/profile.d/99-abt-postgresql-path.sh
 
-    PG_DATA_DIR="${PG_DATA_DIR:-/var/lib/postgresql/${PG_MAJOR}/main}"
+    if [[ -z "$PG_DATA_DIR" ]]; then
+        if [[ -n "$EXISTING_PG_DATA_DIR" && "$EXISTING_PG_MAJOR" == "$PG_MAJOR" ]]; then
+            PG_DATA_DIR="$EXISTING_PG_DATA_DIR"
+        else
+            PG_DATA_DIR="/var/lib/postgresql/${PG_MAJOR}/main"
+        fi
+        if [[ -n "$EXISTING_PG_DATA_DIR" && "$EXISTING_PG_DATA_DIR" != "$PG_DATA_DIR" ]]; then
+            # A move to another major wipes only a PG_DATA_DIR the operator
+            # named. The old major's directory was never named, so it stays.
+            echo "The PostgreSQL ${EXISTING_PG_MAJOR} cluster at ${EXISTING_PG_DATA_DIR} is left in place; the ${PG_MAJOR} cluster goes to"
+            echo "${PG_DATA_DIR}. Remove the old directory by hand once nothing needs it."
+        fi
+    fi
     PG_LOG_FILE="${PG_LOG_FILE:-/var/log/postgresql/postgresql-${PG_MAJOR}-main.log}"
     stage "Initializing PostgreSQL ${PG_MAJOR} data directory at ${PG_DATA_DIR} (initdb)"
 
-    if ! mountpoint -q "$PG_DATA_DIR" && ! mountpoint -q "$(dirname "$PG_DATA_DIR")"; then
-        echo "Warning: neither ${PG_DATA_DIR} nor its parent directory is a separate mount point." >&2
-        echo "If this is meant to live on a dedicated NVMe device, mount it there before re-running." >&2
+    # findmnt needs a path that exists, and on a fresh host the data
+    # directory doesn't yet: ask about the nearest directory above it that
+    # does.
+    PG_DATA_ANCESTOR="$PG_DATA_DIR"
+    while [[ "$PG_DATA_ANCESTOR" != "/" ]] && ! sudo test -e "$PG_DATA_ANCESTOR"; do
+        PG_DATA_ANCESTOR="$(dirname "$PG_DATA_ANCESTOR")"
+    done
+    if [[ "$(findmnt -n -o TARGET -T "$PG_DATA_ANCESTOR" 2>/dev/null || true)" == "/" ]]; then
+        echo "Warning: ${PG_DATA_DIR} is on the root filesystem. If the database is meant to live on" >&2
+        echo "dedicated NVMe storage, mount that and set PG_DATA_DIR to a path on it before re-running." >&2
     fi
 
     # PG_VERSION is the canonical marker initdb leaves behind; its presence
@@ -896,6 +1155,13 @@ EOF
         sudo mkdir -p "$PG_DATA_DIR"
         sudo chown postgres:postgres "$PG_DATA_DIR"
         sudo chmod 700 "$PG_DATA_DIR"
+        # initdb runs as postgres, which must be able to reach the directory:
+        # under the workspace its parent was just created by root, mode 755,
+        # and the workspace itself is the pipeline user's.
+        if ! sudo -u postgres test -x "$(dirname "$PG_DATA_DIR")"; then
+            echo "The postgres user can't reach $(dirname "$PG_DATA_DIR"): every directory above PG_DATA_DIR needs o+x." >&2
+            exit 1
+        fi
 
         echo "Running initdb for a fresh cluster at ${PG_DATA_DIR} (auth: local ${PG_AUTH_LOCAL}, host ${PG_AUTH_HOST})"
         sudo -u postgres env "PATH=${PG_BIN_DIR}:/usr/bin:/bin" \
@@ -922,35 +1188,27 @@ EOF
     # approach as the sysctl.d/limits.d files above: safe to re-run, always
     # reflects current settings. daemon-reload picks up any change; the
     # actual start/restart happens further down once tuning is applied too.
-    sudo tee "/etc/systemd/system/${PG_SERVICE_NAME}.service" >/dev/null <<EOF
-# Managed by setup_ubuntu.sh -- wraps pg_ctl directly rather than using
-# postgresql-common's cluster tooling, since this cluster was initialized
-# with a plain initdb instead of pg_createcluster.
-[Unit]
-Description=PostgreSQL ${PG_MAJOR} (${PG_DATA_DIR}, managed by setup_ubuntu.sh)
-After=network.target
-
-[Service]
-Type=forking
-User=postgres
-Group=postgres
-Environment=PGDATA=${PG_DATA_DIR}
-Environment=PATH=${PG_BIN_DIR}:/usr/bin:/bin
-ExecStart=${PG_BIN_DIR}/pg_ctl start -D ${PG_DATA_DIR} -l ${PG_LOG_FILE} -w -t 120
-ExecStop=${PG_BIN_DIR}/pg_ctl stop -D ${PG_DATA_DIR} -m fast
-ExecReload=${PG_BIN_DIR}/pg_ctl reload -D ${PG_DATA_DIR}
-TimeoutSec=120
-LimitNOFILE=${NOFILE_LIMIT}
-
-[Install]
-WantedBy=multi-user.target
-EOF
+    pg_unit_file "$PG_MAJOR" "$PG_DATA_DIR" "$PG_BIN_DIR" "$PG_LOG_FILE" "$NOFILE_LIMIT" "$PG_CTL_TIMEOUT" \
+        | sudo tee "/etc/systemd/system/${PG_SERVICE_NAME}.service" >/dev/null
 
     sudo systemctl daemon-reload
     sudo systemctl enable --now "$PG_SERVICE_NAME"
 else
     stage "Skipping PostgreSQL install (INSTALL_POSTGRES=false)"
-    PG_MAJOR="$(psql --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+    # Nothing is installed here, so the cluster is asked what it is: the one
+    # at PG_DATA_DIR, or else the one PG_SERVICE_NAME's unit runs. Only
+    # without one is the major the operator's PG_MAJOR or the client's. See
+    # pg_major_without_install.
+    PG_UNIT_FILE="/etc/systemd/system/${PG_SERVICE_NAME}.service"
+    if [[ -z "$PG_DATA_DIR" && -r "$PG_UNIT_FILE" ]]; then
+        PG_DATA_DIR="$(unit_pgdata < "$PG_UNIT_FILE")"
+    fi
+    CLUSTER_PG_MAJOR=""
+    if [[ -n "$PG_DATA_DIR" ]] && sudo test -f "$PG_DATA_DIR/PG_VERSION"; then
+        CLUSTER_PG_MAJOR="$(sudo cat "$PG_DATA_DIR/PG_VERSION")"
+    fi
+    CLIENT_PG_MAJOR="$(psql --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+    PG_MAJOR="$(pg_major_without_install "$PG_MAJOR" "$CLUSTER_PG_MAJOR" "$CLIENT_PG_MAJOR")"
     PG_DATA_DIR="${PG_DATA_DIR:-/var/lib/postgresql/${PG_MAJOR}/main}"
     PG_BIN_DIR="${PG_BIN_DIR:-/usr/lib/postgresql/${PG_MAJOR}/bin}"
     PG_LOG_FILE="${PG_LOG_FILE:-/var/log/postgresql/postgresql-${PG_MAJOR}-main.log}"
@@ -1023,6 +1281,13 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS dblink;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 SQL
+
+    # A PostGIS package upgrade replaces the library, but the database keeps
+    # the SQL objects of the version it was created with until this runs.
+    # It does nothing when they already match. Run whatever UPGRADE_TOOLS
+    # says: the package can have moved by another route (an earlier run,
+    # unattended-upgrades), and the mismatch is what needs mending.
+    sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 -q -d "${PG_DB}" -tAc "SELECT postgis_extensions_upgrade();"
 
     stage "Tuning postgresql.conf via ALTER SYSTEM (PG_TIER=${PG_TIER}, PG_BULK_LOAD=${PG_BULK_LOAD})"
 

@@ -33,8 +33,8 @@ The client's password isn't the role's. A cluster that `setup_ubuntu.sh` created
       An entry for `127.0.0.1/32` or for the pipeline's role doesn't help. Put a
       `local all postgres peer` line ahead of any stricter `local` line, and reload Postgres.
 
-    On a host set up by `setup_ubuntu.sh`, `pg_hba.conf` is in `PG_DATA_DIR` (default
-    `/var/lib/postgresql/<version>/main`) and the unit is `postgresql-rbt`:
+    On a host set up by `setup_ubuntu.sh`, `pg_hba.conf` is in `PG_DATA_DIR`
+    (`sudo -u postgres psql -c 'SHOW hba_file'` prints its path) and the unit is `postgresql-rbt`:
     `sudo systemctl reload postgresql-rbt`. On a manual install it's
     `/etc/postgresql/<version>/main/pg_hba.conf` and `sudo systemctl reload postgresql`. Naming a
     user in the connection strings would break `peer`; see the `dblink` item under "Report only" in
@@ -160,6 +160,20 @@ The three bundlers each defaulted to the UTC date they started on, and the run c
 `init.sh` allows one run per run directory (`ABT_RUN_DIR`) and the lock is held, either by the run whose PID the message gives or, if that PID has gone, by a stage or Overture script it left running. The message includes the `pgrep` command that finds them. See [One run at a time](../walkthroughs/init-sh.md#one-run-at-a-time).
 
 ## `setup_ubuntu.sh`
+
+**The script stops with `This host's cluster is PostgreSQL 18, and PG_MAJOR asks for 19`.**
+
+A newer PostgreSQL can't start on an older major's data directory, and the script doesn't run `pg_upgrade`. Without `PG_MAJOR` it keeps the major the cluster has. To move, rerun with `PG_MAJOR=19 FORCE_REINIT_POSTGRES=true`: that initializes a new, empty cluster, so `import` and `carto` have to run again. The old cluster's directory is left in place unless `PG_DATA_DIR` names it.
+
+**The script stops with `postgresql-rbt.service runs a cluster at /rbt/pgdata/19, and none is there (no PG_VERSION)`.**
+
+The unit names a data directory that holds no cluster, which is what an array that isn't mounted looks like. Check with `findmnt /rbt` and `cat /proc/mdstat`, mount the filesystem, and rerun. The script stops before it installs or stops anything: carrying on would create an empty cluster on whatever disk is there and point the unit at it. If the cluster really is gone, rerun with `PG_DATA_DIR` set to where a new one should go, or with `FORCE_REINIT_POSTGRES=true` for the default location.
+
+For the same reason the unit won't start at boot without that filesystem (`RequiresMountsFor=`). `systemctl status postgresql-rbt` then shows a failed dependency, not a Postgres error.
+
+**The script stops with `This host has a postgresql-common 18/main cluster at /var/lib/postgresql/18/main`.**
+
+That is the cluster Ubuntu's `postgresql` package creates, as in the [manual steps](../install/ubuntu.md), and `pg_lsclusters` lists it. The script runs its own cluster on the same port under `postgresql-rbt`, so the packaged one has to go, and `pg_dropcluster` deletes its data directory. The script stops before it installs, stops or drops anything. If that cluster holds a database you need, dump it first (`pg_dump`). Then drop it yourself with `sudo pg_dropcluster --stop 18 main` and rerun, or rerun with `FORCE_REINIT_POSTGRES=true`, which drops it and also initializes the script's own cluster from empty.
 
 **A tool the script built or downloaded is newer than the build was tested with.**
 
