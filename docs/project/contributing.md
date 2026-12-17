@@ -1,6 +1,6 @@
 # Contributing
 
-Commit and pull-request titles must be [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) so [git-cliff](https://git-cliff.org/) can keep `CHANGELOG.md` up to date. The repository-root [`CONTRIBUTING.md`](https://github.com/ReleasableBasemapTiles/abt/blob/main/CONTRIBUTING.md) is the source of truth for commit format, squash-merge guidance, and changelog automation: the four sections after this introduction are included from it, so edit them there.
+Commit and pull-request titles must be [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) so [git-cliff](https://git-cliff.org/) can keep `CHANGELOG.md` up to date. The repository-root [`CONTRIBUTING.md`](https://github.com/ReleasableBasemapTiles/abt/blob/main/CONTRIBUTING.md) is the source of truth for commit format, how pull requests are merged, and changelog automation: the four sections after this introduction are included from it, so edit them there.
 
 The rest of this page covers tests and local workflow. As of this writing, this repository has no Python linter or formatter config (no `ruff.toml`, `.flake8`, `mypy.ini`, or `.pre-commit-config.yaml`).
 
@@ -25,7 +25,15 @@ See [Configuration](../install/configuration.md) for more on `env.yaml` vs. `req
 
 ## CI that exists today
 
-Pull requests are checked for Conventional Commit titles and commit messages (`Lint PR`), and for what they would publish to the standalone `abtv2-tools` and `rbt-schema` repositories (`Subtree sync`). A pull request that touches the docs, `CONTRIBUTING.md`, `abtv2-tools/` or the schema files the docs are generated from also gets a `--strict` build of this site (`Docs`), which fails if the build changes a [generated page](testing.md#running-the-suites-locally) that the pull request didn't commit. Pushes to `main` rebuild `CHANGELOG.md`, build and publish this site, and publish both directories to those repositories (see [Upstream Mirrors](mirrors.md)). The **Tests** workflow runs both pytest suites, `cargo test` and the golden cross-check for `vundler-rs`, and `shellcheck` on `init.sh`, `setup_ubuntu.sh` and the subtree-sync script, on pushes to `main` and on pull requests that touch code, schema or tests. Since there's no Python formatter or linter config yet, match the existing code style by eye.
+| Workflow | Checks |
+|---|---|
+| **Lint PR** | The pull request title and every commit are Conventional Commits |
+| **Subtree sync** | What merging would publish to the standalone `abtv2-tools` and `rbt-schema` repositories (see [Upstream Mirrors](mirrors.md)) |
+| **Tests** | Both pytest suites, `cargo test` and the golden cross-check for `vundler-rs`, and `shellcheck` on `init.sh`, `setup_ubuntu.sh` and the subtree-sync script |
+| **Docs** | A `--strict` build of this site, and that every [generated page](testing.md#generated-pages) is committed |
+| **Changelog** | Not a check: it rebuilds `CHANGELOG.md` on `main` |
+
+[What CI enforces](testing.md#what-ci-enforces) says when each one runs and what fails it. Nothing lints or formats Python, so match the existing code style by eye.
 
 ## Style conventions observed in the existing code
 
@@ -39,10 +47,10 @@ These are patterns to follow because they're already used consistently, not a wr
 
 `abtv2-tools/` and `rbt-schema/` were originally separate git repositories, merged into this single monorepo with commit history preserved. `git log -- abtv2-tools/` and `git log -- rbt-schema/` both still work against their respective pre-merge history.
 
-Those repositories are now mirrors of this one. Make changes here, never in a mirror; every merge to `main` publishes the two directories back to them. A pull request that brings commits in from a mirror must be merged with **Create a merge commit**, not squashed. See [Upstream Mirrors](mirrors.md).
+Those repositories are now mirrors of this one. Make changes here, never in a mirror; every merge to `main` publishes the two directories back to them. A pull request that brings commits in from a mirror must be merged with **Create a merge commit**, not squashed or rebased. See [Upstream Mirrors](mirrors.md).
 
 ## Where to go next
 
-- [Testing](testing.md) — full detail on every test suite in the repo and how to run it.
+- [Testing](testing.md) — every test suite in the repo, how to run it, and what CI enforces.
 - [Adding a Layer](../schema/adding-a-layer.md) — the schema-specific contribution workflow for adding or changing a tile layer.
 - [Upstream Mirrors](mirrors.md) — how `abtv2-tools/` and `rbt-schema/` are published to their standalone repositories.

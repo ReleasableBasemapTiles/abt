@@ -448,10 +448,11 @@ The tests, from narrowest to widest scope:
     holds `abtv2-tools@eeb8f4a`, the only reconciliation so far.
   - Publishing runs on every push to `main` and nightly at 06:37 UTC. It uses a token stored in
     the `subtree-sync` environment.
-- **Releases.** git-cliff builds `CHANGELOG.md` from Conventional Commits on every push to `main`
-  and on every `v*` tag. Every PR so far has been merged with a merge commit, which git-cliff
-  skips, so each commit on a PR branch becomes its own changelog line. Version 2.0.0 was cut on
-  2026-09-17. GitHub Releases are created by hand.
+- **Releases.** git-cliff builds `CHANGELOG.md` from Conventional Commits on every push to
+  `main`, on every `v*` tag, and when a GitHub release is published. PRs are merged with a merge
+  commit and never squashed (`CONTRIBUTING.md` has the rule). git-cliff skips the merge commit,
+  so each commit on a PR branch becomes its own changelog line. Version 2.0.0 was
+  cut on 2026-09-17. GitHub Releases are created by hand.
   Commits from before 2026-09-17 don't follow Conventional Commits, so older `git log` subjects
   look inconsistent.
 - **Design history.** `.cursor/plans/*.plan.md` holds the design plan for each major change. Read

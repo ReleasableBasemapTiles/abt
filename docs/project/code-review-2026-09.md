@@ -8,6 +8,8 @@ A review of the whole monorepo, finished on 2026-09-28: `abtv2-tools/` (the Pyth
 
 The fixes are on the `claude/review-fixes-perf` branch, one conventional commit each; the tables name the commit. Findings were checked against the code, and every SQL change ran on a scratch PostgreSQL 18.6 / PostGIS 3.6.4 / GEOS 3.14.1 cluster against synthetic fixtures. Items marked *(inferred)* weren't reproduced, and *(estimate)* marks a gain that nothing has measured yet. The [earlier review](code-review-findings.md) now has a status column.
 
+This page is a record of that review. *(Since settled: …)* marks a short note added later, where a finding no longer describes the code. Step numbers such as `[2/6]` are the ones `init.sh` printed then. It has seven steps now: `[1/7]` to `[5/7]` are the same five, `[6/7]` converts bundles to PMTiles, and the old `[6/6]` is `[7/7]`.
+
 ## Summary
 
 - **Two bugs silently dropped data.** On any concurrent `carto` run, the 48 vCPU default, the water script skipped 11 of its 16 shards, losing 33 of the 50 largest inland water polygons at z5–z11 and bringing back seams at z12+ (B0). And on every build, imposm discarded 21 OSM tags that `carto` reads, and a reject filter never fired (B1).
@@ -23,7 +25,7 @@ The fixes are on the `claude/review-fixes-perf` branch, one conventional commit 
 4. **Clean up old working directories.** Downloads, FlatGeobufs and MBTiles are staged now, but files an interrupted run of the old code left are still skipped. See [Troubleshooting](../reference/troubleshooting.md#download-and-import).
 5. **`init.sh`'s settings are environment variables now** (`ABT_*`, `PYTHON`, and `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, `PG_DB`). It ignores `PG*` variables already exported, so a shell still pointed at another database can't redirect a build. It no longer passes the no-op `-c` to the planet import.
 6. **Scripts that read `summary.json`:** tasks now carry `duration_s`; export records `export_to_fgb` and `export_to_mbtiles` separately, with "not attempted" for a step whose predecessor failed; and a failed `carto` run whose other scripts succeeded reports `PARTIAL_FAILURE` rather than `FAILED` (it still exits 1). See [Working Directory](../overview/working-directory.md#summaryjson).
-7. **Merge with a merge commit or a rebase, not a squash.** [Contributing](contributing.md) prefers squash-merges, which would fold these commits into one changelog entry.
+7. **Merge with a merge commit or a rebase, not a squash.** [Contributing](contributing.md) prefers squash-merges, which would fold these commits into one changelog entry. *(Since settled: Contributing now asks for a merge commit, and no squash.)*
 
 ## Bugs fixed
 
@@ -132,7 +134,7 @@ These need a decision rather than a fix, or change the output in ways the mainta
 - **`init.sh` can't restart between download and export.** `--from` takes only `download` or `export`, and `import` won't overwrite an existing OSM import without `--force`, so running it again from the start stops at [2/6].
 - **`init.sh` only checks that AWS variables are set.** *(Since settled: `init.sh` checks no AWS variables, and `--publish` runs [`publish --preflight`](../pipeline/publish.md) against the bucket before the build.)* It required `AWS_SESSION_TOKEN`, so it rejects instance-role and profile credentials, and temporary credentials can expire during a day-long build, before [6/6]. A live `aws sts get-caller-identity` check would need STS reachable, which a host that reaches S3 only through a VPC endpoint may not have, so the check stayed as it is and the docs describe the risk.
 - **The Overture scripts have `shellcheck` findings**, so CI doesn't lint them yet: SC2011 (warning, `ls | xargs`) at `fetch.sh:70`; SC2086 at `fetch.sh:47`; SC1091 at `fetch.sh:14` and `tile.sh:12`; SC2016 at `tile.sh:105` (all informational).
-- **Working-directory quirks** (see [Working Directory](../overview/working-directory.md)): `export` writes its `tippecanoe` logs into `logs/<run_id>/fgb/` and leaves `mbtiles/` empty; `vundler` writes its log inside the output tree it produces, and never clears that tree, so bundles from an earlier, higher-zoom conversion stay behind; `tmp/ogr_tmp`, `tmp/tippecanoe_tmp` and `TileLayer.mbtiles_tmp_dir` are created or defined but unused; `bundler` needs a Postgres configuration it never uses; and `run_id` has one-second resolution.
+- **Working-directory quirks** (see [Working Directory](../overview/working-directory.md)): `export` writes its `tippecanoe` logs into `logs/<run_id>/fgb/` and leaves `mbtiles/` empty *(since settled: each layer's `ogr2ogr` and `tippecanoe` logs go straight into `logs/<run_id>/`, and `fgb/` holds only the `<database>_pgconfig.log`; see [Troubleshooting](../reference/troubleshooting.md#start-here))*; `vundler` writes its log inside the output tree it produces, and never clears that tree, so bundles from an earlier, higher-zoom conversion stay behind; `tmp/ogr_tmp`, `tmp/tippecanoe_tmp` and `TileLayer.mbtiles_tmp_dir` are created or defined but unused; `bundler` needs a Postgres configuration it never uses; and `run_id` has one-second resolution.
 - *(inferred)* `009` and `022` leave logged scratch tables behind.
 - From the earlier review: R1–R3 stand by design, and R5 and R7–R10 are open. Zip-flattening collisions are pinned by a test, as intended.
 

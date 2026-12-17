@@ -103,10 +103,10 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
   - a subject that ends with a period
   - a header over 100 characters
   - any body or footer line over 100 characters
-- **Every commit subject on your branch becomes a changelog line.** `CONTRIBUTING.md` asks for
-  squash merges, but so far every PR has landed as a merge commit. git-cliff skips the merge
-  commit and lists each branch commit instead. Write each subject as a user-facing entry, and
-  don't leave fixup commits on the branch.
+- **Every commit subject on your branch becomes a changelog line.** PRs are merged with a merge
+  commit and never squashed (`CONTRIBUTING.md` has the rule). git-cliff skips the merge commit
+  and lists each branch commit instead. Write each subject as a user-facing entry,
+  and don't leave fixup commits on the branch.
 - Fill in the PR template's `## Summary` and `## Test plan` sections.
 - Don't edit `CHANGELOG.md`. The Changelog workflow regenerates it from the commits on `main`.
 
