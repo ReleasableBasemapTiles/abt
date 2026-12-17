@@ -2,8 +2,9 @@
 version, the UTC-date default, malformed values), init_bundler stamping it
 over anything in tile-metadata/metadata.py, and the --data-version option and
 ABT_DATA_VERSION variable. Also that the run summary records how long the
-join took. The schema, Postgres and the join itself are replaced. One test
-at the end covers how --additional-mbtiles reads in help."""
+join took and which tool did it, and the --join-tool option. The schema,
+Postgres and the join itself are replaced. One test at the end covers how
+--additional-mbtiles reads in help."""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -105,6 +106,27 @@ def test_init_bundler_records_how_long_the_join_took(run, tmp_path, monkeypatch)
     assert (task["task"], task["status"], task["duration_s"]) == ("tile_join", "SUCCESS", 3.5)
 
 
+def test_init_bundler_joins_with_tile_join_unless_told_otherwise(run):
+    assert run().join_tool.value == "tile-join"
+
+
+def test_init_bundler_passes_the_join_tool_to_the_bundle(run):
+    assert run(join_tool="tilejoin-rs").join_tool.value == "tilejoin-rs"
+
+
+def test_the_summary_names_the_tool_that_did_the_join(run, tmp_path):
+    # The two tools' durations are what a planet run compares, so the
+    # summary has to say which one a duration belongs to.
+    run(join_tool="tilejoin-rs")
+    assert _join_task(tmp_path / "work")["task"] == "tilejoin_rs"
+
+
+def test_init_bundler_refuses_a_join_tool_it_does_not_know_before_creating_anything(run, tmp_path):
+    with pytest.raises(ValueError):
+        run(join_tool="tippecanoe")
+    assert not (tmp_path / "work").exists()
+
+
 def test_init_bundler_records_how_long_a_failed_join_ran(run, tmp_path, monkeypatch):
     def fail(bundle):
         raise RuntimeError("tile-join exited 1")
@@ -168,6 +190,25 @@ def test_no_option_leaves_the_version_to_the_default(invoke):
     result, calls = invoke()
     assert result.exit_code == 0, result.output
     assert calls[0]["data_version"] is None
+
+
+def test_join_tool_defaults_to_tile_join(invoke):
+    result, calls = invoke()
+    assert result.exit_code == 0, result.output
+    assert calls[0]["join_tool"] == "tile-join"
+
+
+def test_join_tool_option_selects_tilejoin_rs(invoke):
+    result, calls = invoke("--join-tool", "tilejoin-rs")
+    assert result.exit_code == 0, result.output
+    assert calls[0]["join_tool"] == "tilejoin-rs"
+
+
+def test_an_unknown_join_tool_is_rejected_before_anything_runs(invoke):
+    result, calls = invoke("--join-tool", "tippecanoe")
+    assert result.exit_code != 0
+    assert calls == []
+    assert "tilejoin-rs" in result.output  # the message lists what it accepts
 
 
 def test_malformed_option_is_rejected_before_anything_runs(invoke):

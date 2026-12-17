@@ -56,6 +56,7 @@ single_aux_file_aliases = ['-a', '--aux-file']
 
 projection_override_aliases = ['--projection-override']
 output_name_aliases = ['-o', '--output-name']
+join_tool_aliases = ['--join-tool']
 data_version_aliases = ['--data-version']
 vundler_input_aliases = ['-i', '--input-path']
 vundler_output_dir_aliases = ['-o', '--output-dir']
@@ -208,6 +209,18 @@ output_name_field = typer.Option(
     ...,
     *output_name_aliases,
     help="Filename for the bundled output. Defaults to joined.mbtiles.",
+)
+
+# The choices come from the parameter's type (bundler_model.JoinTool), so
+# they aren't repeated here.
+join_tool_field = typer.Option(
+    ...,
+    *join_tool_aliases,
+    help=(
+        "Program that joins the layers. tile-join is tippecanoe's. tilejoin-rs runs "
+        "abt-tilejoin, which is experimental: it joins each tile's layers without decoding "
+        "them, and stops if two inputs bring a layer of the same name."
+    ),
 )
 
 DATA_VERSION_FORMAT = "YYYY-MM-DD.N"

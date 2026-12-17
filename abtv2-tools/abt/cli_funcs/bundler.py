@@ -1,14 +1,14 @@
 import time
 import typer
 from datetime import datetime, timezone
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Optional, Union
 from pathlib import Path
 import importlib.util
 
 from .cli_helpers import get_pg_config, get_tile_layers_for_bundler
 
 from ..schema import DataSchema, ProcessingDirectorySchema
-from ..export.bundler_model import Bundler
+from ..export.bundler_model import Bundler, JoinTool
 from ..export.bundler import export_bundled
 from ..utils.run_reporter import RunReporter
 
@@ -18,6 +18,7 @@ from ..utils.fields import (
     pg_config_field,
     additional_mbtiles_field,
     output_name_field,
+    join_tool_field,
     optional_max_zoom_field,
     data_version_field,
     check_data_version,
@@ -57,8 +58,10 @@ def init_bundler(
     output_name: Optional[str] = None,
     max_zoom: Optional[int] = None,
     data_version: Optional[str] = None,
+    join_tool: Union[JoinTool, str] = JoinTool.TILE_JOIN,
 ):
-    """Bundles exported tile layers into a single MBTiles file via tile-join.
+    """Bundles exported tile layers into a single MBTiles file via tile-join,
+    or via abt-tilejoin when `join_tool` says so.
 
     Args:
         working_dir: Root directory for all processing and output files.
@@ -75,12 +78,17 @@ def init_bundler(
         data_version: Optional version to stamp on the bundle, as
             YYYY-MM-DD.N. Defaults to the UTC date this run starts on, with
             a counter of 0. See resolve_data_version.
+        join_tool: The program that does the join, as a JoinTool or its
+            value ("tile-join" or "tilejoin-rs"). Defaults to tile-join.
 
     Raises:
-        ValueError: If data_version is not of the form YYYY-MM-DD.N.
+        ValueError: If data_version is not of the form YYYY-MM-DD.N, or
+            join_tool is not one of JoinTool's values.
     """
-    # First, so a malformed version fails before anything is created.
+    # First, so a malformed version or an unknown tool fails before anything
+    # is created.
     version = resolve_data_version(data_version)
+    join_tool = JoinTool(join_tool)
     data_schema = DataSchema(base_schema_dir=schema_dir)
     processing_directory = ProcessingDirectorySchema.init_working_directories(working_dir=working_dir)
     reporter = RunReporter(run_id=processing_directory.run_id, command="abt bundler")
@@ -104,20 +112,22 @@ def init_bundler(
         metadata=joined_metadata,
         package_name=output_name or "joined.mbtiles",
         max_zoom=max_zoom,
+        join_tool=join_tool,
     )
-    print("--- Bundling tile layers ---")
+    print(f"--- Bundling tile layers with {join_tool.binary} ---")
     print(f"--- Log directory: {bundle.bundled_dir} ---")
     # Timed like every other stage's tasks. The join is this command's only
     # task and runs for hours on a planet bundle; without a duration its
-    # summary can't show where the bundler stands among the stages.
+    # summary can't show where the bundler stands among the stages. The task
+    # is named for the tool, so the duration says which one it measured.
     started = time.monotonic()
     try:
         export_bundled(bundle)
-        reporter.record(stage="bundle", task="tile_join", status="SUCCESS", duration_s=time.monotonic() - started)
+        reporter.record(stage="bundle", task=join_tool.task, status="SUCCESS", duration_s=time.monotonic() - started)
         print("--- Bundler complete ---")
     except Exception as e:
         reporter.record(
-            stage="bundle", task="tile_join", status="FAILED", error=str(e), duration_s=time.monotonic() - started
+            stage="bundle", task=join_tool.task, status="FAILED", error=str(e), duration_s=time.monotonic() - started
         )
         raise
     finally:
@@ -138,8 +148,10 @@ def cli_bundler(
     output_name: Annotated[str, output_name_field] = None,
     max_zoom: Annotated[Optional[int], optional_max_zoom_field] = None,
     data_version: Annotated[Optional[str], data_version_field] = None,
+    join_tool: Annotated[JoinTool, join_tool_field] = JoinTool.TILE_JOIN,
 ):
-    """Join the per-layer MBTiles into one bundle with tile-join.
+    """Join the per-layer MBTiles into one bundle with tile-join, or with
+    abt-tilejoin under --join-tool tilejoin-rs.
 
     Writes <working-dir>/bundled/joined.mbtiles (or --output-name) with the
     metadata from <schema-dir>/tile-metadata/metadata.py, and with the data
@@ -156,6 +168,7 @@ def cli_bundler(
         max_zoom: Optional zoom cap for the bundle. Omit for no cap.
         data_version: Version to stamp on the bundle, as YYYY-MM-DD.N. Defaults
             to the UTC date the bundler starts on, with .0.
+        join_tool: The program that does the join. Defaults to tile-join.
     """
     try:
         reporter = init_bundler(
@@ -166,6 +179,7 @@ def cli_bundler(
             output_name=output_name,
             max_zoom=max_zoom,
             data_version=data_version,
+            join_tool=join_tool,
         )
     except Exception as e:
         typer.echo(f"Error during bundler process: {e}. Check logs for details.", err=True)

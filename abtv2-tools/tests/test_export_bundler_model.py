@@ -1,5 +1,6 @@
 """Tests for abt.export.bundler_model.Bundler: tile_join_cmd,
-build_tile_join_cmd, _has_tiles, and the tile_list discovery/skip logic
+build_tile_join_cmd, build_join_cmd for each join tool, _has_tiles, and the
+tile_list discovery/skip logic
 (and the NOTE lines it prints for each kind of skip). Uses real (tiny)
 sqlite files on disk rather than mocking sqlite3 -- these are the actual
 mechanics _has_tiles checks."""
@@ -8,7 +9,10 @@ import re
 import sqlite3
 from pathlib import Path
 
-from abt.export.bundler_model import Bundler
+import pytest
+from pydantic import ValidationError
+
+from abt.export.bundler_model import Bundler, JoinTool
 from abt.export.tile_layer_model import GeometryTypes, TileLayer
 from abt.utils.pg_config import PGConfig
 
@@ -113,6 +117,62 @@ def test_tile_join_cmd_delegates_to_build_tile_join_cmd_with_tile_list(tmp_path)
     bundler = make_bundler(tmp_path, additional_mbtiles=[extra])
 
     assert bundler.tile_join_cmd == bundler.build_tile_join_cmd(bundler.tile_list)
+
+
+# --- build_join_cmd -------------------------------------------------------
+
+def test_build_join_cmd_is_the_tile_join_command_unless_told_otherwise(tmp_path):
+    bundler = make_bundler(tmp_path, metadata={"name": "Custom Package Name"})
+    files, out = [tmp_path / "a.mbtiles"], tmp_path / "out.mbtiles"
+
+    assert bundler.join_tool is JoinTool.TILE_JOIN
+    assert bundler.build_join_cmd(files, output=out) == bundler.build_tile_join_cmd(files, output=out)
+
+
+def test_build_join_cmd_for_tilejoin_rs_runs_abt_tilejoin_on_the_same_files(tmp_path):
+    bundler = make_bundler(tmp_path, join_tool="tilejoin-rs", metadata={"name": "Custom Package Name"})
+    a, b, out = tmp_path / "a.mbtiles", tmp_path / "b.mbtiles", tmp_path / "out.mbtiles"
+
+    cmd = bundler.build_join_cmd([a, b], output=out)
+
+    assert cmd[:2] == ["abt-tilejoin", "join"]
+    assert cmd[cmd.index("-n") + 1] == "Custom Package Name"
+    # --output, spelled as tile-join spells it: bundler.py and its tests find
+    # the output path by that flag whichever tool runs.
+    assert cmd[cmd.index("--output") + 1] == str(out)
+    assert cmd[-2:] == [str(a), str(b)]
+    # -pk tells tile-join not to drop tiles over 500 KB. abt-tilejoin has no
+    # size limit and no such flag.
+    assert "-pk" not in cmd
+
+
+def test_tilejoin_rs_gets_the_default_name_when_the_schema_has_none(tmp_path):
+    cmd = make_bundler(tmp_path, join_tool=JoinTool.TILEJOIN_RS).build_join_cmd([tmp_path / "a.mbtiles"])
+
+    assert re.fullmatch(r"Army Basemap Tiles \(Build: \d{4}-\d{2}-\d{2}\)", cmd[cmd.index("-n") + 1])
+    assert cmd[cmd.index("--output") + 1] == str(tmp_path / "joined.mbtiles")
+
+
+def test_tilejoin_rs_is_told_to_keep_each_input_connections_cache_small(tmp_path):
+    # abt-tilejoin opens a connection for every input on every thread. At
+    # SQLite's default each can grow to about 8 MiB, and init.sh runs three
+    # bundlers at once.
+    cmd = make_bundler(tmp_path, join_tool="tilejoin-rs").build_join_cmd([tmp_path / "a.mbtiles"])
+
+    assert cmd[cmd.index("--reader-cache-kb") + 1] == "512"
+
+
+@pytest.mark.parametrize("tool, binary, task", [
+    ("tile-join", "tile-join", "tile_join"),
+    ("tilejoin-rs", "abt-tilejoin", "tilejoin_rs"),
+])
+def test_each_join_tool_names_its_binary_and_its_summary_task(tool, binary, task):
+    assert (JoinTool(tool).binary, JoinTool(tool).task) == (binary, task)
+
+
+def test_a_join_tool_the_bundler_does_not_know_is_refused(tmp_path):
+    with pytest.raises(ValidationError):
+        make_bundler(tmp_path, join_tool="tippecanoe")
 
 
 # --- _has_tiles ---------------------------------------------------------
