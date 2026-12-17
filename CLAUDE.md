@@ -12,7 +12,8 @@ auxiliary open datasets, loads them into PostGIS, exports one `.mbtiles` per lay
 those into a single `.mbtiles`. An optional last stage converts that file to an Esri Compact Cache
 V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `import` → `carto` →
 `export` → `bundler` → `vundler`. Each stage reads `-s/--schema-dir` and writes under
-`-w/--working-dir`.
+`-w/--working-dir`. Two more stages read the bundle: `pmtiles` converts it to a PMTiles archive, and
+`publish` puts a three-projection build into the S3 release layout.
 
 - `abtv2-tools/` is the engine: `abt-tools.py` (a Typer CLI), the `abt/` package, and `tests/`.
   `vundler-rs/` is the Rust `abt-vundler` binary that the `vundler` stage shells out to.
@@ -95,7 +96,7 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
 
 - Use Conventional Commits: `type(scope): description`. The types are `feat fix docs style
   refactor perf test build ci chore revert`. Scope is optional; examples are `init`, `overture`,
-  `schema`, `bundler`, `vundler`, `sync`, `docs`, and `ci`. Mark a breaking change with `feat!:`
+  `schema`, `bundler`, `vundler`, `publish`, `sync`, `docs`, and `ci`. Mark a breaking change with `feat!:`
   or a `BREAKING CHANGE:` footer.
 - commitlint (`config-conventional`) also rejects:
   - a capitalized subject (`fix: Correct …`)
@@ -233,7 +234,7 @@ EOF
     `importlib.util.spec_from_file_location`.
 - **Some known issues are unfixed on purpose.** They're waiting on a product decision: R5 and
   R7–R10 in `docs/project/code-review-findings.md` (R1–R3 stand by design), the
-  "Report only" section of `docs/project/code-review-2026-09.md`, and L4, L6, and L13 in
+  "Report only" section of `docs/project/code-review-2026-09.md`, and L6 and L13 in
   `docs/project/code-review-2026-11.md`. One example is the connection that each `PGConfig`
   query method except `table_sizes` leaks on every call (R5). Raise these issues rather than
   fixing them in passing.
@@ -278,8 +279,14 @@ EOF
 
 - **`init.sh`** is the production run. It always builds the planet and runs for hours. Its data
   goes under `/rbt` unless `ABT_WORKSPACE_DIR` or another variable that `bash init.sh --help`
-  lists says otherwise, and `--help` is the only safe way to run it. Unless you pass
-  `--no-upload`, it requires `aws` and AWS STS credentials before it starts, and uploads to S3.
+  lists says otherwise, and `--help` is the only safe way to run it. It writes to S3 only with
+  `--publish`. Without it the last step is a read-only dry run of `publish`, and `--no-upload`
+  skips that too.
+- **`publish --execute`** replaces the release in `latest/` of the destination bucket, which by
+  default is the one every consumer reads. Without `--execute` the command only reads the bucket.
+  Never pass `--execute` to try a change: the tests use an in-memory S3 client
+  (`abtv2-tools/tests/publish_fakes.py`), and a real trial needs `--destination` pointed at a
+  scratch prefix.
 - **`setup_ubuntu.sh`** rewrites sysctl and ulimit settings, installs a systemd unit, and can run
   `initdb` on a cluster. By default every run re-tunes and restarts Postgres, with
   `wal_level=minimal` and `synchronous_commit=off`, which rule out replication and archiving

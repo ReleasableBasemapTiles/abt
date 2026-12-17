@@ -15,7 +15,7 @@ Terms these docs and the code use, in alphabetical order.
 :   Every source that isn't OSM: Natural Earth, NGA GeoNames, OurAirports, FieldMaps boundaries, USGS names, LSIB, DISDI/MIRTA and others. Each has a JSON config in `rbt-schema/import/aux_data/`, `import` loads it into the `aux_data` Postgres schema with `ogr2ogr`, and `import -c/--clip-aux` clips it to the extract's bounding box. See [Auxiliary Data](../schema/aux-data.md).
 
 **BTIS**
-:   The Basemap Tile Package convention, NGA.IS.0081-1. A tileset built with a **projection override** isn't standard MBTiles, so `export` adds the convention's `crs` metadata row to each layer's tiles and `bundler` writes `crs`, `btp_schema_version` and `changelog_url` into the bundle, for downstream tools to detect. `init.sh` uploads such a bundle as `RBT.btis` instead of `RBT.mbtiles`.
+:   The Basemap Tile Package convention, NGA.IS.0081-1. A tileset built with a **projection override** isn't standard MBTiles, so `export` adds the convention's `crs` metadata row to each layer's tiles and `bundler` writes `crs`, `btp_schema_version` and `changelog_url` into the bundle, for downstream tools to detect. A release publishes the EPSG:3395 bundle as `RBT.btis`; the EPSG:4087 one is published as `RBT.mbtiles`.
 
 **Bulk-load profile**
 :   The Postgres settings `setup_ubuntu.sh` applies unless `PG_BULK_LOAD=false`: `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off`, so tables carto creates and fills in one transaction skip the WAL. It rules out replication and WAL archiving. See [Performance & Sizing](../install/performance.md#bulk-load-profile).
@@ -31,6 +31,9 @@ Terms these docs and the code use, in alphabetical order.
 
 **Compact Cache V2**
 :   Esri's tile-cache layout, `tile/L<zoom>/R<row>C<col>.bundle`, used inside a `.vtpk`. `vundler` writes the tiles and a bare `metadata.json`, not a complete `.vtpk`.
+
+**Data version**
+:   `YYYY-MM-DD.N`: a build date and a counter for rebuilds that day. `bundler` stamps it on the bundle as the `version` metadata row (`--data-version`, `ABT_DATA_VERSION`), and it names the **release** the bundle is published in.
 
 **Dissolve shards**
 :   How many `dblink` worker connections the water (`005a`) and land-cover (`009`) scripts split their polygon dissolves across: the `abt.dissolve_shards` setting. It's 16 when `carto` runs sequentially; when groups run concurrently, `carto` sets it for each group from that group's share of the host's CPUs.
@@ -65,17 +68,26 @@ Terms these docs and the code use, in alphabetical order.
 **Planet**
 :   The whole-world OSM file, `-k planet`. `download` fetches it from several mirrors at once with `aria2c` and checks its MD5.
 
+**PMTiles (`.pmtiles`)**
+:   A single-file tile archive that a client reads over HTTP range requests, with no tile server. The `pmtiles` command converts a bundle to one by running the `pmtiles` CLI (protomaps/go-pmtiles). See [PMTiles](../pipeline/pmtiles.md).
+
 **Prefix, groups, suffix**
 :   `carto`'s phases under an **execution plan**: the prefix scripts run one at a time first, then the independent groups up to `-n/--carto-concurrency` at a time, then the suffix once every group has succeeded.
 
 **Projection override**
 :   `export --projection-override EPSG:<code>`: tiles in a metres-based CRS other than Web Mercator (EPSG:3857). `init.sh` builds 3857, 3395 and 4087 by default, each other than 3857 in its own `<run dir>-<srs>` working directory.
 
+**Publish**
+:   The `publish` command. It moves the **release** in the bucket's `latest/` to `releases/<data version>/`, uploads the new build to `latest/`, and writes `latest/manifest.json` last. A dry run unless `--execute`. See [Publish](../pipeline/publish.md).
+
 **RBT**
 :   Releasable Basemap Tiles: the tileset this repository's schema defines. It names `rbt-schema/`, the tileset's metadata (`"Releasable Basemap Tiles (RBT)"`), `init.sh`'s `RBT.mbtiles` bundles, the Postgres role and database `setup_ubuntu.sh` creates (`rbt`), and the GitHub organization.
 
 **RBT Small**
 :   A zoom-capped copy of the bundle, built from the same layer tiles with `bundler -z 8 -o rbt_small.mbtiles`. Give it its own `-o`, or it replaces `joined.mbtiles`.
+
+**Release**
+:   One **data version** of the tileset as published: the 3857, 3395 and 4087 bundles, the 3857 and 4087 PMTiles archives, the **TERRAIN** files, and a `manifest.json` that lists them.
 
 **Run ID**
 :   The `YYYY-MM-DD_HHMMSS` time a command started, which names its `logs/<run_id>/` folder. See [Working Directory](working-directory.md#logs).
@@ -85,6 +97,9 @@ Terms these docs and the code use, in alphabetical order.
 
 **Schema directory**
 :   The `-s/--schema-dir` every command reads its configuration from, normally `rbt-schema/`: OSM mappings, aux-data sources, `carto_sql/`, export layer configs and tile metadata. Commands never write to it.
+
+**TERRAIN**
+:   The terrain tilesets a **release** ships beside RBT (`TERRAIN.mbtiles`, `TERRAIN.pmtiles`, `TERRAIN.btis`). Nothing in this repository builds or uploads them; `publish` carries them from one release to the next.
 
 **Tier**
 :   One of the two documented host sizes: planet (48 vCPU, 384 GB) and small extract (8 vCPU, 32 GB). `setup_ubuntu.sh`'s `PG_TIER` picks the Postgres settings for one, and the CLI's worker defaults scale with the CPU count. See [Performance & Sizing](../install/performance.md).

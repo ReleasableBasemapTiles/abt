@@ -88,5 +88,6 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `bundler` in context as part
   of a full run.
-- [Export](export.md) — the previous stage; [Vundler](vundler.md) — the next,
-  optional one.
+- [Export](export.md) — the previous stage. [Vundler](vundler.md),
+  [PMTiles](pmtiles.md) and [Publish](publish.md) — the stages that read the
+  bundle.

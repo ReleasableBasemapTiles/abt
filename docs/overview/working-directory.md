@@ -24,6 +24,7 @@ Every command except `vundler` creates the top-level folders below when it start
 ├── bundled/
 │   ├── joined.mbtiles             bundler (or the name given to -o/--output-name)
 │   ├── joined_bundler.log         bundler: tile-join's output
+│   ├── joined.pmtiles             pmtiles: the bundle as a PMTiles archive
 │   ├── _tmp/                      bundler -z: the zoom-trimmed copies of its inputs, deleted after the join
 │   └── vundled/p12/               vundler: the Esri Compact Cache V2 tree, with a logs/ folder inside
 ├── tmp/                           export: scratch space for ogr2ogr and tippecanoe
@@ -44,6 +45,7 @@ Nothing is written straight to its final name, so a killed or failed run never l
 | A FlatGeobuf | `flatgeobuf/.partial/<layer_id>.fgb` | once `ogr2ogr` exits 0 |
 | An MBTiles | `mbtiles/.partial/<layer_id>.mbtiles` | once `tippecanoe` exits 0 and its metadata is set |
 | The bundle | `bundled/.partial/joined.mbtiles` | once `tile-join` exits 0 and its metadata is set |
+| A PMTiles archive | `bundled/.partial/joined.pmtiles`, and `pmtiles`' own temp file, `bundled/pmtiles<digits>` | once `pmtiles convert` exits 0; a failed run deletes both |
 | A run summary | `logs/<run_id>/summary.json.tmp` | once the whole file is written |
 
 A working directory from before this staging can still hold truncated files. See [Troubleshooting](../reference/troubleshooting.md#download-and-import) for which ones to delete.
@@ -57,6 +59,8 @@ A working directory from before this staging can still hold truncated files. See
 | `carto` | nothing | every script |
 | `export` | an `.fgb` that exists; an `.mbtiles` that holds tiles | everything else |
 | `bundler` | nothing | the join. The previous bundle stays in place until the new one is finished, then is replaced. |
+| `pmtiles` | nothing | the conversion. The previous archive stays in place until the new one is finished, then is replaced. |
+| `publish` | nothing. It refuses a data version that's already in the bucket. | the checks and the plan; it writes to S3 only with `--execute` |
 | `vundler` | nothing, but it writes into the existing tree without clearing it | every bundle this conversion covers; bundles only an earlier conversion wrote (at a higher `-z`, say) stay |
 
 To redo one download or one layer, delete its file and rerun the command. Delete `bundled/vundled/p12/` before rerunning `vundler` at a lower zoom. `bundler -z` without `-o` replaces `joined.mbtiles`, so give a zoom-capped bundle its own name, e.g. `-z 8 -o rbt_small.mbtiles`. `vundler` reads `bundled/joined.mbtiles` unless `-i/--input-path` names another file.
@@ -73,7 +77,7 @@ Each command run (except `vundler`) writes into a new `logs/<run_id>/` folder, w
 | `fgb/` | `export` | each layer's `ogr2ogr` log (`<layer_id>_export_to_fgb.log`) and its `tippecanoe` log (`<layer_id>_export_to_mbtiles.log`) |
 | `mbtiles/` | nothing yet | created for every run, but `export` writes its `tippecanoe` logs into `fgb/` |
 
-`bundler` writes `tile-join`'s log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship.
+`bundler` writes `tile-join`'s log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. `pmtiles` writes `joined_pmtiles.log` straight into `logs/<run_id>/`.
 
 ## `summary.json`
 

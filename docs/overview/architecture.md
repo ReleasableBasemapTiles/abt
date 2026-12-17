@@ -15,7 +15,7 @@ Neither half is useful alone. See the [Repository Tour](repo-tour.md) for what's
 
 ## From CLI invocation to subprocess
 
-`abt-tools.py` is a [Typer](https://typer.tiangolo.com/) app (`app = typer.Typer(add_completion=False)`). A root `@app.callback()` runs before every command to raise the process's open-file limit (every command shells out to a tool that inherits this process's descriptor limit, and `tippecanoe` in particular scales its own descriptor use to the host's core count), then the entrypoint mounts seven sub-apps, one per subcommand: `download`, `import` (`import_to_pg`), `carto` (`run_carto`), `export` (`export_tiles`), `bundler`, `vundler`, and the debug-only `debug_aux_import` (`import_aux_single`).
+`abt-tools.py` is a [Typer](https://typer.tiangolo.com/) app (`app = typer.Typer(add_completion=False)`). A root `@app.callback()` runs before every command to raise the process's open-file limit (every command shells out to a tool that inherits this process's descriptor limit, and `tippecanoe` in particular scales its own descriptor use to the host's core count), then the entrypoint mounts nine sub-apps, one per subcommand: `download`, `import` (`import_to_pg`), `carto` (`run_carto`), `export` (`export_tiles`), `bundler`, `vundler`, `pmtiles`, `publish`, and the debug-only `debug_aux_import` (`import_aux_single`).
 
 Each subcommand follows the same shape: a thin `cli_funcs/*.py` module parses flags and wires up a `DataSchema`/`ProcessingDirectorySchema`, then hands off to a stage-specific engine module that does the real work and ultimately shells out to an external tool. For `export`, concretely:
 
@@ -27,7 +27,7 @@ abt export ...
   -> ogr2ogr / tippecanoe            (external subprocess tools, actually doing the conversion)
 ```
 
-The other stages follow the same pattern with their own engine modules — `import` uses `abt/importer/importer.py`, `carto` uses `abt/carto_processing_model.py`, `bundler` uses `abt/export/bundler.py` plus `abt/export/bundler_model.py`, and `vundler` uses `abt/vundler.py`/`abt/vundler_model.py` (or, in production, the Rust rewrite in `vundler-rs/` — see [vundler-rs](../reference/vundler-rs.md)). See the [Pipeline Stages](../pipeline/download.md) section for each stage's own page, and the [abt-tools CLI reference](../reference/cli.md) for the full flag surface.
+The other stages follow the same pattern with their own engine modules — `import` uses `abt/importer/importer.py`, `carto` uses `abt/carto_processing_model.py`, `bundler` uses `abt/export/bundler.py` plus `abt/export/bundler_model.py`, and `vundler` uses `abt/vundler.py`/`abt/vundler_model.py` (or, in production, the Rust rewrite in `vundler-rs/` — see [vundler-rs](../reference/vundler-rs.md)). `pmtiles` uses `abt/pmtiles.py`, and `publish` uses `abt/publish.py`, the one engine module that calls a service (S3, through boto3) instead of running a tool. See the [Pipeline Stages](../pipeline/download.md) section for each stage's own page, and the [abt-tools CLI reference](../reference/cli.md) for the full flag surface.
 
 ## The PostgreSQL schema flow
 
