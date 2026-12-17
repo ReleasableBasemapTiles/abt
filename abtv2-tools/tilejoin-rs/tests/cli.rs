@@ -498,6 +498,35 @@ fn a_build_that_read_the_crates_cargo_config_has_private_page_caches() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("shared page cache"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_join_that_needs_more_open_files_than_allowed_stops_before_writing() {
+    let dir = scratch_dir("fd_limit");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+    std::fs::write(&out, b"the previous bundle").unwrap();
+
+    // sh's `ulimit -n` lowers the hard limit along with the soft one, so the
+    // binary cannot raise it again. Two inputs on 64 threads is 128
+    // connections; (64 - 16) / 2 = 24 threads would fit.
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(r#"ulimit -n 64 && exec "$0" "$@""#)
+        .arg(binary())
+        .args(["join", "--threads", "64", "--output"])
+        .arg(&out)
+        .args([&a, &b])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("128 files at once"), "{stderr}");
+    assert!(stderr.contains("may open 64"), "{stderr}");
+    assert!(stderr.contains("--threads 24"), "{stderr}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"the previous bundle");
+}
+
 #[test]
 fn version_flag_names_the_binary() {
     let output = Command::new(binary()).arg("--version").output().unwrap();

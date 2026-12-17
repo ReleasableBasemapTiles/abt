@@ -133,22 +133,62 @@ fn main() -> Result<()> {
     }
 }
 
+/// File descriptors a join needs beyond its input connections: the standard
+/// streams, the output database, and the temporary files SQLite sorts the
+/// output's index in.
+const FD_HEADROOM: u64 = 16;
+
+/// The soft open-file limit to ask for, given the hard one. macOS rejects a
+/// soft limit above OPEN_MAX (10240) even when the hard limit is
+/// "unlimited". Linux takes the hard limit itself, and the cap must not
+/// apply there: 62 inputs on a 192-thread host is 11,904 connections.
+fn wanted_fd_limit(hard: libc::rlim_t, macos: bool) -> libc::rlim_t {
+    if macos { hard.min(10240) } else { hard }
+}
+
 /// Every worker thread keeps one connection per input, so a join holds
 /// inputs x threads file descriptors: 62 inputs on 16 threads is 992, and
-/// the default soft limit on macOS is 256.
+/// the default soft limit is 256 on macOS and 1024 on Linux.
 fn raise_fd_limit() {
     unsafe {
         let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
-            // macOS rejects a soft limit above OPEN_MAX (10240) even when the
-            // hard limit is "unlimited".
-            let want = lim.rlim_max.min(10240);
+            let want = wanted_fd_limit(lim.rlim_max, cfg!(target_os = "macos"));
             if lim.rlim_cur < want {
                 lim.rlim_cur = want;
                 libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
             }
         }
     }
+}
+
+/// How many files this process may have open, after `raise_fd_limit`.
+fn open_file_limit() -> Option<u64> {
+    unsafe {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        (libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0).then_some(lim.rlim_cur as u64)
+    }
+}
+
+/// What to stop with when `limit` open files cannot hold a connection to
+/// every input on every thread. Without it the join fails at whichever
+/// connection is one too many, with SQLite's "unable to open database
+/// file", which names neither the limit nor a way out.
+fn open_file_shortfall(inputs: usize, threads: usize, limit: u64) -> Option<String> {
+    let connections = inputs as u64 * threads as u64;
+    if connections + FD_HEADROOM <= limit {
+        return None;
+    }
+    let fits = limit.saturating_sub(FD_HEADROOM) / inputs.max(1) as u64;
+    let way_out = if fits >= 1 {
+        format!("raise the limit (ulimit -n) or pass --threads {fits}")
+    } else {
+        "raise the limit (ulimit -n)".to_string()
+    };
+    Some(format!(
+        "this join keeps {inputs} inputs open on each of {threads} threads, {connections} files at once, \
+         and this process may open {limit}: {way_out}"
+    ))
 }
 
 // ---------------------------------------------------------------- sqlite ---
@@ -492,6 +532,9 @@ fn join(args: &JoinArgs) -> Result<()> {
         check_declared_layers(&args.inputs)?;
     }
     let threads = args.threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    if let Some(shortfall) = open_file_limit().and_then(|limit| open_file_shortfall(args.inputs.len(), threads, limit)) {
+        bail!(shortfall);
+    }
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
 
     // 1. Union of tile keys, with a bitmask of the inputs that hold each one.
@@ -695,8 +738,8 @@ fn flate2_backend() -> &'static str {
 
 /// Just enough metadata for the result to open as a vector tileset: zoom
 /// range, the union of the inputs' bounds, and the inputs' `vector_layers`
-/// in one array. Not what tile-join writes: the Rust assessment in the docs
-/// lists the differences.
+/// in one array. Not what tile-join writes: the tilejoin-rs reference page
+/// in the abt docs lists the differences.
 fn write_metadata(args: &JoinArgs) -> Result<()> {
     let (mut minzoom, mut maxzoom) = (i64::MAX, i64::MIN);
     let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -879,6 +922,44 @@ mod tests {
         let warning = shared_page_cache_warning(&stock).expect("a stock build must be warned about");
         assert!(warning.contains(".cargo/config.toml"), "{warning}");
         assert_eq!(shared_page_cache_warning(&tuned), None);
+    }
+
+    #[test]
+    fn the_open_file_limit_asked_for_is_the_hard_limit_except_on_macos() {
+        // A planet join on a 192-thread Linux host holds 62 x 192 = 11,904
+        // connections: the macOS cap must not apply there.
+        assert_eq!(wanted_fd_limit(1 << 20, false), 1 << 20);
+        assert_eq!(wanted_fd_limit(4096, false), 4096);
+        // macOS reports an "unlimited" hard limit and still refuses more
+        // than OPEN_MAX.
+        assert_eq!(wanted_fd_limit(libc::rlim_t::MAX, true), 10240);
+        assert_eq!(wanted_fd_limit(4096, true), 4096);
+    }
+
+    #[test]
+    fn a_join_whose_connections_fit_the_open_file_limit_goes_ahead() {
+        // 62 inputs on 48 threads is 2,976 connections.
+        assert_eq!(open_file_shortfall(62, 48, 1 << 20), None);
+        assert_eq!(open_file_shortfall(62, 48, 2976 + FD_HEADROOM), None);
+    }
+
+    #[test]
+    fn a_join_that_needs_more_open_files_is_told_the_limit_and_the_threads_that_fit() {
+        let message = open_file_shortfall(62, 48, 1024).expect("2,976 connections do not fit in 1,024");
+
+        assert!(message.contains("62 inputs"), "{message}");
+        assert!(message.contains("2976 files"), "{message}");
+        assert!(message.contains("may open 1024"), "{message}");
+        // (1024 - 16) / 62 = 16 threads fit.
+        assert!(message.contains("ulimit -n") && message.contains("--threads 16"), "{message}");
+    }
+
+    #[test]
+    fn a_limit_too_low_for_one_thread_offers_only_a_higher_limit() {
+        let message = open_file_shortfall(62, 4, 64).expect("248 connections do not fit in 64");
+
+        assert!(message.contains("ulimit -n"), "{message}");
+        assert!(!message.contains("--threads"), "{message}");
     }
 
     #[test]
