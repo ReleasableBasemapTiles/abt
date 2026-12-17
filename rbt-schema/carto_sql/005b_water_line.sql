@@ -4,7 +4,8 @@
 -- Intermediates: water.waterway_relation_union
 -- Sources:       osm.osm_waterway_relation
 --                osm.osm_waterway_linestring
--- Depends on:    005a_water_polygon.sql (water schema + classify_water_type function)
+-- Depends on:    001_set_schema.sql (water.classify_water_type), and nothing
+--                in 005a_water_polygon.sql, which runs concurrently
 -- =============================================================================
 
 

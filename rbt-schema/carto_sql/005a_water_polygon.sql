@@ -44,51 +44,8 @@ CREATE SCHEMA IF NOT EXISTS water;
 COMMIT;
 
 
--- -----------------------------------------------------------------------------
--- water.classify_water_type — normalises raw OSM subclass strings to a
---                              controlled water-type vocabulary
--- -----------------------------------------------------------------------------
-
-BEGIN;
-CREATE OR REPLACE FUNCTION water.classify_water_type(subclass_input text)
-RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
-AS $$
-BEGIN
-    IF subclass_input IS NULL OR subclass_input = '' THEN
-        RETURN 'water';
-    END IF;
-
-    RETURN CASE
-        WHEN subclass_input ~ '^bas'          THEN 'basin'
-        WHEN subclass_input ~ 'bayou'         THEN 'bayou'
-        WHEN subclass_input ~ 'can[ao]l'      THEN 'canal'
-        WHEN subclass_input ~ 'lake'          THEN 'lake'
-        WHEN subclass_input ~ 'pool'          THEN 'pool'
-        WHEN subclass_input ~ 'pond'          THEN 'pond'
-        WHEN subclass_input ~ 'res[eo]rvoir'  THEN 'reservoir'
-        WHEN subclass_input ~ 'cove'          THEN 'cove'
-        WHEN subclass_input ~ 'creek'         THEN 'creek'
-        WHEN subclass_input ~ 'spring'        THEN 'spring'
-        WHEN subclass_input ~ 'river'         THEN 'river'
-        WHEN subclass_input ~ 'ditch'         THEN 'ditch'
-        WHEN subclass_input ~ 'stream'        THEN 'stream'
-        WHEN subclass_input ~ '^est'          THEN 'estuary'
-        WHEN subclass_input ~ 'fall'          THEN 'falls'
-        WHEN subclass_input ~ '^fj[oi]'       THEN 'fjord'
-        WHEN subclass_input ~ '^ha[rv]bou?r'  THEN 'harbour'
-        WHEN subclass_input ~ 'lag[ou]'       THEN 'lagoon'
-        WHEN subclass_input ~ 'ocean'         THEN 'ocean'
-        WHEN subclass_input ~ '^rapi'         THEN 'rapids'
-        WHEN subclass_input ~ 'o[xs]bow'      THEN 'oxbow'
-        WHEN subclass_input ~ '^tidal'        THEN 'tidal'
-        WHEN subclass_input ~ '^waste'        THEN 'wastewater'
-        WHEN subclass_input = 'yes'           THEN 'water'
-        ELSE subclass_input
-    END;
-END;
-$$;
-COMMIT;
+-- water.classify_water_type(), which this script and 005b_water_line.sql both
+-- call, is created by 001_set_schema.sql.
 
 
 -- -----------------------------------------------------------------------------
