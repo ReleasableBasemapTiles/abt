@@ -1,0 +1,65 @@
+tile-join	70.31	579.04	23.99	603.03	2854	2669711360	0
+miniz-recompress-all	9.99	123.74	12.71	136.45	2087	2685734912	0
+   wall {'enumerate': 0.03, 'metadata': 0.01, 'total': 9.9, 'workers': 9.15, 'writer_create_index': 0.08, 'writer_final_commit': 0.24, 'writer_insert': 6.42}
+   thread-seconds {'blocked_on_writer': 3.421, 'gunzip': 27.662, 'gzip': 95.789, 'layer_check': 1.121, 'read': 17.212}
+miniz-passthrough	9.80	123.96	12.78	136.73	2059	2684850176	0
+   wall {'enumerate': 0.02, 'metadata': 0.01, 'total': 9.77, 'workers': 9.01, 'writer_create_index': 0.08, 'writer_final_commit': 0.25, 'writer_insert': 6.22}
+   thread-seconds {'blocked_on_writer': 3.902, 'gunzip': 26.402, 'gzip': 92.952, 'layer_check': 1.007, 'read': 17.753}
+zlibrs-passthrough	7.17	81.82	11.78	93.60	2105	2672984064	0
+   wall {'enumerate': 0.03, 'metadata': 0.01, 'total': 7.13, 'workers': 6.37, 'writer_create_index': 0.08, 'writer_final_commit': 0.26, 'writer_insert': 5.13}
+   thread-seconds {'blocked_on_writer': 4.465, 'gunzip': 20.613, 'gzip': 55.951, 'layer_check': 1.064, 'read': 18.781}
+zlibsys-recompress-all	9.96	124.54	12.03	136.57	2115	2673520640	0
+   wall {'enumerate': 0.03, 'metadata': 0.01, 'total': 9.88, 'workers': 8.98, 'writer_create_index': 0.09, 'writer_final_commit': 0.33, 'writer_insert': 6.32}
+   thread-seconds {'blocked_on_writer': 3.636, 'gunzip': 14.552, 'gzip': 106.728, 'layer_check': 1.023, 'read': 16.645}
+libdeflate-passthrough	5.70	57.69	13.38	71.07	2137	2668937216	0
+   wall {'enumerate': 0.03, 'metadata': 0.01, 'total': 5.67, 'workers': 5.22, 'writer_create_index': 0.08, 'writer_final_commit': 0.24, 'writer_insert': 4.45}
+   thread-seconds {'blocked_on_writer': 12.073, 'gunzip': 9.5, 'gzip': 38.277, 'layer_check': 0.97, 'read': 21.72}
+libdeflate-recompress-all	5.77	59.16	11.99	71.15	2104	2669010944	0
+   wall {'enumerate': 0.03, 'metadata': 0.01, 'total': 5.73, 'workers': 4.97, 'writer_create_index': 0.08, 'writer_final_commit': 0.25, 'writer_insert': 4.22}
+   thread-seconds {'blocked_on_writer': 6.073, 'gunzip': 9.795, 'gzip': 40.569, 'layer_check': 1.067, 'read': 20.857}
+== compare (all tiles) tile-join vs check_miniz_nopt
+tiles: A=172365 B=172365 common=172365 only_in_A=0 only_in_B=0
+layers in A (summed over tiles): 2128091   features: A=91998839 B=91998839
+tiles whose layer names differ: 0   feature counts differ: 0   only layer version/extent differs: 0   byte-identical blobs: 0
+COMPARE OK
+== compare (all tiles) tile-join vs check_miniz_pt
+tiles: A=172365 B=172365 common=172365 only_in_A=0 only_in_B=0
+layers in A (summed over tiles): 2128091   features: A=91998839 B=91998839
+tiles whose layer names differ: 0   feature counts differ: 0   only layer version/extent differs: 0   byte-identical blobs: 86140
+COMPARE OK
+== compare (all tiles) tile-join vs check_zlibrs_pt
+tiles: A=172365 B=172365 common=172365 only_in_A=0 only_in_B=0
+layers in A (summed over tiles): 2128091   features: A=91998839 B=91998839
+tiles whose layer names differ: 0   feature counts differ: 0   only layer version/extent differs: 0   byte-identical blobs: 86140
+COMPARE OK
+== compare (all tiles) tile-join vs check_zlibsys_nopt
+tiles: A=172365 B=172365 common=172365 only_in_A=0 only_in_B=0
+layers in A (summed over tiles): 2128091   features: A=91998839 B=91998839
+tiles whose layer names differ: 0   feature counts differ: 0   only layer version/extent differs: 0   byte-identical blobs: 0
+COMPARE OK
+== compare (all tiles) tile-join vs check_libdeflate_pt
+tiles: A=172365 B=172365 common=172365 only_in_A=0 only_in_B=0
+layers in A (summed over tiles): 2128091   features: A=91998839 B=91998839
+tiles whose layer names differ: 0   feature counts differ: 0   only layer version/extent differs: 0   byte-identical blobs: 86140
+COMPARE OK
+== compare (all tiles) tile-join vs check_libdeflate_nopt
+tiles: A=172365 B=172365 common=172365 only_in_A=0 only_in_B=0
+layers in A (summed over tiles): 2128091   features: A=91998839 B=91998839
+tiles whose layer names differ: 0   feature counts differ: 0   only layer version/extent differs: 0   byte-identical blobs: 0
+COMPARE OK
+== decoded sample, tile-join vs check_miniz_nopt
+sample: 308 tiles (244 random, up to 30 per zoom over zooms 0-14; the 60 largest overall; the 5 largest of each zoom)
+tiles per zoom in sample: {0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 4, 6: 9, 7: 16, 8: 38, 9: 34, 10: 62, 11: 35, 12: 35, 13: 35, 14: 35}
+decoded 308 tiles: 4596 layers, 5036048 features; 236 tiles with more than one layer; largest sampled tile 2105081 bytes gzipped; 0 byte-identical blobs
+attribute value types seen in the reference (distinct values per layer-tile): {'string': 440601, 'float': 129511, 'double': 1039288, 'int': 128060}
+sampled bytes: reference 105237899, candidate 105809216
+RESULT: 308 of 308 sampled tiles identical in decoded content; 0 differ
+== decoded sample, tile-join vs check_libdeflate_pt
+sample: 308 tiles (244 random, up to 30 per zoom over zooms 0-14; the 60 largest overall; the 5 largest of each zoom)
+tiles per zoom in sample: {0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 4, 6: 9, 7: 16, 8: 38, 9: 34, 10: 62, 11: 35, 12: 35, 13: 35, 14: 35}
+decoded 308 tiles: 4596 layers, 5036048 features; 236 tiles with more than one layer; largest sampled tile 2105081 bytes gzipped; 72 byte-identical blobs
+attribute value types seen in the reference (distinct values per layer-tile): {'string': 440601, 'float': 129511, 'double': 1039288, 'int': 128060}
+sampled bytes: reference 105237899, candidate 104011619
+RESULT: 308 of 308 sampled tiles identical in decoded content; 0 differ
+tippecanoe-decode cross-check: 28 of 28 tiles identical (980861 features), 0 differ
+tippecanoe-decode cross-check: 28 of 28 tiles identical (980861 features), 0 differ

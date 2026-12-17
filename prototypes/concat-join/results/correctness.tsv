@@ -1,0 +1,8 @@
+label	wall_s	user_s	sys_s	cpu_s	peak_rss_mib	out_bytes	rc
+tile-join	70.31	579.04	23.99	603.03	2854	2669711360	0
+miniz-recompress-all	9.99	123.74	12.71	136.45	2087	2685734912	0
+miniz-passthrough	9.80	123.96	12.78	136.73	2059	2684850176	0
+zlibrs-passthrough	7.17	81.82	11.78	93.60	2105	2672984064	0
+zlibsys-recompress-all	9.96	124.54	12.03	136.57	2115	2673520640	0
+libdeflate-passthrough	5.70	57.69	13.38	71.07	2137	2668937216	0
+libdeflate-recompress-all	5.77	59.16	11.99	71.15	2104	2669010944	0

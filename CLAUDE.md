@@ -29,6 +29,10 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
   schema at build time.
 - `init.sh` is the production orchestrator and `setup_ubuntu.sh` is the host bootstrap. See
   [Don't run casually](#dont-run-casually).
+- `prototypes/` holds experiments kept for the record. `concat-join/` is the throwaway Rust
+  replacement for `tile-join` that `docs/project/rust-assessment.md` measured, with its benchmark
+  scripts and results. Nothing in the pipeline uses it, and CI doesn't build, test or lint it. It
+  sits outside both mirrors.
 
 ## Commands
 
