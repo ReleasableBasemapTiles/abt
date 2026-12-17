@@ -178,6 +178,23 @@ fn write_tippecanoe_layout(path: &Path, input: &Input) {
     write_metadata(&conn, input);
 }
 
+/// A `tiles` table and nothing else: no metadata table at all, which a file
+/// from outside the export stage (`bundler -q`) may be.
+fn write_bare(path: &Path, tiles: &[(i64, i64, i64, Vec<u8>)]) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch("CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);")
+        .unwrap();
+    for (z, x, y, blob) in tiles {
+        conn.execute("INSERT INTO tiles VALUES (?1, ?2, ?3, ?4)", params![z, x, y, blob]).unwrap();
+    }
+}
+
+/// Replaces one metadata row of a fixture, or adds it. `None` stores NULL.
+fn set_metadata(path: &Path, name: &str, value: Option<&str>) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute("INSERT OR REPLACE INTO metadata (name, value) VALUES (?1, ?2)", params![name, value]).unwrap();
+}
+
 /// Two inputs with a layer each: both have tile 0/0/0, only `a` has 1/1/0.
 fn two_layers(dir: &Path) -> (PathBuf, PathBuf) {
     let (a, b) = (dir.join("a.mbtiles"), dir.join("b.mbtiles"));
@@ -234,6 +251,12 @@ fn metadata(path: &Path) -> std::collections::BTreeMap<String, String> {
     let mut stmt = conn.prepare("SELECT name, value FROM metadata").unwrap();
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     rows.map(Result::unwrap).collect()
+}
+
+/// `vector_layers` of the `json` row.
+fn vector_layers(path: &Path) -> Vec<serde_json::Value> {
+    let json: serde_json::Value = serde_json::from_str(&metadata(path)["json"]).unwrap();
+    json["vector_layers"].as_array().unwrap().clone()
 }
 
 // ---------------------------------------------------------------- join ---
@@ -351,6 +374,150 @@ fn the_metadata_table_lets_the_bundler_replace_a_row() {
         .map(Result::unwrap)
         .collect();
     assert_eq!(names, vec!["Renamed"]);
+}
+
+#[test]
+fn the_zoom_range_is_that_of_the_tiles_written() {
+    // Not what the inputs' minzoom and maxzoom rows say. Those describe the
+    // build each input came from, and the tiles are what the output holds.
+    let dir = scratch_dir("zooms");
+    let (a, b) = two_layers(&dir);
+    set_metadata(&a, "maxzoom", Some("14"));
+    set_metadata(&b, "maxzoom", Some("fourteen"));
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let rows = metadata(&out);
+    assert_eq!((rows["minzoom"].as_str(), rows["maxzoom"].as_str()), ("0", "1"));
+}
+
+#[test]
+fn inputs_without_metadata_give_a_zoom_range_and_no_bounds() {
+    // With no row to read, the zoom range used to come out as the largest
+    // and smallest integers, and the bounds as four 300-digit numbers.
+    let dir = scratch_dir("no_metadata");
+    let (a, b) = (dir.join("a.mbtiles"), dir.join("b.mbtiles"));
+    write_bare(&a, &[(2, 1, 1, gzip(&layer("alpha", 1)))]);
+    write_bare(&b, &[(4, 3, 3, gzip(&layer("beta", 1)))]);
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let rows = metadata(&out);
+    assert_eq!((rows["minzoom"].as_str(), rows["maxzoom"].as_str()), ("2", "4"));
+    assert!(!rows.contains_key("bounds"), "{:?}", rows.get("bounds"));
+    assert!(vector_layers(&out).is_empty());
+}
+
+#[test]
+fn a_layers_zoom_range_is_narrowed_to_its_inputs_tiles() {
+    // bundler -z hands over copies cut at the cap, each with its json row as
+    // the export stage wrote it: a layer built to z14 still says 14 in a
+    // bundle cut at z1.
+    let dir = scratch_dir("layer_zooms");
+    let (a, b) = two_layers(&dir);
+    set_metadata(&a, "json", Some(r#"{"vector_layers":[{"id":"alpha","minzoom":0,"maxzoom":14,"fields":{}}]}"#));
+    set_metadata(&b, "json", Some(r#"{"vector_layers":[{"id":"beta","fields":{}}]}"#));
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let layers = vector_layers(&out);
+    assert_eq!((layers[0]["id"].as_str(), layers[0]["minzoom"].as_i64(), layers[0]["maxzoom"].as_i64()), (Some("alpha"), Some(0), Some(1)));
+    // A layer that gave no range gets its input's.
+    assert_eq!((layers[1]["id"].as_str(), layers[1]["minzoom"].as_i64(), layers[1]["maxzoom"].as_i64()), (Some("beta"), Some(0), Some(0)));
+}
+
+#[test]
+fn an_input_with_no_tiles_adds_no_layer_and_no_bounds() {
+    // What bundler -z leaves of a layer that starts above the cap: a file
+    // with the layer's metadata and not one tile.
+    let dir = scratch_dir("empty_input");
+    let (a, _) = two_layers(&dir);
+    let empty = dir.join("empty.mbtiles");
+    write_plain(
+        &empty,
+        &Input { declares: Some("gamma"), tiles: vec![], minzoom: 12, maxzoom: 14, bounds: "-170,-80,170,80" },
+    );
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &empty], &[]));
+
+    let rows = metadata(&out);
+    let ids: Vec<String> = vector_layers(&out).iter().map(|l| l["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ids, vec!["alpha"]);
+    assert_eq!(rows["bounds"], "5.500000,49.250000,6.750000,50.500000");
+    assert_eq!((rows["minzoom"].as_str(), rows["maxzoom"].as_str()), ("0", "1"));
+}
+
+#[test]
+fn a_join_that_writes_no_tile_gives_no_zoom_range() {
+    let dir = scratch_dir("no_tiles");
+    let (a, b) = (dir.join("a.mbtiles"), dir.join("b.mbtiles"));
+    let empty = |declares| Input { declares: Some(declares), tiles: vec![], minzoom: 12, maxzoom: 14, bounds: "0,0,1,1" };
+    write_plain(&a, &empty("alpha"));
+    write_plain(&b, &empty("beta"));
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let rows = metadata(&out);
+    assert!(stored_tiles(&out).is_empty());
+    for absent in ["minzoom", "maxzoom", "bounds"] {
+        assert!(!rows.contains_key(absent), "{absent}: {:?}", rows.get(absent));
+    }
+    assert_eq!(rows["name"], "Joined");
+    assert!(vector_layers(&out).is_empty());
+}
+
+#[test]
+fn a_metadata_row_with_no_value_is_passed_over() {
+    // tippecanoe writes a value in every row, so only a file from elsewhere
+    // has a NULL. The join used to read every row of every input as text
+    // once all the tiles were written, and stopped there, naming no file.
+    let dir = scratch_dir("null_metadata");
+    let (a, b) = two_layers(&dir);
+    set_metadata(&a, "description", None);
+    set_metadata(&a, "bounds", None);
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    // b's alone.
+    assert_eq!(metadata(&out)["bounds"], "5.000000,49.500000,6.500000,50.750000");
+}
+
+#[test]
+fn a_bounds_row_that_is_not_four_numbers_is_left_out_with_a_warning() {
+    let dir = scratch_dir("bad_bounds");
+    let (a, b) = two_layers(&dir);
+    set_metadata(&a, "bounds", Some("west,south,east,north"));
+    let out = dir.join("out.mbtiles");
+
+    let output = join(&out, &[&a, &b], &[]);
+
+    assert_ok(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("warning") && stderr.contains("bounds") && stderr.contains("a.mbtiles"), "{stderr}");
+    assert_eq!(metadata(&out)["bounds"], "5.000000,49.500000,6.500000,50.750000");
+}
+
+#[test]
+fn an_input_whose_json_row_is_not_json_stops_the_join_before_anything_is_written() {
+    // --no-check, so that the declared-layer check isn't what reads the row.
+    // The join used to find this only after writing every tile.
+    let dir = scratch_dir("bad_json");
+    let (a, b) = two_layers(&dir);
+    set_metadata(&b, "json", Some("{not json"));
+    let out = dir.join("out.mbtiles");
+
+    let output = join(&out, &[&a, &b], &["--no-check"]);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("json") && stderr.contains("b.mbtiles"), "{stderr}");
+    assert!(!out.exists(), "nothing may be written for inputs the join can't describe");
 }
 
 #[test]

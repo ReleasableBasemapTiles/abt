@@ -43,13 +43,17 @@ The bundler rewrites most of the metadata after the join, whichever tool ran, so
 | Two inputs with the same layer name | Merges their features into one layer | Stops, naming the layer and both files | A bundle whose inputs share a layer name can't be built with `tilejoin-rs`. No two do today. |
 | Tile storage | A `map` table, an `images` table and a `tiles` view, so identical tiles are stored once | A plain `tiles` table with a unique index | The file is larger where many tiles are identical, such as open ocean. `abt-vundler` reads both layouts. |
 | Tile bytes | Every feature decoded and encoded again | The inputs' bytes, joined | The same layers and features, in bytes that differ |
-| `bounds` | The tiles' extent, snapped out to tile edges | The union of the inputs' own `bounds`, which tippecanoe takes from the features | A 3857 bundle keeps the tool's value, which differed by up to 0.03° on the test set. Other projections get `bounds` from the CRS either way. |
+| `bounds` | The tiles' extent, snapped out to tile edges | The union of the `bounds` of the inputs that have tiles, which tippecanoe takes from the features. No row if none of them has one. | A 3857 bundle keeps the tool's value, which differed by up to 0.03° on the test set. Other projections get `bounds` from the CRS either way. |
 | `center` | Writes one | Writes none | From `tile-metadata/metadata.py` either way |
 | `vector_layers` field types | Worked out from the tiles it decoded | Copied from the inputs | On the test set 13 field types in 9 layers read `Mixed` where `tile-join` wrote `String`. The exporter declares its types with `-T` and the test set didn't, so real layers are untested. |
 | Tile statistics, `generator_options`, `strategies` | Writes them | Writes only `generator` | The bundler removes all of these either way |
 | Input checks | Decodes every tile, so a corrupt one fails the join | Checks each tile's gzip checksum and its outer framing, down to the layer names | A corrupt feature inside a layer isn't noticed |
 
 The shared-layer check runs twice. Before it reads a tile, `join` compares the layers each input declares in its metadata (`vector_layers` in the `json` row), and stops if two inputs declare the same one, even where they share no tile. Then it checks every merged tile, which catches an input that declares nothing.
+
+`join` reads two rows of each input's metadata, `bounds` and `json`, and reads them before any tile. An input whose `json` row isn't JSON stops the join there, by name. A `bounds` row that isn't four numbers is left out with a warning.
+
+The metadata it writes describes the tiles it wrote, not the builds the inputs came from. The zoom range is that of the tiles. An input with no tiles adds no layer and no bounds, and each layer's zoom range in `vector_layers` is narrowed to the zooms its input has tiles at. That matters under the bundler's `-z`, which hands over copies cut at the cap with their metadata as it was: on the test set cut at zoom 8, both tools' bundles listed the same 11 of the 43 layers, with the same zoom ranges.
 
 ## CLI
 
@@ -117,10 +121,11 @@ The gzip code is a Cargo feature, and one must be chosen: `zlib-rs` (the default
 
 How `join` works, in the order `src/main.rs` does it:
 
-1. **List.** Read every input's tile keys, from `map` where there is one so that no tile data is touched, and sort them into one list of tiles with the inputs that hold each.
-2. **Merge.** Worker threads take tiles from the list four at a time. Each keeps one read-only connection to every input, opened with `immutable=1` so that SQLite takes no file lock for each query.
-3. **Write.** One thread owns the output database and inserts what the workers send it, with no journal. It builds the unique index after the last tile.
-4. **Metadata.** The zoom range and bounds are the union of the inputs', and `vector_layers` is every input's list in one.
+1. **Read the inputs' metadata.** The `bounds` and `json` rows of each, and the first shared-layer check on what they declare.
+2. **List.** Read every input's tile keys, from `map` where there is one so that no tile data is touched, and sort them into one list of tiles with the inputs that hold each.
+3. **Merge.** Worker threads take tiles from the list four at a time. Each keeps one read-only connection to every input, opened with `immutable=1` so that SQLite takes no file lock for each query.
+4. **Write.** One thread owns the output database and inserts what the workers send it, with no journal. It builds the unique index after the last tile.
+5. **Metadata.** The zoom range is that of the tiles written. `bounds` is the union of the inputs', and `vector_layers` is every input's list in one. Both leave out an input with no tiles.
 
 ## Testing and verification
 
@@ -131,8 +136,8 @@ cd abtv2-tools/tilejoin-rs
 cargo test
 ```
 
-- **`tests/cli.rs`** builds small `.mbtiles` by hand and runs the binary on them. It covers a merged tile holding both inputs' layers, a tile only one input has, uncompressed inputs, both input layouts, the metadata rows, both shared-layer refusals, the open-file check, and `compare` passing and failing. One test fails if a build made in the crate's directory still has SQLite's shared page cache.
-- **The unit tests at the end of `src/main.rs`** cover the protobuf framing, the tile-key packing, and the messages `join` stops with.
+- **`tests/cli.rs`** builds small `.mbtiles` by hand and runs the binary on them. It covers a merged tile holding both inputs' layers, a tile only one input has, uncompressed inputs, both input layouts, the metadata rows, inputs whose own metadata is missing, empty or unusable, an input with no tiles, a path SQLite would read as a URI, both shared-layer refusals, the open-file check, and `compare` passing and failing. One test fails if a build made in the crate's directory still has SQLite's shared page cache.
+- **The unit tests at the end of `src/main.rs`** cover the protobuf framing, the tile-key packing, the metadata parsing, and the messages `join` stops with.
 - **`bench/`** is a measurement harness, not a test suite, and CI doesn't run it. It builds a test set from a Geofabrik extract, joins it with `tile-join` and with `abt-tilejoin`, compares every tile and decodes a sample feature by feature, and times both. Its [README](https://github.com/ReleasableBasemapTiles/abt/blob/main/abtv2-tools/tilejoin-rs/bench/README.md) has the setup and the commands.
 
 There is no frozen oracle yet, as [vundler-rs](vundler-rs.md#testing-and-verification) has in its Python reference: nothing in CI compares `abt-tilejoin`'s output with `tile-join`'s.

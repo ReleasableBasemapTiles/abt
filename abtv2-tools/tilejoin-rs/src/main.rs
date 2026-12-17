@@ -28,7 +28,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, params};
 
 #[derive(Parser)]
 #[command(name = "abt-tilejoin", version)]
@@ -289,23 +289,72 @@ fn list_keys(path: &Path) -> Result<Vec<u64>> {
     Ok(keys)
 }
 
-/// The layer ids an input declares: `vector_layers[].id` in the `json` row
-/// of its metadata, which tippecanoe writes for every tileset. Empty for an
-/// input with no such row.
-fn declared_layers(path: &Path) -> Result<BTreeSet<String>> {
+/// What `join` takes from one input's metadata table.
+#[derive(Default)]
+struct InputMetadata {
+    /// The `bounds` row as west, south, east, north. None for an input with
+    /// no such row, or with one that isn't four numbers.
+    bounds: Option<[f64; 4]>,
+    /// `vector_layers` of the `json` row, which tippecanoe writes for every
+    /// tileset. Empty for an input with no such row.
+    vector_layers: Vec<serde_json::Value>,
+}
+
+impl InputMetadata {
+    /// The layer ids the input declares.
+    fn layer_ids(&self) -> BTreeSet<&str> {
+        self.vector_layers.iter().filter_map(|l| l.get("id").and_then(|id| id.as_str())).collect()
+    }
+}
+
+fn parse_bounds(value: &str) -> Option<[f64; 4]> {
+    let numbers = value.split(',').map(|v| v.trim().parse().ok()).collect::<Option<Vec<f64>>>()?;
+    let bounds: [f64; 4] = numbers.try_into().ok()?;
+    bounds.iter().all(|v| v.is_finite()).then_some(bounds)
+}
+
+/// Reads the two rows of an input's metadata that the output's is made
+/// from. `join` calls this for every input before it reads a tile: it used
+/// to read them after writing the last one, so a row it couldn't use failed
+/// a planet's join at its very end.
+///
+/// A `json` row that isn't JSON is an error, because without it the input's
+/// layers can't be checked against the others' or described. A `bounds` row
+/// that isn't four numbers only costs the output some of its extent, so it
+/// gets a warning. The inputs' other rows aren't read: the zoom range comes
+/// from the tiles (see `write_metadata`).
+fn read_input_metadata(path: &Path) -> Result<InputMetadata> {
+    let mut metadata = InputMetadata::default();
     let conn = open_readonly(path)?;
     if !has_table(&conn, "metadata")? {
-        return Ok(BTreeSet::new());
+        return Ok(metadata);
     }
-    let json: Option<String> =
-        conn.query_row("SELECT value FROM metadata WHERE name = 'json'", [], |r| r.get(0)).optional()?;
-    let Some(json) = json else {
-        return Ok(BTreeSet::new());
-    };
-    let json: serde_json::Value =
-        serde_json::from_str(&json).with_context(|| format!("the json metadata row of {}", path.display()))?;
-    let ids = json.get("vector_layers").and_then(|l| l.as_array()).into_iter().flatten();
-    Ok(ids.filter_map(|l| l.get("id").and_then(|id| id.as_str()).map(str::to_string)).collect())
+    // CAST, and Option: tippecanoe writes text in every row, but the column
+    // of a file from elsewhere can hold an integer or NULL, and reading
+    // either as a String is an error.
+    let mut stmt = conn.prepare("SELECT name, CAST(value AS TEXT) FROM metadata WHERE name IN ('bounds', 'json')")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+    for row in rows {
+        let (name, Some(value)) = row? else {
+            continue;
+        };
+        if name == "bounds" {
+            metadata.bounds = parse_bounds(&value);
+            if metadata.bounds.is_none() {
+                eprintln!(
+                    "warning: the bounds row of {} is not four numbers ({value:?}): \
+                     the output's bounds leave this input out",
+                    path.display()
+                );
+            }
+        } else {
+            let json: serde_json::Value = serde_json::from_str(&value).context("its json row is not JSON")?;
+            if let Some(layers) = json.get("vector_layers").and_then(|l| l.as_array()) {
+                metadata.vector_layers.extend(layers.iter().cloned());
+            }
+        }
+    }
+    Ok(metadata)
 }
 
 /// Stops the join before any tile is read when two inputs declare the same
@@ -313,11 +362,11 @@ fn declared_layers(path: &Path) -> Result<BTreeSet<String>> {
 /// first tile both inputs have, which on a planet can be hours in, and never
 /// if they share no tile: then the output would list the layer twice in
 /// `vector_layers`. tile-join accepts such inputs and merges the features.
-fn check_declared_layers(inputs: &[PathBuf]) -> Result<()> {
-    let mut declared_by: BTreeMap<String, &Path> = BTreeMap::new();
-    for path in inputs {
-        for id in declared_layers(path)? {
-            if let Some(first) = declared_by.insert(id.clone(), path) {
+fn check_declared_layers(inputs: &[PathBuf], metadata: &[InputMetadata]) -> Result<()> {
+    let mut declared_by: BTreeMap<&str, &Path> = BTreeMap::new();
+    for (path, metadata) in inputs.iter().zip(metadata) {
+        for id in metadata.layer_ids() {
+            if let Some(first) = declared_by.insert(id, path) {
                 bail!(
                     "layer {id:?} is declared by both {} and {}: abt-tilejoin joins layers without merging their \
                      features, so every input needs its own layer names. tile-join merges such inputs.",
@@ -547,8 +596,13 @@ fn join(args: &JoinArgs) -> Result<()> {
     if let Some(warning) = shared_page_cache {
         eprintln!("{warning}");
     }
+    let input_metadata = args
+        .inputs
+        .iter()
+        .map(|p| read_input_metadata(p).with_context(|| format!("reading the metadata of {}", p.display())))
+        .collect::<Result<Vec<_>>>()?;
     if !args.no_check {
-        check_declared_layers(&args.inputs)?;
+        check_declared_layers(&args.inputs, &input_metadata)?;
     }
     let threads = args.threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
     if let Some(shortfall) = open_file_limit().and_then(|limit| open_file_shortfall(args.inputs.len(), threads, limit)) {
@@ -564,6 +618,10 @@ fn join(args: &JoinArgs) -> Result<()> {
         pairs.extend(keys.iter().map(|k| (*k, i as u8)));
     }
     let input_tiles: Vec<usize> = per_input.iter().map(Vec::len).collect();
+    // The keys sort by zoom first, so the ends of each list are the lowest
+    // and highest zoom the input has a tile at. None for one with no tiles.
+    let input_zooms: Vec<Option<(i64, i64)>> =
+        per_input.iter().map(|keys| Some((unpack(*keys.first()?).0, unpack(*keys.last()?).0))).collect();
     drop(per_input);
     pool.install(|| pairs.par_sort_unstable());
     let mut work: Vec<(u64, u128)> = Vec::new();
@@ -712,7 +770,7 @@ fn join(args: &JoinArgs) -> Result<()> {
 
     // 4. Metadata.
     let t = Instant::now();
-    write_metadata(args)?;
+    write_metadata(args, input_metadata, &input_zooms)?;
     let metadata_s = t.elapsed().as_secs_f64();
 
     // 5. Report (JSON on stdout).
@@ -755,56 +813,67 @@ fn flate2_backend() -> &'static str {
     }
 }
 
-/// Just enough metadata for the result to open as a vector tileset: zoom
-/// range, the union of the inputs' bounds, and the inputs' `vector_layers`
-/// in one array. Not what tile-join writes: the tilejoin-rs reference page
-/// in the abt docs lists the differences.
-fn write_metadata(args: &JoinArgs) -> Result<()> {
-    let (mut minzoom, mut maxzoom) = (i64::MAX, i64::MIN);
-    let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+/// Sets a `vector_layers` entry's `minzoom` and `maxzoom` to the part of
+/// what it declares that lies within `lo..=hi`, the zooms its input has
+/// tiles at, and to `lo` and `hi` themselves where it declares none.
+fn narrow_zooms(layer: &mut serde_json::Value, lo: i64, hi: i64) {
+    let Some(layer) = layer.as_object_mut() else {
+        return;
+    };
+    let declared = |key: &str| layer.get(key).and_then(serde_json::Value::as_i64);
+    let (min, max) = (declared("minzoom").map_or(lo, |z| z.clamp(lo, hi)), declared("maxzoom").map_or(hi, |z| z.clamp(lo, hi)));
+    layer.insert("minzoom".to_string(), min.into());
+    layer.insert("maxzoom".to_string(), max.into());
+}
+
+/// Just enough metadata for the result to open as a vector tileset: the
+/// zoom range, the union of the inputs' bounds, and the inputs'
+/// `vector_layers` in one array. Not what tile-join writes: the tilejoin-rs
+/// reference page in the abt docs lists the differences.
+///
+/// It describes the tiles written, not the builds the inputs came from.
+/// `bundler -z` hands over copies cut at a zoom cap whose metadata still
+/// describes the full build, and a layer that starts above the cap arrives
+/// as a file with no tiles at all. So the zoom range is that of the tiles,
+/// each layer's own range is narrowed to its input's, and an input with no
+/// tiles adds no layer and no bounds. A row there is nothing to say in is
+/// left out: no zoom range without a tile, no bounds unless an input gives
+/// some.
+fn write_metadata(args: &JoinArgs, inputs: Vec<InputMetadata>, input_zooms: &[Option<(i64, i64)>]) -> Result<()> {
+    let mut zooms: Option<(i64, i64)> = None;
+    let mut bounds: Option<[f64; 4]> = None;
     let mut vector_layers: Vec<serde_json::Value> = Vec::new();
-    for path in &args.inputs {
-        let conn = open_readonly(path)?;
-        if !has_table(&conn, "metadata")? {
+    for (input, input_zooms) in inputs.into_iter().zip(input_zooms) {
+        let Some((lo, hi)) = *input_zooms else {
             continue;
+        };
+        zooms = Some(zooms.map_or((lo, hi), |(min, max)| (min.min(lo), max.max(hi))));
+        if let Some(b) = input.bounds {
+            bounds = Some(bounds.map_or(b, |u| [u[0].min(b[0]), u[1].min(b[1]), u[2].max(b[2]), u[3].max(b[3])]));
         }
-        let mut stmt = conn.prepare("SELECT name, value FROM metadata")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        for row in rows {
-            let (name, value) = row?;
-            match name.as_str() {
-                "minzoom" => minzoom = minzoom.min(value.parse()?),
-                "maxzoom" => maxzoom = maxzoom.max(value.parse()?),
-                "bounds" => {
-                    let b: Vec<f64> = value.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>()?;
-                    if b.len() == 4 {
-                        bounds = [bounds[0].min(b[0]), bounds[1].min(b[1]), bounds[2].max(b[2]), bounds[3].max(b[3])];
-                    }
-                }
-                "json" => {
-                    let v: serde_json::Value = serde_json::from_str(&value)?;
-                    if let Some(layers) = v.get("vector_layers").and_then(|l| l.as_array()) {
-                        vector_layers.extend(layers.iter().cloned());
-                    }
-                }
-                _ => {}
-            }
+        for mut layer in input.vector_layers {
+            narrow_zooms(&mut layer, lo, hi);
+            vector_layers.push(layer);
         }
     }
     vector_layers.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    let conn = Connection::open(&args.output)?;
-    conn.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; CREATE UNIQUE INDEX name ON metadata (name);")?;
-    let rows = [
+    let mut rows = vec![
         ("name", args.name.clone()),
         ("format", "pbf".to_string()),
         ("type", "overlay".to_string()),
         ("version", "2".to_string()),
-        ("minzoom", minzoom.to_string()),
-        ("maxzoom", maxzoom.to_string()),
-        ("bounds", format!("{:.6},{:.6},{:.6},{:.6}", bounds[0], bounds[1], bounds[2], bounds[3])),
-        ("generator", concat!("abt-tilejoin ", env!("CARGO_PKG_VERSION")).to_string()),
-        ("json", serde_json::json!({ "vector_layers": vector_layers }).to_string()),
     ];
+    if let Some((min, max)) = zooms {
+        rows.push(("minzoom", min.to_string()));
+        rows.push(("maxzoom", max.to_string()));
+    }
+    if let Some(b) = bounds {
+        rows.push(("bounds", format!("{:.6},{:.6},{:.6},{:.6}", b[0], b[1], b[2], b[3])));
+    }
+    rows.push(("generator", concat!("abt-tilejoin ", env!("CARGO_PKG_VERSION")).to_string()));
+    rows.push(("json", serde_json::json!({ "vector_layers": vector_layers }).to_string()));
+    let conn = Connection::open(&args.output)?;
+    conn.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; CREATE UNIQUE INDEX name ON metadata (name);")?;
     for (name, value) in rows {
         conn.execute("INSERT INTO metadata (name, value) VALUES (?1, ?2)", params![name, value])?;
     }
@@ -997,6 +1066,33 @@ mod tests {
         // file://host/path: without the empty authority SQLite would read
         // "rbt" here as a host name and refuse it.
         assert_eq!(sqlite_uri(Path::new("//rbt/a.mbtiles"), "mode=ro"), "file:////rbt/a.mbtiles?mode=ro");
+    }
+
+    #[test]
+    fn bounds_are_four_finite_numbers_or_nothing() {
+        assert_eq!(parse_bounds("5.5, 49.25,6.75,50.5"), Some([5.5, 49.25, 6.75, 50.5]));
+        assert_eq!(parse_bounds("-180,-85,180"), None);
+        assert_eq!(parse_bounds("-180,-85,180,85,0"), None);
+        assert_eq!(parse_bounds("-180,-85,180,north"), None);
+        assert_eq!(parse_bounds("-180,-85,180,inf"), None);
+        assert_eq!(parse_bounds(""), None);
+    }
+
+    #[test]
+    fn a_layers_zooms_are_narrowed_to_the_range_given_and_filled_in_where_absent() {
+        let narrowed = |layer: &str, lo, hi| {
+            let mut layer: serde_json::Value = serde_json::from_str(layer).unwrap();
+            narrow_zooms(&mut layer, lo, hi);
+            (layer["minzoom"].as_i64(), layer["maxzoom"].as_i64())
+        };
+        assert_eq!(narrowed(r#"{"id":"a","minzoom":0,"maxzoom":14}"#, 0, 10), (Some(0), Some(10)));
+        assert_eq!(narrowed(r#"{"id":"a","minzoom":6,"maxzoom":8}"#, 0, 10), (Some(6), Some(8)));
+        assert_eq!(narrowed(r#"{"id":"a","minzoom":0,"maxzoom":14}"#, 4, 14), (Some(4), Some(14)));
+        assert_eq!(narrowed(r#"{"id":"a"}"#, 3, 9), (Some(3), Some(9)));
+        // Not an object: left as it is.
+        let mut odd = serde_json::json!("a");
+        narrow_zooms(&mut odd, 0, 1);
+        assert_eq!(odd, serde_json::json!("a"));
     }
 
     #[test]

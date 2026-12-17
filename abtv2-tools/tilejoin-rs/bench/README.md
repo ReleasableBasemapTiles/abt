@@ -131,7 +131,10 @@ repository, and now from here. The moves changed these things and no logic:
 The program has changed too, as the notes above say where they apply: `zlib-rs` is the default
 gzip backend, and `join` checks the layers its inputs declare before it reads a tile. It also
 raises its open-file limit to the hard limit on Linux, where it stopped at 10,240, and stops
-before it reads a tile when a connection to every input on every thread would not fit.
+before it reads a tile when a connection to every input on every thread would not fit. It
+reads the inputs' metadata before the first tile, where it read it after the last. The
+metadata it writes takes its zoom range from the tiles and nothing from an input that has no
+tiles. An input whose path contains `#`, `?` or `%` now opens.
 
 After the last move, both build scripts and the numbered scripts `01` to `11` were run again
 from here on the one-cell pilot set. Three things were not run again: the download in
