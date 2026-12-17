@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Size Postgres and the kernel from the host's cores and RAM
 - Tune an NVMe RAID0 workspace, ext4 and the tools' I/O settings
 - Record how long the join and a publish take
+- Refuse inputs that declare the same layer before joining
+- Warn when SQLite was built with its shared page cache
+- Add --join-tool to join with abt-tilejoin instead of tile-join
+- Add --join-tool to choose between tile-join and tilejoin-rs
+- Use the whole open-file limit on Linux and stop early when a join needs more
 
 ### Changed
 
@@ -56,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Assess a Rust rewrite and measure a tile-join replacement
 - Keep the tile-join replacement prototype and its benchmark scripts
 - Link the Rust assessment to the prototype's source
+- Move the tile-join replacement prototype to abtv2-tools/tilejoin-rs
+- Cover abt-tilejoin's join and compare commands
+- Compress with zlib-rs by default
+- Build abt-tilejoin on the host alongside abt-vundler
+- Check that a build made in the crate directory drops SQLite's shared page cache
+- Build and test abt-tilejoin on every change to it
+- Document abt-tilejoin and the --join-tool flag
 
 ### Fixed
 
@@ -64,6 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Name the PG* variables a command is missing
 - Apply the host's tool I/O settings to a build started outside a login shell
 - Download the Overture data when AWS_PROFILE names a profile
+- Open inputs whose path contains #, ? or %
+- Read the inputs' metadata before joining and describe only the tiles written
 
 ### Security
 
