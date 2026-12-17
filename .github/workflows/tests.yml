@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           cache: pip
           cache-dependency-path: abtv2-tools/requirements-dev.txt
       - name: Install test dependencies
@@ -74,7 +74,7 @@ jobs:
         run: cargo build --locked
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       - name: Golden cross-check against the Python reference
         run: |
           pip install pytest

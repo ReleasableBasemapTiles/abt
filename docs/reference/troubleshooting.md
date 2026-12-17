@@ -33,8 +33,8 @@ The client's password isn't the role's. A cluster that `setup_ubuntu.sh` created
       An entry for `127.0.0.1/32` or for the pipeline's role doesn't help. Put a
       `local all postgres peer` line ahead of any stricter `local` line, and reload Postgres.
 
-    On a host set up by `setup_ubuntu.sh`, `pg_hba.conf` is in `PG_DATA_DIR` (default
-    `/var/lib/postgresql/<version>/main`) and the unit is `postgresql-rbt`:
+    On a host set up by `setup_ubuntu.sh`, `pg_hba.conf` is in `PG_DATA_DIR`
+    (`sudo -u postgres psql -c 'SHOW hba_file'` prints its path) and the unit is `postgresql-rbt`:
     `sudo systemctl reload postgresql-rbt`. On a manual install it's
     `/etc/postgresql/<version>/main/pg_hba.conf` and `sudo systemctl reload postgresql`. Naming a
     user in the connection strings would break `peer`; see the `dblink` item under "Report only" in
@@ -77,6 +77,10 @@ The sequential prefix (`000`/`001`) and suffix (`099`) still abort the whole run
 **Is a planet `download` actually pulling from multiple mirrors, or just one?**
 
 Check the `download` stage's log for `planet` under `logs/<run_id>/download/` — `abt/download/planet_mirrors.py`'s `discover_planet_sources` logs every mirror it queried and which URLs it ultimately handed to `aria2c`. If too few mirrors respond, or they disagree on the file's MD5/timestamp/size, the download raises rather than silently falling back to a single unverified source — checksum verification is mandatory for `-k planet`.
+
+**A planet `download` fails in `aria2c` with a `fallocate` error.**
+
+`download` has `aria2c` reserve the planet file with `fallocate`, which the working directory's filesystem doesn't support (NFS before 4.2, most FUSE mounts). Set `ABT_ARIA2_FILE_ALLOCATION=prealloc` in the environment (or `trunc`, or `none`) and rerun; `aria2c` resumes what it has. See [`download`](../pipeline/download.md).
 
 **`download` fails with `CERTIFICATE_VERIFY_FAILED` for one source.**
 
@@ -159,11 +163,35 @@ The three bundlers each defaulted to the UTC date they started on, and the run c
 
 `init.sh` allows one run per run directory (`ABT_RUN_DIR`) and the lock is held, either by the run whose PID the message gives or, if that PID has gone, by a stage or Overture script it left running. The message includes the `pgrep` command that finds them. See [One run at a time](../walkthroughs/init-sh.md#one-run-at-a-time).
 
+## `setup_ubuntu.sh`
+
+**The script stops with `This host's cluster is PostgreSQL 18, and PG_MAJOR asks for 19`.**
+
+A newer PostgreSQL can't start on an older major's data directory, and the script doesn't run `pg_upgrade`. Without `PG_MAJOR` it keeps the major the cluster has. To move, rerun with `PG_MAJOR=19 FORCE_REINIT_POSTGRES=true`: that initializes a new, empty cluster, so `import` and `carto` have to run again. The old cluster's directory is left in place unless `PG_DATA_DIR` names it.
+
+**The script stops with `postgresql-rbt.service runs a cluster at /rbt/pgdata/19, and none is there (no PG_VERSION)`.**
+
+The unit names a data directory that holds no cluster, which is what an array that isn't mounted looks like. Check with `findmnt /rbt` and `cat /proc/mdstat`, mount the filesystem, and rerun. The script stops before it installs or stops anything: carrying on would create an empty cluster on whatever disk is there and point the unit at it. If the cluster really is gone, rerun with `PG_DATA_DIR` set to where a new one should go, or with `FORCE_REINIT_POSTGRES=true` for the default location.
+
+For the same reason the unit won't start at boot without that filesystem (`RequiresMountsFor=`). `systemctl status postgresql-rbt` then shows a failed dependency, not a Postgres error.
+
+**The script stops with `This host has a postgresql-common 18/main cluster at /var/lib/postgresql/18/main`.**
+
+That is the cluster Ubuntu's `postgresql` package creates, as in the [manual steps](../install/ubuntu.md), and `pg_lsclusters` lists it. The script runs its own cluster on the same port under `postgresql-rbt`, so the packaged one has to go, and `pg_dropcluster` deletes its data directory. The script stops before it installs, stops or drops anything. If that cluster holds a database you need, dump it first (`pg_dump`). Then drop it yourself with `sudo pg_dropcluster --stop 18 main` and rerun, or rerun with `FORCE_REINIT_POSTGRES=true`, which drops it and also initializes the script's own cluster from empty.
+
+**The script warns that the kernel could reserve only some of the huge pages, or stops there under `PG_HUGE_PAGES=on`.**
+
+A huge page is 2 MB of contiguous memory, and a host that has been up a while may not have enough of it left. `/etc/sysctl.d/99-abt-hugepages.conf` reserves the pages at boot, so reboot. Under the default `PG_HUGE_PAGES=try` Postgres is already running on ordinary pages, and uses huge pages after the reboot. Under `on` the script stopped with Postgres down: reboot, then rerun it. `SHOW huge_pages_status` (PostgreSQL 17 or later) says what a running server got. See [Huge pages](../install/performance.md#huge-pages).
+
+**A tool the script built or downloaded is newer than the build was tested with.**
+
+By default every run moves each tool to its newest release. Pin what you need to hold back and rerun: `IMPOSM_REF` or `TIPPECANOE_REF` set to a tag or commit, `DUCKDB_VERSION` (`v1.5.6` is the last 1.x release), or `SQLITE_FROM_SOURCE=false` for Ubuntu's SQLite. `GO_VERSION` is read only when imposm is built, so pair it with `FORCE_REBUILD_IMPOSM=true`. PostgreSQL never changes major on its own: `PG_MAJOR=18` picks the major for a host's first run, and an existing cluster keeps the one it has. `UPGRADE_TOOLS=false` leaves everything that is already installed alone, apt packages included. See [Configuration](../install/configuration.md#setup_ubuntush-environment-variables).
+
 ## Memory and disk
 
 **A stage fails with `Cannot allocate memory`, `out of memory` or `std::bad_alloc` while `free` shows memory to spare.**
 
-`setup_ubuntu.sh` sets `vm.overcommit_memory=2`, which makes the kernel refuse an allocation up front once the memory every process has *reserved* reaches a fixed limit, rather than let the OOM killer pick a victim later. That limit is swap plus `vm.overcommit_ratio` percent of RAM (80 by default), and Postgres's `shared_buffers` counts against it. So a build can be refused memory with plenty of it unused. Postgres reports `ERROR: out of memory` or `could not fork new process for connection: Cannot allocate memory`; tippecanoe and the other tools report `Cannot allocate memory` or `std::bad_alloc`. Compare the two figures:
+`setup_ubuntu.sh` sets `vm.overcommit_memory=2`, which makes the kernel refuse an allocation up front once the memory every process has *reserved* reaches a fixed limit, rather than let the OOM killer pick a victim later. That limit is swap plus `vm.overcommit_ratio` percent of RAM (80 by default), and Postgres's `shared_buffers` counts against it. Where huge pages are reserved for `shared_buffers`, they come out of the RAM the limit is a percentage of instead. So a build can be refused memory with plenty of it unused. Postgres reports `ERROR: out of memory` or `could not fork new process for connection: Cannot allocate memory`; tippecanoe and the other tools report `Cannot allocate memory` or `std::bad_alloc`. Compare the two figures:
 
 ```bash
 grep -E 'CommitLimit|Committed_AS' /proc/meminfo

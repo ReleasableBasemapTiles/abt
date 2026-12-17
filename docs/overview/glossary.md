@@ -102,7 +102,7 @@ Terms these docs and the code use, in alphabetical order.
 :   The terrain tilesets a **release** ships beside RBT (`TERRAIN.mbtiles`, `TERRAIN.pmtiles`, `TERRAIN.btis`). Nothing in this repository builds or uploads them; `publish` carries them from one release to the next.
 
 **Tier**
-:   One of the two documented host sizes: planet (48 vCPU, 384 GB) and small extract (8 vCPU, 32 GB). `setup_ubuntu.sh`'s `PG_TIER` picks the Postgres settings for one, and the CLI's worker defaults scale with the CPU count. See [Performance & Sizing](../install/performance.md).
+:   One of the two documented host sizes: planet (48 vCPU, 384 GB) and small extract (8 vCPU, 32 GB). `setup_ubuntu.sh` sizes Postgres from the host's own cores and RAM by default; its `PG_TIER` applies one tier's settings instead. The CLI's worker defaults scale with the CPU count. See [Performance & Sizing](../install/performance.md).
 
 **`tippecanoe`, `tile-join`**
 :   The C++ tools that build each layer's MBTiles from its FlatGeobuf, and join layer MBTiles into one.

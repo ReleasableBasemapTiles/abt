@@ -22,7 +22,7 @@ Full documentation is published at <https://ReleasableBasemapTiles.github.io/abt
 
 ## Quick start
 
-These steps build a tileset of Norway on a fresh Ubuntu 26.04 host with at least 8 vCPUs and 32 GB of RAM. `setup_ubuntu.sh` installs Postgres and the tools, and it retunes the kernel and restarts Postgres, so run it only on a host dedicated to this. To install by hand instead, follow [Ubuntu Setup](docs/install/ubuntu.md).
+These steps build a tileset of Norway on a fresh Ubuntu 26.04 host with at least 8 vCPUs and 32 GB of RAM. `setup_ubuntu.sh` installs Postgres and the tools at their newest releases, and it upgrades the host's packages, retunes the kernel and restarts Postgres, so run it only on a host dedicated to this. To install by hand instead, follow [Ubuntu Setup](docs/install/ubuntu.md).
 
 ```bash
 git clone https://github.com/ReleasableBasemapTiles/abt.git ~/abt

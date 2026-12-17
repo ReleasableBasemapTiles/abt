@@ -18,3 +18,7 @@ site/
 
 # Walkthrough working directories created inside the checkout
 /run-*/
+
+# Directories setup_ubuntu.sh creates under the workspace, which may be this checkout
+/pgdata/
+/tmp/

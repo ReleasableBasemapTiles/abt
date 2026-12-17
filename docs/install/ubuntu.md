@@ -3,7 +3,7 @@
 This page provisions a fresh **Ubuntu 26.04** ("resolute") host with every dependency the pipeline needs. There are two paths:
 
 - **Manual, step-by-step** (below) — useful for understanding exactly what gets installed, or for a host that's already partially configured.
-- **Automated** ([`setup_ubuntu.sh`](#automated-setup-setup_ubuntush)) — an idempotent script that covers the same steps, plus kernel/ulimit tuning, with a few differences [listed below](#how-setup_ubuntush-differs).
+- **Automated** ([`setup_ubuntu.sh`](#automated-setup-setup_ubuntush)) — an idempotent script that covers the same steps with the newest release of each tool, plus kernel, storage and Postgres tuning sized to the host. The differences are [listed below](#how-setup_ubuntush-differs).
 
 !!! note "Assumptions"
     Steps below assume a non-root user with `sudo`.
@@ -34,6 +34,14 @@ Verify:
 
 ```bash
 psql --version
+```
+
+For a newer major than Ubuntu ships, add the PostgreSQL project's own apt repository (PGDG) first, and install that major by number. This is what `setup_ubuntu.sh` does by default:
+
+```bash
+sudo apt install -y postgresql-common
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+sudo apt install -y postgresql-19 postgresql-19-postgis-3
 ```
 
 ### Create a database and role
@@ -92,6 +100,8 @@ max_wal_size = 64GB
 
 Restart Postgres after editing: `sudo systemctl restart postgresql`.
 
+On a host of another size, use the formulas in [How `setup_ubuntu.sh` sizes Postgres](performance.md#how-setup_ubuntush-sizes-postgres), which also give `work_mem`, `autovacuum_work_mem` and `min_wal_size`.
+
 For the smaller **8 vCPU / 32 GB single-extract tier** instead, these lighter values are comfortably sized:
 
 ```conf
@@ -123,7 +133,7 @@ max_wal_senders = 0
 synchronous_commit = off
 ```
 
-See [Performance & Sizing](performance.md) for the reasoning behind these two tiers, the [bulk-load profile](performance.md#bulk-load-profile), and how they interact with `carto`'s own per-session tuning.
+See [Performance & Sizing](performance.md) for the reasoning behind these two tiers, the [bulk-load profile](performance.md#bulk-load-profile), [huge pages](performance.md#huge-pages), the [RAID0 and ext4 settings](performance.md#nvme-raid0-and-ext4), and how they interact with `carto`'s own per-session tuning.
 
 ## 3. imposm 0.14+
 
@@ -225,15 +235,15 @@ abt-vundler --version
 
 ## 8. AWS CLI and duckdb (optional)
 
-Only [`init.sh`](../walkthroughs/init-sh.md)` --overture` needs these. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb_cli-linux-arm64.zip`:
+Only [`init.sh`](../walkthroughs/init-sh.md)` --overture` needs these. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb-cli-linux-arm64.tar.gz`. duckdb 2.0 renamed its archive; a 1.x release has `duckdb_cli-linux-<arch>.zip` instead:
 
 ```bash
 cd /tmp
 curl -sSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o awscliv2.zip
 unzip -q awscliv2.zip && sudo ./aws/install
 aws --version
-curl -sSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-amd64.zip -o duckdb_cli.zip
-unzip -q duckdb_cli.zip && sudo install -m 755 duckdb /usr/local/bin/duckdb
+curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb-cli-linux-amd64.tar.gz -o duckdb-cli.tar.gz
+tar -xzf duckdb-cli.tar.gz && sudo install -m 755 duckdb /usr/local/bin/duckdb
 duckdb --version
 ```
 
@@ -265,30 +275,48 @@ You'll be prompted for the `rbt` role's password by the `psql` line above unless
 
 ## Automated setup: `setup_ubuntu.sh`
 
-[`setup_ubuntu.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/setup_ubuntu.sh) is an idempotent bootstrap for a fresh Ubuntu 26.04 host that installs everything above end to end: base build tooling, PostgreSQL 18 + PostGIS 3.6 (initialized directly via `initdb`/`pg_ctl` under a custom systemd unit rather than Debian's `postgresql-common` cluster tooling), the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database, `imposm3` and `tippecanoe` built from source (`master`/`main` by default), the AWS CLI, duckdb and the `pmtiles` CLI, Rust and `abt-vundler`, a `micromamba`-managed Python env from `env.yaml`, kernel/ulimit tuning for high-throughput I/O, and optionally clones the monorepo.
+[`setup_ubuntu.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/setup_ubuntu.sh) is an idempotent bootstrap for a fresh Ubuntu 26.04 host that installs everything above end to end:
+
+- base build tooling, and `apt-get upgrade`;
+- the newest PostgreSQL major and PostGIS from the PostgreSQL project's apt repository (PGDG), initialized directly via `initdb`/`pg_ctl` under a custom systemd unit rather than Debian's `postgresql-common` cluster tooling;
+- the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database;
+- `imposm3` and `tippecanoe` built from source (`master`/`main` by default), imposm with the newest Go from go.dev and tippecanoe against the newest SQLite from sqlite.org;
+- the AWS CLI, duckdb and the `pmtiles` CLI, Rust and `abt-vundler`, and a `micromamba`-managed Python env from `env.yaml`;
+- kernel, ulimit, huge-page, block-layer and ext4 tuning for high-throughput I/O, and Postgres settings sized from the host's cores and RAM (see [Performance & Sizing](performance.md));
+- optionally, a clone of the monorepo.
 
 ```bash
 ./setup_ubuntu.sh
 ```
 
-Safe to re-run — every stage checks whether its work is already done first (e.g. skips rebuilding `tippecanoe` if it's already on `PATH`, skips `initdb` if `PG_VERSION` already exists at `PG_DATA_DIR`). Output is mirrored to a timestamped log file under `$HOME` (override with `LOG_FILE`), which only its owner can read. The closing "next steps" show `PGPASSWORD` only when it's the default `rbt`; a `PG_PASSWORD` of your own is replaced by a placeholder, so it reaches neither the terminal nor the log.
+Safe to re-run, and a re-run is an upgrade: a stage that can ask for the newest release compares it with what is installed and skips the work when they match (e.g. it rebuilds `tippecanoe` only when `main` has moved, and skips `initdb` if `PG_VERSION` already exists at `PG_DATA_DIR`). The AWS CLI and micromamba are downloaded again each time. `UPGRADE_TOOLS=false` leaves installed tools and apt packages at the versions they have instead. An existing cluster keeps its PostgreSQL major: moving it to a newer one takes `PG_MAJOR` and `FORCE_REINIT_POSTGRES=true`, which start an empty cluster. On a host where the manual steps above created a packaged `main` cluster of the major the script installs, the script stops rather than drop it: see [Troubleshooting](../reference/troubleshooting.md#setup_ubuntush).
+
+!!! warning "A re-run restarts Postgres"
+    Every run re-applies the tuning and restarts Postgres, and with `UPGRADE_TOOLS=true` it also upgrades the host's apt packages. Never run it while a build is using the database.
+
+Output is mirrored to a timestamped log file under `$HOME` (override with `LOG_FILE`), which only its owner can read. The closing summary says when the host needs a reboot, for a new kernel or for huge pages the kernel couldn't reserve. The "next steps" show `PGPASSWORD` only when it's the default `rbt`; a `PG_PASSWORD` of your own is replaced by a placeholder, so it reaches neither the terminal nor the log.
 
 Configuration is entirely via environment variables, all optional. See [Configuration](configuration.md) for the full environment-variable reference, or read the "Configuration" block at the top of `setup_ubuntu.sh` itself for every variable with its inline reasoning.
 
 ### How `setup_ubuntu.sh` differs
 
-The role, database and extensions, Postgres authentication, the `postgresql.conf` values, and the tools are the same on both paths. These are not:
+The role, database and extensions, and Postgres authentication are the same on both paths. These are not:
 
 | | Manual (this page) | `setup_ubuntu.sh` |
 |---|---|---|
+| Postgres version | Ubuntu's PostgreSQL 18 and PostGIS 3.6 | The newest major in PGDG that has a PostGIS build (`PG_APT_SOURCE`, `PG_MAJOR`): PostgreSQL 19 and PostGIS 3.7 at the time of writing. `PG_MAJOR=18` keeps 18 |
 | Postgres cluster | Ubuntu's packaged cluster and `postgresql` service, tuned in `postgresql.conf` | Its own `initdb` cluster in `PG_DATA_DIR`, run by a `postgresql-rbt` unit (`PG_SERVICE_NAME`), tuned with `ALTER SYSTEM`. Restart it with `sudo systemctl restart postgresql-rbt` |
-| Postgres tier | You pick one of the two blocks in step 2 | `PG_TIER=auto` picks it from the host's RAM |
-| imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`) |
-| tippecanoe | The 2.79.0 tag, built from source | `main` by default (`TIPPECANOE_REF`), built from source |
+| Postgres data directory | `/var/lib/postgresql/18/main` | On the workspace's md RAID0 array when there is one (`$ABT_WORKSPACE_DIR/pgdata/<major>`), else `/var/lib/postgresql/<major>/main` |
+| Postgres sizing | You pick one of the two blocks in step 2 | `PG_TIER=auto` computes it from the host's cores and RAM, with `work_mem`, huge pages and asynchronous I/O settings the blocks don't have |
+| imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`), with the newest Go release (`GO_VERSION`) |
+| tippecanoe | The 2.79.0 tag, built from source against Ubuntu's SQLite | `main` by default (`TIPPECANOE_REF`), built from source against the newest SQLite, itself built with a larger page cache (`SQLITE_FROM_SOURCE`) |
 | Checkout | `~/abt` | The checkout the script sits in, else a clone at `$ABT_WORKSPACE_DIR/rbt` (`/rbt/rbt`) |
 | Python env | Miniforge, under `$HOME` | micromamba, under `/opt/micromamba` (`MAMBA_ROOT_PREFIX`); activate it with `micromamba activate abtv2` |
 | Rust | rustup's default, under `$HOME` | Under `/opt/rust` (`RUSTUP_HOME`, `CARGO_HOME`) |
 | Kernel and ulimit tuning | Not covered | `sysctl` settings, among them `vm.overcommit_memory=2`, and raised `nofile`/`nproc` limits (`KERNEL_TUNE`) |
+| Storage tuning | Not covered | Read-ahead, the I/O scheduler and the ext4 stripe geometry for an md RAID0 array under the workspace (`STORAGE_TUNE`). See [NVMe RAID0 and ext4](performance.md#nvme-raid0-and-ext4) |
+| Tool I/O settings | Not covered | `/etc/profile.d/99-abt-io-tuning.sh` for GDAL, SQLite and imposm (`TOOL_ENV_TUNE`). See [Tool I/O settings](performance.md#tool-io-settings) |
+| Re-runs | Not applicable | Upgrade every tool to its newest release (`UPGRADE_TOOLS`) |
 | AWS CLI and duckdb | Optional (step 8) | Installed by default (`INSTALL_AWSCLI`, `INSTALL_DUCKDB`) |
 | pmtiles CLI | Optional (step 9) | Release 1.31.2 installed by default and checked against a pinned SHA-256 (`INSTALL_PMTILES`, `PMTILES_VERSION`) |
 
@@ -316,7 +344,7 @@ sudo -u postgres psql -c "SELECT line_number, type, database, user_name, address
 sudo -u postgres psql -c "ALTER ROLE rbt PASSWORD 'rbt'"
 ```
 
-Then edit `pg_hba.conf`, which is in `PG_DATA_DIR` (`/var/lib/postgresql/<version>/main` by default). Change `trust` to `peer` on the `local` lines and to `scram-sha-256` on the `host` lines, so the rules read:
+Then edit `pg_hba.conf`, which is in `PG_DATA_DIR` (`sudo -u postgres psql -c 'SHOW hba_file'` prints its path). Change `trust` to `peer` on the `local` lines and to `scram-sha-256` on the `host` lines, so the rules read:
 
 ```text
 local   all             all                                     peer
@@ -338,6 +366,6 @@ PGPASSWORD=rbt psql -h 127.0.0.1 -U rbt -d rbt -c 'SELECT 1'
 ## Where to go next
 
 - [Configuration](configuration.md) — the full `setup_ubuntu.sh` environment-variable reference, `--schema-dir` validation, and Postgres connection options.
-- [Performance & Sizing](performance.md) — the two documented hardware tiers and how `carto` scales itself across them.
+- [Performance & Sizing](performance.md) — the hardware tiers, how Postgres, the kernel and the RAID0 array are tuned, and how `carto` scales itself.
 - [Norway walkthrough](../walkthroughs/norway.md) and [Planet walkthrough](../walkthroughs/planet.md) — running the pipeline end to end once a host is provisioned.
 - [Troubleshooting](../reference/troubleshooting.md) — common setup and pipeline failures.

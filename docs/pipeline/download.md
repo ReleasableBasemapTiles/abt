@@ -52,6 +52,14 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
 - **MD5 verification is mandatory for `planet`.** If the mirrors can't be
   reconciled into one trustworthy hash, the download fails outright rather than
   proceeding unverified.
+- **`aria2c` reserves the planet file with `fallocate`.** `download` passes
+  `--file-allocation=falloc`, so the 80+ GB file is reserved at once instead
+  of being written out as zeros first (`aria2c`'s default), and
+  `--disk-cache=64M`, so the segments reach the disk in larger writes. ext4,
+  XFS and btrfs support `fallocate`. Where the working directory's filesystem
+  doesn't (NFS before 4.2, most FUSE mounts), `aria2c` stops with a
+  `fallocate` error: set `ABT_ARIA2_FILE_ALLOCATION` to `prealloc`, `trunc` or
+  `none` in the environment and rerun.
 - **Requires the `aria2` package — but only for `-k planet`.** `setup_ubuntu.sh`
   installs it as part of provisioning; see [Ubuntu Setup](../install/ubuntu.md).
   A non-`planet` download has no `aria2c` dependency.

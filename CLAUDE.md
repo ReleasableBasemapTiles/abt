@@ -23,8 +23,8 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
   (`tile-metadata/metadata.py`). It has no pipeline code except the standalone
   `scripts/overture/`.
 - `tests/` at the root holds the checks that need both `abtv2-tools/` and `rbt-schema/`, and the
-  tests that run `init.sh`, `setup_ubuntu.sh`'s role SQL and the Overture `tile.sh` against stub
-  tools. It sits outside both mirrors.
+  tests that run `init.sh`, functions lifted out of `setup_ubuntu.sh`, and the Overture `tile.sh`
+  against stub tools. It sits outside both mirrors.
 - `docs/` is the MkDocs site. The scripts in `docs/_hooks/` regenerate several pages from code and
   schema at build time.
 - `init.sh` is the production orchestrator and `setup_ubuntu.sh` is the host bootstrap. See
@@ -32,9 +32,9 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
 
 ## Commands
 
-The target is Python 3.13, which `abtv2-tools/env.yaml` pins and CI runs. The pin dates from
-pyclipper's missing 3.14 build; env.yaml no longer lists pyclipper, but CI tests only 3.13. None
-of these commands need Postgres, GDAL, tippecanoe, or network access.
+The target is Python 3.15, which `abtv2-tools/env.yaml` pins and CI runs. CI tests only 3.15,
+and `tests/test_setup_versions.py` fails when the workflows and `env.yaml` name different
+versions. None of these commands need Postgres, GDAL, tippecanoe, or network access.
 
 ```bash
 # Python unit tests, from abtv2-tools/. The package isn't installed: pyproject.toml's
@@ -86,7 +86,7 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
   regenerated page (see [Docs gotchas](#docs-gotchas)).
 - **Tests** runs on every push to `main`, and on a PR that touches `abtv2-tools/`,
   `rbt-schema/`, `tests/`, `init.sh`, `setup_ubuntu.sh`, `.github/scripts/`, or its workflow
-  file. On Python 3.13 it runs `pytest` in `abtv2-tools/` and `pytest tests` at the root. It
+  file. On Python 3.15 it runs `pytest` in `abtv2-tools/` and `pytest tests` at the root. It
   runs `cargo test --locked`, builds `abt-vundler`, and runs the golden tests. It runs
   `shellcheck` on `init.sh`, `setup_ubuntu.sh`, and `subtree-sync.sh`, then `bash init.sh --help`.
 - **Nothing lints Python or runs clippy or rustfmt,** and `shellcheck` skips
@@ -263,7 +263,7 @@ EOF
 
 - **The CLI reference is rendered for a 48 vCPU host.** `gen_cli_reference.py` sets
   `PYTHON_CPU_COUNT=48`, so `[default: N]` in `docs/reference/cli.md` doesn't follow your CPU
-  count. Python 3.12 and older ignore the variable: build with 3.13, or don't commit that churn.
+  count. Python 3.12 and older ignore the variable: build with 3.15, or don't commit that churn.
 - **The CLI reference is rendered by a pinned Typer.** `requirements-docs.txt` pins `typer` and
   `rich` to exact versions, because a release of either can change how `docs/reference/cli.md`
   reads and fail the stale-page check. Build the docs in an environment installed from that
@@ -295,7 +295,16 @@ EOF
 - **`setup_ubuntu.sh`** rewrites sysctl and ulimit settings, installs a systemd unit, and can run
   `initdb` on a cluster. By default every run re-tunes and restarts Postgres, with
   `wal_level=minimal` and `synchronous_commit=off`, which rule out replication and archiving
-  (`PG_BULK_LOAD=false` opts out). It's only for bootstrapping a dedicated host.
+  (`PG_BULK_LOAD=false` opts out). Every run also:
+  - runs `apt-get upgrade` and moves each tool to its newest release (`UPGRADE_TOOLS=false` opts
+    out), and adds the PGDG apt repository
+  - reserves huge pages (`vm.nr_hugepages`) for `shared_buffers` of 32 GB or more
+  - writes a udev rule, and on an md RAID0 workspace changes the array's queue settings and the
+    ext4 superblock's stride and stripe width with `tune2fs` (`STORAGE_TUNE=false` opts out)
+
+  It's only for bootstrapping a dedicated host. Its pure functions are tested by lifting them
+  out with `sed` (`tests/setup_functions.py`): keep each one free of side effects, and don't
+  put a line that is only `}` inside one before its end.
 - **`download` or `import` without `-k <geofabrik-key>`** fetches the whole planet, because `-k`
   defaults to `planet` (a PBF of more than 80 GB). To test end to end, use a small extract; see
   `docs/walkthroughs/norway.md`. `import` won't overwrite a populated `osm` schema without `-f`.

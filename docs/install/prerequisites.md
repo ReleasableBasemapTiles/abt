@@ -17,11 +17,11 @@ See [Performance & Sizing](performance.md) for how the CLI and Postgres scale to
 
 | Tool | Version | Used by | Install step |
 |---|---|---|---|
-| PostgreSQL and PostGIS | 16+ and 3.4+ (Ubuntu 26.04 ships 18 and 3.6) | `import`, `carto`, `export` | [2](ubuntu.md#2-postgresql-18-postgis-36) |
+| PostgreSQL and PostGIS | 16+ and 3.4+ (Ubuntu 26.04 ships 18 and 3.6; `setup_ubuntu.sh` installs the newest from PGDG) | `import`, `carto`, `export` | [2](ubuntu.md#2-postgresql-18-postgis-36) |
 | `imposm` | 0.14+ | `import` (OSM) | [3](ubuntu.md#3-imposm-014) |
 | `tippecanoe`, `tile-join` | 2.76+, built from source (the apt package is 2.53) | `export`, `bundler` | [4](ubuntu.md#4-tippecanoe-276-build-from-source) |
 | GDAL (`ogr2ogr`, `ogrinfo`) and PROJ | 3.9.2+ and 9.8+ | `import` (aux data), `export` | [6](ubuntu.md#6-gdal-python-environment) |
-| Python and the CLI's packages | 3.13, from `abtv2-tools/env.yaml` | every command | [6](ubuntu.md#6-gdal-python-environment) |
+| Python and the CLI's packages | 3.15, from `abtv2-tools/env.yaml` | every command | [6](ubuntu.md#6-gdal-python-environment) |
 | `aria2c` | any | `download -k planet` | [1](ubuntu.md#1-base-packages) |
 | `sqlite3` CLI | any | `init.sh --contours`, and inspecting output | [1](ubuntu.md#1-base-packages) |
 | Rust and `abt-vundler` | stable | `vundler` | [7](ubuntu.md#7-rust-and-abt-vundler) |

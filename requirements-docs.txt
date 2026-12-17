@@ -43,6 +43,6 @@ pymdown-extensions>=10.0
 # same environment sets it to the version below.
 #
 # To move to a newer release, change the pin, run `mkdocs build --strict` on
-# Python 3.13, and commit what changes under docs/ in the same pull request.
+# Python 3.15, and commit what changes under docs/ in the same pull request.
 typer==0.29.2
 rich==15.0.0
