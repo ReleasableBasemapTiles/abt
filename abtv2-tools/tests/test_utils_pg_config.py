@@ -1,10 +1,13 @@
 """Tests for abt.utils.pg_config.PGConfig -- string-building logic only
-(conn_str/uri/pguri/with_options/schema names). The DB-touching methods
-(conn, osm_populated, reset_aux_schema, test_sql, execute_sql,
-runSQLScript) need a live Postgres and are out of scope here.
+(conn_str/uri/pguri/with_options/schema names) and from_env's reading of the
+PG* variables. The DB-touching methods (conn, osm_populated,
+reset_aux_schema, test_sql, execute_sql, runSQLScript) need a live Postgres
+and are out of scope here.
 """
 
 from pathlib import Path
+
+import pytest
 
 from abt.utils.pg_config import PGConfig
 
@@ -92,3 +95,25 @@ def test_from_input_builds_expected_config_and_coerces_numeric_port():
     assert cfg.port == 1234
     assert isinstance(cfg.port, int)
     assert cfg.database == "d"
+
+
+PG_VARIABLES = {"PGHOST": "h", "PGPORT": "5433", "PGUSER": "u", "PGPASSWORD": "p", "PGDATABASE": "d"}
+
+
+def test_from_env_reads_the_pg_variables(monkeypatch, tmp_path):
+    for name, value in PG_VARIABLES.items():
+        monkeypatch.setenv(name, value)
+    cfg = PGConfig.from_env(log_path=tmp_path)
+    assert (cfg.host, cfg.port, cfg.user, cfg.password, cfg.database) == ("h", 5433, "u", "p", "d")
+
+
+def test_from_env_names_the_missing_variables_as_they_are_set(monkeypatch, tmp_path):
+    # The message used to say "PASSWORD, DATABASE": names that are not
+    # variables, so exporting them changed nothing.
+    for name, value in PG_VARIABLES.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("PGPASSWORD")
+    monkeypatch.setenv("PGDATABASE", "")
+    with pytest.raises(ValueError) as error:
+        PGConfig.from_env(log_path=tmp_path)
+    assert str(error.value) == "Missing required environment variables: PGPASSWORD, PGDATABASE."

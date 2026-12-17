@@ -160,8 +160,8 @@ def test_postgis_values_skips_when_env_vars_missing(monkeypatch):
     points, version, reason = check_proj_agreement.postgis_values(4087)
     assert points is None
     assert version is None
-    # Bare "HOST", not "PGHOST" -- same k.upper() convention as PGConfig.from_env.
-    assert "HOST" in reason
+    # The variables by the names they are set under, as PGConfig.from_env gives them.
+    assert reason == "PG* environment variables not set: PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE"
 
 
 # --- check_epsg: pass/fail/skip aggregation --------------------------------
