@@ -90,7 +90,6 @@ CREATE UNLOGGED TABLE water.water_surface_parts (
     name        text,
     subclass    text,
     water_tag   text,
-    area        real,
     geometry    geometry(Geometry, 4326),
     intermittent text
 );
@@ -111,13 +110,12 @@ BEGIN
         PERFORM dblink_connect('wsurf_w' || i, connstr);
         PERFORM dblink_send_query('wsurf_w' || i, format($q$
             INSERT INTO water.water_surface_parts
-                (osm_id, name, subclass, water_tag, area, geometry, intermittent)
+                (osm_id, name, subclass, water_tag, geometry, intermittent)
             SELECT
                 osm_id,
                 COALESCE(NULLIF(name_en, ''), NULLIF(name, '')),
                 water.classify_water_type(subclass),
                 NULLIF(tags->'water', ''),
-                ST_Area(ST_Transform(geometry, 3857))::real,
                 water.safe_simplify_geometry(geometry, 0.000001),
                 intermittent
             FROM osm.osm_water_polygon
@@ -174,14 +172,12 @@ SELECT
         ELSE subclass
     END                                                         AS water_type,
     intermittent,
-    area,
     geometry
 FROM water.water_surface_parts;
 
 CREATE INDEX idx_water_surface_geometry ON water.water_surface USING gist(geometry);
 CREATE INDEX idx_water_surface_osm_id   ON water.water_surface USING btree(osm_id);
 CREATE INDEX idx_water_surface_subclass ON water.water_surface USING btree(subclass);
-CREATE INDEX idx_water_surface_area     ON water.water_surface USING btree(area);
 CREATE INDEX idx_water_surface_name     ON water.water_surface USING btree(name) WHERE name IS NOT NULL;
 COMMIT;
 

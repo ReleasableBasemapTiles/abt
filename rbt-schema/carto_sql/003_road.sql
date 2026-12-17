@@ -114,7 +114,6 @@ enriched AS (
     SELECT
         h.osm_id,
         h.geometry,
-        ST_Length(ST_Transform(h.geometry, 3857))::int                  AS geom_len,
         CASE
             WHEN h.is_tunnel THEN CASE WHEN h.is_bridge THEN 'tunnel;bridge' ELSE 'tunnel' END
             WHEN h.is_bridge THEN CASE WHEN h.is_ford THEN 'bridge;ford' ELSE 'bridge' END
@@ -213,7 +212,6 @@ base AS (
     SELECT
         osm_id,
         geometry,
-        geom_len,
         brunnel,
         brunnel_name,
         subclass,
