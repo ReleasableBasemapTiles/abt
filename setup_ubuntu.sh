@@ -571,7 +571,7 @@ if [[ "$UPGRADE_TOOLS" != "true" && "$UPGRADE_TOOLS" != "false" ]]; then
 fi
 # Where the script records what it built, one file per tool, to make that
 # comparison: the commit for imposm and tippecanoe, the version for SQLite,
-# a hash of the source tree for abt-vundler.
+# a hash of the source tree for abt-vundler and for abt-tilejoin.
 ABT_VERSIONS_DIR="${ABT_VERSIONS_DIR:-/usr/local/share/abt/versions}"
 
 # The Go toolchain imposm3 is built with: "latest" (the newest stable
@@ -654,6 +654,14 @@ CARGO_HOME="${CARGO_HOME:-/opt/rust/cargo}"
 export RUSTUP_HOME CARGO_HOME
 FORCE_REBUILD_VUNDLER="${FORCE_REBUILD_VUNDLER:-false}"
 
+# abt-tilejoin (joins the per-layer mbtiles in place of tippecanoe's
+# tile-join, when `bundler` or init.sh is given --join-tool tilejoin-rs) is
+# in-tree too, at abtv2-tools/tilejoin-rs/, and is built the same way with
+# the same toolchain. It's built by default although the pipeline doesn't use
+# it by default: init.sh checks for the binary before a run that asks for it,
+# and a host without it could not take the flag at all.
+FORCE_REBUILD_TILEJOIN="${FORCE_REBUILD_TILEJOIN:-false}"
+
 # /opt/micromamba rather than $HOME so it's a single well-known location
 # regardless of which user runs this script or later activates the env, and
 # so it can be shared/inspected system-wide (e.g. by a service account).
@@ -670,6 +678,7 @@ CONFIGURE_POSTGRES="${CONFIGURE_POSTGRES:-true}"
 INSTALL_IMPOSM="${INSTALL_IMPOSM:-true}"
 INSTALL_TIPPECANOE="${INSTALL_TIPPECANOE:-true}"
 INSTALL_VUNDLER="${INSTALL_VUNDLER:-true}"
+INSTALL_TILEJOIN="${INSTALL_TILEJOIN:-true}"
 INSTALL_AWSCLI="${INSTALL_AWSCLI:-true}"
 INSTALL_DUCKDB="${INSTALL_DUCKDB:-true}"
 INSTALL_PMTILES="${INSTALL_PMTILES:-true}"
@@ -1162,6 +1171,19 @@ pmtiles_release() {
 # major.minor.
 env_python_minor() {
     sed -n 's/^ *- *python=\([0-9]*\.[0-9]*\).*/\1/p' | head -n1
+}
+
+# Prints a hash of the files cargo builds abt-tilejoin from, for the crate in
+# directory $1. A re-run rebuilds when it differs from the hash recorded at
+# the last build.
+#
+# .cargo/config.toml is one of those files: it holds the SQLite compile flags
+# the join's speed at many threads depends on, and nothing under src/ changes
+# when they do. target/ (build output), tests/ and bench/ are left out: they
+# don't change the binary, and hashing them would rebuild on a README edit.
+# tests/test_setup_tilejoin_hash.py calls this function on its own.
+tilejoin_source_hash() {
+    (cd "$1" && find Cargo.toml Cargo.lock .cargo src -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
 }
 
 # --- 1. OS check --------------------------------------------------------------
@@ -2511,16 +2533,19 @@ ABT_TOOLS_DIR="$ABT_MONOREPO_DIR/abtv2-tools"
 ABT_SCHEMA_DIR="$ABT_MONOREPO_DIR/rbt-schema"
 ENV_YAML="$ABT_TOOLS_DIR/env.yaml"
 VUNDLER_CRATE_DIR="$ABT_TOOLS_DIR/vundler-rs"
+TILEJOIN_CRATE_DIR="$ABT_TOOLS_DIR/tilejoin-rs"
 
-# --- 9. Rust toolchain + abt-vundler ---------------------------------------------
+# --- 9. Rust toolchain + abt-vundler + abt-tilejoin ------------------------------
 #
 # Placed after the monorepo clone (section 8) rather than alongside
 # imposm/tippecanoe above, since -- unlike those -- there's nothing to
 # fetch from a separate upstream repo here: the source is ABT_REPO's own
-# abtv2-tools/vundler-rs/, so it can only be built once that clone exists.
+# abtv2-tools/vundler-rs/ and abtv2-tools/tilejoin-rs/, so they can only be
+# built once that clone exists.
 
-if [[ "$INSTALL_VUNDLER" == "true" ]]; then
-    stage "Installing Rust toolchain (rustup) for abt-vundler"
+# One toolchain builds both, so it's installed when either is wanted.
+if [[ "$INSTALL_VUNDLER" == "true" || "$INSTALL_TILEJOIN" == "true" ]]; then
+    stage "Installing Rust toolchain (rustup) for abt-vundler and abt-tilejoin"
 
     sudo mkdir -p "$(dirname "$RUSTUP_HOME")"
     sudo chown "${PIPELINE_USER}:${PIPELINE_GROUP}" "$(dirname "$RUSTUP_HOME")"
@@ -2546,7 +2571,9 @@ EOF
             | sh -s -- -y --default-toolchain stable --no-modify-path
         cargo --version
     fi
+fi
 
+if [[ "$INSTALL_VUNDLER" == "true" ]]; then
     stage "Building abt-vundler from ${VUNDLER_CRATE_DIR}"
     if [[ ! -d "$VUNDLER_CRATE_DIR" ]]; then
         echo "Cannot find ${VUNDLER_CRATE_DIR} -- set ABT_WORKSPACE_DIR/ABT_MONOREPO_DIR, or leave CLONE_REPO=true so the monorepo gets checked out first." >&2
@@ -2577,6 +2604,42 @@ EOF
     fi
 else
     stage "Skipping abt-vundler build (INSTALL_VUNDLER=false)"
+fi
+
+if [[ "$INSTALL_TILEJOIN" == "true" ]]; then
+    stage "Building abt-tilejoin from ${TILEJOIN_CRATE_DIR}"
+    if [[ ! -d "$TILEJOIN_CRATE_DIR" ]]; then
+        echo "Cannot find ${TILEJOIN_CRATE_DIR} -- set ABT_WORKSPACE_DIR/ABT_MONOREPO_DIR, or leave CLONE_REPO=true so the monorepo gets checked out first." >&2
+        exit 1
+    fi
+
+    TILEJOIN_SOURCE_HASH="$(tilejoin_source_hash "$TILEJOIN_CRATE_DIR")"
+    TILEJOIN_BUILT_HASH="$(cat "$ABT_VERSIONS_DIR/abt-tilejoin" 2>/dev/null || true)"
+    if command -v abt-tilejoin >/dev/null 2>&1 && [[ "$FORCE_REBUILD_TILEJOIN" != "true" ]] \
+        && [[ "$UPGRADE_TOOLS" != "true" || "$TILEJOIN_SOURCE_HASH" == "$TILEJOIN_BUILT_HASH" ]]; then
+        echo "abt-tilejoin at $(command -v abt-tilejoin) is up to date, skipping (set FORCE_REBUILD_TILEJOIN=true to rebuild)"
+    else
+        # Built from inside the crate's directory, not with --manifest-path:
+        # cargo reads .cargo/config.toml from the directory it runs in, and
+        # that file sets the flags the vendored SQLite is compiled with.
+        # Without them every connection in the process shares one page-cache
+        # lock, and a 16-thread join took 25.1 s where it takes 6.8 s. An
+        # exported LIBSQLITE3_FLAGS would win over the file, so the build
+        # runs without one.
+        #
+        # --locked: the dependency versions are the ones in the committed
+        # Cargo.lock, which are the ones CI tested.
+        (
+            cd "$TILEJOIN_CRATE_DIR"
+            env -u LIBSQLITE3_FLAGS cargo build --release --locked
+            sudo install -m 755 target/release/abt-tilejoin /usr/local/bin/abt-tilejoin
+        )
+        abt-tilejoin --version
+        sudo mkdir -p "$ABT_VERSIONS_DIR"
+        echo "$TILEJOIN_SOURCE_HASH" | sudo tee "$ABT_VERSIONS_DIR/abt-tilejoin" >/dev/null
+    fi
+else
+    stage "Skipping abt-tilejoin build (INSTALL_TILEJOIN=false)"
 fi
 
 # --- 10. micromamba + env ------------------------------------------------------------
@@ -2724,6 +2787,7 @@ echo "aws:         $(aws --version 2>&1 || echo 'not available')"
 echo "duckdb:      $(duckdb --version 2>&1 || echo 'not available')"
 echo "pmtiles:     $(pmtiles version 2>&1 | head -n1 || echo 'not available')"
 echo "abt-vundler: $(abt-vundler --version 2>&1 || echo 'not available')"
+echo "abt-tilejoin: $(abt-tilejoin --version 2>&1 || echo 'not available')"
 
 stage "Setup complete"
 
