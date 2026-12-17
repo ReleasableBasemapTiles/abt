@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep one list of the findings that are still open
 - Record the December 2026 review
 - Assess a Rust rewrite and measure a tile-join replacement
+- Keep the tile-join replacement prototype and its benchmark scripts
+- Link the Rust assessment to the prototype's source
 
 ### Fixed
 
