@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a pmtiles stage that converts a bundle to a PMTiles archive
 - Add a publish stage for the S3 release layout
 - [**breaking**] Convert bundles to PMTiles and publish only with --publish
+- Snapshot aux downloads to S3 with --update-aux-cache
+- Take an aux source from the S3 cache when its host is down
+- Read the aux cache on every run and update it with --publish
 
 ### Changed
 
@@ -20,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generalize bathymetry for z0-z4
 - Install the pmtiles CLI
 - Describe the pmtiles and publish stages and the release layout
+- Describe the aux_data S3 cache
 
 ### Fixed
 
