@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Snapshot aux downloads to S3 with --update-aux-cache
 - Take an aux source from the S3 cache when its host is down
 - Read the aux cache on every run and update it with --publish
+- Install the newest release of each tool and upgrade on a re-run
+- Install the newest PostgreSQL and PostGIS from PGDG
+- Size Postgres and the kernel from the host's cores and RAM
+- Tune an NVMe RAID0 workspace, ext4 and the tools' I/O settings
 
 ### Changed
 
@@ -24,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install the pmtiles CLI
 - Describe the pmtiles and publish stages and the release layout
 - Describe the aux_data S3 cache
+- Have aria2c reserve the planet file with fallocate
+- Move the conda env and CI to Python 3.15
 
 ### Fixed
 
