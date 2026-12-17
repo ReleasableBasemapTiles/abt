@@ -1,11 +1,12 @@
 [package]
-name = "concat-join-spike"
-version = "0.0.0"
+name = "abt-tilejoin"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
-# THROWAWAY benchmark spike: merges single-layer vector mbtiles by
-# concatenating the raw MVT bytes of each tile instead of decoding features.
+# Merges single-layer vector mbtiles by concatenating the raw MVT bytes of
+# each tile instead of decoding features. Began as the prototype that the
+# Rust assessment in the abt docs measured against tile-join.
 
 [dependencies]
 anyhow = "1"

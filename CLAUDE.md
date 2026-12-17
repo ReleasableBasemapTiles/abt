@@ -17,6 +17,8 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
 
 - `abtv2-tools/` is the engine: `abt-tools.py` (a Typer CLI), the `abt/` package, and `tests/`.
   `vundler-rs/` is the Rust `abt-vundler` binary that the `vundler` stage shells out to.
+  `tilejoin-rs/` is the Rust `abt-tilejoin`, a replacement for `tile-join` that
+  `docs/project/rust-assessment.md` measured, with its benchmark scripts and results in `bench/`.
 - `rbt-schema/` is the content passed as `--schema-dir`. It holds imposm mappings
   (`import/osm/`), aux-data configs (`import/aux_data/`), SQL transforms (`carto_sql/` plus
   `execution_plan.yml`), per-layer tile configs (`export/`), and bundle metadata
@@ -29,10 +31,6 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
   schema at build time.
 - `init.sh` is the production orchestrator and `setup_ubuntu.sh` is the host bootstrap. See
   [Don't run casually](#dont-run-casually).
-- `prototypes/` holds experiments kept for the record. `concat-join/` is the throwaway Rust
-  replacement for `tile-join` that `docs/project/rust-assessment.md` measured, with its benchmark
-  scripts and results. Nothing in the pipeline uses it, and CI doesn't build, test or lint it. It
-  sits outside both mirrors.
 
 ## Commands
 

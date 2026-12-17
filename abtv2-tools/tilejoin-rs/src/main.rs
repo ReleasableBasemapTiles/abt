@@ -1,5 +1,8 @@
-//! concat-join-spike: THROWAWAY prototype, written to be measured against
-//! `tile-join`, not to be shipped.
+//! abt-tilejoin: a `tile-join` replacement for inputs that each bring their
+//! own layer names. It began as the prototype the Rust assessment measured
+//! against `tile-join`, and the measurement options it grew are still here
+//! (`--mode`, `--locking`, `--chunk`, `--mmap-mb`, `--no-check`): bench/ uses
+//! them.
 //!
 //! `join` merges N vector mbtiles into one by concatenating, per tile, the
 //! raw (gunzipped) Mapbox Vector Tile bytes of every input that has that
@@ -26,7 +29,7 @@ use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags, params};
 
 #[derive(Parser)]
-#[command(name = "concat-join-spike")]
+#[command(name = "abt-tilejoin", version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -410,7 +413,7 @@ fn join(args: &JoinArgs) -> Result<()> {
     let t_start = Instant::now();
     READ_OPTS.set((args.locking, args.mmap_mb, args.reader_cache_kb)).ok();
     if args.inputs.len() > 128 {
-        bail!("the spike tracks which inputs hold a tile in a u128: at most 128 inputs");
+        bail!("which inputs hold a tile is tracked in a u128: at most 128 inputs");
     }
     let threads = args.threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
@@ -660,7 +663,7 @@ fn write_metadata(args: &JoinArgs) -> Result<()> {
         ("minzoom", minzoom.to_string()),
         ("maxzoom", maxzoom.to_string()),
         ("bounds", format!("{:.6},{:.6},{:.6},{:.6}", bounds[0], bounds[1], bounds[2], bounds[3])),
-        ("generator", "concat-join-spike".to_string()),
+        ("generator", concat!("abt-tilejoin ", env!("CARGO_PKG_VERSION")).to_string()),
         ("json", serde_json::json!({ "vector_layers": vector_layers }).to_string()),
     ];
     for (name, value) in rows {

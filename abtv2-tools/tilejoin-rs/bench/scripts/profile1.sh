@@ -3,7 +3,7 @@
 # macOS only: /usr/bin/sample. This is what showed the workers waiting on
 # SQLite's shared page cache mutex.
 cd "$(dirname "$0")/.." || exit 1
-BIN=target/release/concat-join-spike
+BIN=../target/release/abt-tilejoin
 $BIN join --passthrough --threads 16 "$@" -o data/full/out/scratch.mbtiles data/full/mbtiles/*.mbtiles > data/full/out/profile_run.json &
 pid=$!
 sleep 8

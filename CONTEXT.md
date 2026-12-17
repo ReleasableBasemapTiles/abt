@@ -548,5 +548,5 @@ section.
 | Change bundle metadata or attribution | `rbt-schema/tile-metadata/metadata.py`, `abt/export/bundler.py` |
 | Add a projection | `docs/walkthroughs/init-sh.md`, `init.sh --projections`, `check_proj_agreement.py` |
 | Change vundler performance or output format | The doc comments in `vundler-rs/src/{main,bundle,db}.rs`, `bench/README.md` |
-| Replace `tile-join`, or check the prototype's numbers | `docs/project/rust-assessment.md`, `prototypes/concat-join/README.md` |
+| Replace `tile-join`, or check the prototype's numbers | `docs/project/rust-assessment.md`, `abtv2-tools/tilejoin-rs/bench/README.md` |
 | Fix a mirror sync failure | The "When a mirror has diverged" section of `docs/project/mirrors.md` |

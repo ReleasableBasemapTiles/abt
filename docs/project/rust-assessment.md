@@ -114,7 +114,7 @@ In an `init.sh` build the bundler writes `joined.mbtiles` for each of three proj
 
 A throwaway Rust program, about 760 lines, written to be measured against `tile-join` and not to be shipped. It uses `rusqlite` and `rayon`, as `vundler-rs` does.
 
-Its source is in [`prototypes/concat-join/`](https://github.com/ReleasableBasemapTiles/abt/tree/main/prototypes/concat-join), with the scripts that built the test set and ran the benchmark, and the tables they wrote. Nothing in the pipeline uses it, and CI doesn't build it.
+Its source is in [`abtv2-tools/tilejoin-rs/`](https://github.com/ReleasableBasemapTiles/abt/tree/main/abtv2-tools/tilejoin-rs), where the binary is now called `abt-tilejoin`. The scripts that built the test set and ran the benchmark, and the tables they wrote, are in its `bench/` directory. Nothing in the pipeline uses it, and CI doesn't build it.
 
 ### Method
 
