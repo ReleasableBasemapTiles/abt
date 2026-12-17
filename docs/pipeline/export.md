@@ -5,9 +5,8 @@ per-layer tile files. For every layer defined under `--schema-dir`'s `export/*.j
 it runs two steps in sequence: PostgreSQL → FlatGeobuf via `ogr2ogr`, then
 FlatGeobuf → MBTiles via `tippecanoe`. Up to `-n` layers run at once, largest
 first, and each layer goes straight on to its MBTiles step when its FlatGeobuf is
-done. Like [`download`](download.md), it's one of the two commands that skip work
-already done — each step is skipped individually when its output is already
-finished.
+done. A rerun skips each step whose output is already finished: see
+[What reruns skip](../overview/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py export -w <working_dir> -s <schema_dir> [-n workers] [-p pg_config] [-z max_zoom] [--projection-override EPSG:code]
@@ -31,7 +30,7 @@ python abt-tools.py export -w <working_dir> -s <schema_dir> [-n workers] [-p pg_
   holding at least one tile), the tippecanoe step is skipped. Both tools write
   into a `.partial/` directory and their output is moved into place only when
   the tool succeeds, so a file at the final path is always finished work. This
-  is what makes the [Reuse](#rebuilding-a-single-layer) workflow below possible.
+  is what makes [rebuilding a single layer](#rebuilding-a-single-layer) possible.
 - **Largest layers start first.** Layers are ordered by the size of their
   `export.*` table (heap plus TOAST, so large geometries count), or by their
   existing `.fgb` when the table size isn't known; ties go by layer name. The
@@ -59,15 +58,16 @@ python abt-tools.py export -w <working_dir> -s <schema_dir> [-n workers] [-p pg_
 
 ## Rebuilding a single layer
 
-Only `export` and [`download`](download.md) skip existing outputs — `import`,
-`carto`, `bundler`, and `vundler` always redo the full operation. To rebuild one
-layer's tiles:
+To rebuild one layer's tiles:
 
 1. Delete its `flatgeobuf/<layer>.fgb` and/or `mbtiles/<layer>.mbtiles`.
 2. Re-run `export`.
 
 Deleting only the mbtiles file (keeping the `.fgb`) skips straight to the
 tippecanoe step, since the FlatGeobuf export is still considered up to date.
+`export` looks only at whether each file is there, never at whether the view behind
+it has changed. After re-running [`carto`](carto.md), delete both files for a layer
+(or the whole `flatgeobuf/` and `mbtiles/` folders), or the old tiles are kept.
 
 ## See also
 
@@ -78,4 +78,6 @@ tippecanoe step, since the FlatGeobuf export is still considered up to date.
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `export` in context as part
   of a full run.
+- [Troubleshooting](../reference/troubleshooting.md#export) — `Too many open files`,
+  and rebuilding one layer.
 - [Carto](carto.md) — the previous stage; [Bundler](bundler.md) — the next one.

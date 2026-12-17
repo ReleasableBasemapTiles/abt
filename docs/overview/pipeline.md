@@ -1,6 +1,6 @@
 # Pipeline
 
-ABT turns OpenStreetMap data plus a handful of auxiliary open datasets (Natural Earth, NGA GeoNames, OurAirports, FieldMaps admin boundaries, USGS domestic names, US Dept. of State LSIB, DISDI/MIRTA installations) into a bundled Mapbox vector tileset (`.mbtiles`), with an optional conversion to an Esri Compact Cache V2 tile bundle. Building footprints are the exception: they come from Overture Maps through a separate set of scripts, and `bundler` joins their tiles in with `-q`. See [Overture Buildings](../pipeline/overture.md).
+ABT turns OpenStreetMap data plus a handful of auxiliary open datasets (Natural Earth, NGA GeoNames, OurAirports, FieldMaps admin boundaries, USGS domestic names, US Dept. of State LSIB, DISDI/MIRTA installations) into a bundled Mapbox vector tileset (`.mbtiles`). From that bundle it can also make a PMTiles archive and an Esri Compact Cache V2 tile bundle, and publish a three-projection build to S3. [Data Sources & Licensing](data-sources.md) lists every dataset. Building footprints are the exception: they come from Overture Maps through a separate set of scripts, and `bundler` joins their tiles in with `-q`. See [Overture Buildings](../pipeline/overture.md).
 
 !!! note "No DAG engine"
     The pipeline is a strict sequence of CLI subcommands — there is no DAG engine, Makefile, or scheduler. Each stage reads from and writes to a `--working-dir` you choose, and reads pipeline configuration from a `--schema-dir` (in practice, your `rbt-schema` checkout). Within the `carto` stage itself, independent `carto_sql/*.sql` scripts can run concurrently against Postgres.
@@ -33,8 +33,8 @@ flowchart LR
 
 Each row links to a dedicated stage page with full flag documentation: [Download](../pipeline/download.md), [Import](../pipeline/import.md), [Carto](../pipeline/carto.md), [Export](../pipeline/export.md), [Bundler](../pipeline/bundler.md), [Vundler](../pipeline/vundler.md), [PMTiles](../pipeline/pmtiles.md), [Publish](../pipeline/publish.md). See also the [abt-tools CLI reference](../reference/cli.md) for every flag across every command.
 
-!!! tip "Idempotency varies by stage"
-    Only `download` and `export` skip work that's already done (they check for existing output files first). `import`, `carto`, `bundler`, `vundler` and `pmtiles` always redo the full operation from scratch, so `carto_sql/` SQL is written to be safely re-runnable, and re-running `bundler`/`vundler`/`pmtiles` is expected to cost the full stage time again. `publish` is a dry run unless it's given `--execute`, and refuses a data version it has already published. [Working Directory](working-directory.md#what-reruns-skip) lists exactly what each one skips.
+!!! tip "Reruns differ by stage"
+    Only `download` and `export` skip work that's already done. Every other stage redoes all of it, and `publish` is a dry run unless it's given `--execute`. [What reruns skip](working-directory.md#what-reruns-skip) says what each command skips and redoes.
 
 `bundler` also accepts `-z/--max-zoom` to cap the joined output at a given zoom level (e.g. a smaller "RBT Small" package alongside the full-resolution one). Each input is pre-trimmed with SQLite before `tile-join` runs, rather than relying on `tile-join` itself to filter by zoom.
 
@@ -57,21 +57,17 @@ The commands share most of their flag letters, but a few letters mean something 
 | `-o` | — | — | — | — | `--output-name` [`joined.mbtiles`] | `--output-dir` [`bundled/vundled/p12`] |
 | `-i`, `--input-path` | — | — | — | — | — | the `.mbtiles` to convert [`bundled/joined.mbtiles`] |
 | `--projection-override` | — | — | — | tile in another metres-based CRS | — | — |
+| `--aux-cache` | the S3 prefix an aux source is taken from when its own host is down [none] | — | — | — | — | — |
+| `--update-aux-cache` | also upload the aux downloads to that prefix | — | — | — | — | — |
+| `--data-version` | the aux-cache snapshot to upload to [today's UTC date, `.0`] | — | — | — | the version stamped on the bundle [the UTC date it starts on, `.0`] | — |
 
 Pass `download` and `import` the same `-k`: `import` finds the file `download` fetched by it, and `-c` clips to its bounding box. `pmtiles` takes `-w`, `-i/--input-path` and `-o/--output-path`, and `publish` takes `-w` and its own long flags (see [Publish](../pipeline/publish.md#flags)). `debug_aux_import` takes `-w`, `-s`, `-p` and `-a/--aux-file`, the one aux source to load. Every command also has `--help`.
 
 ## Parallelism and carto concurrency
 
-`carto` groups `carto_sql/*.sql` scripts according to `rbt-schema/carto_sql/execution_plan.yml`:
+`download`, `import`, `export` and `vundler` each run up to `-n` independent tasks at once. `carto` is different, because its scripts depend on each other. With `rbt-schema/carto_sql/execution_plan.yml` and `-n/--carto-concurrency` above 1, it runs independent groups of `carto_sql/*.sql` scripts at once, between a sequential prefix and suffix; otherwise it runs every script in filename order. [Carto](../pipeline/carto.md#phases) describes the phases.
 
-1. **Setup** — `carto` creates every custom schema and extension the plan lists, once, so concurrent groups never race to create one first.
-2. **Prefix** — a small sequential prefix (`000_update_aux_geom.sql`, `001_set_schema.sql`) normalizes every `aux_data.*` geometry and recreates the `export` schema.
-3. **Groups** — independent script groups then run concurrently against Postgres, up to `-n/--carto-concurrency` at a time, longest first. Every script opens a Postgres connection of its own.
-4. **Suffix** — a sequential suffix (`099_update_geometry.sql`) normalizes everything once every group has finished.
-
-`--carto-concurrency` defaults to a value scaled to the host's CPU count (`cpu_count // 6`, floored at 1) rather than a flat default. A script failing aborts only its own group — every other independent group still runs to completion — and the sequential suffix only runs if every group succeeded.
-
-If `carto_sql/execution_plan.yml` is missing from `--schema-dir` (an older or third-party schema dir), or `--carto-concurrency` is 1 (passed explicitly, or the default on a host with fewer than 12 CPUs), `carto` falls back to running every script sequentially in filename order, exactly as before this feature existed.
+`--carto-concurrency` defaults to a value scaled to the host's CPU count (`cpu_count // 6`, floored at 1), so it is 1 on a host with fewer than 12 CPUs.
 
 See [Carto SQL](../schema/carto-sql.md) for the SQL-script-level mechanics of `execution_plan.yml`, and [Performance & Sizing](../install/performance.md) for how concurrency and per-session Postgres tuning interact on large hosts.
 
@@ -95,3 +91,4 @@ See the [Schema Reference overview](../schema/index.md) for a full tour of each 
 - [Repository Tour](repo-tour.md) — what lives in each directory of the monorepo.
 - [Norway walkthrough](../walkthroughs/norway.md) and [Planet walkthrough](../walkthroughs/planet.md) — this sequence run end-to-end, at two different scales.
 - [init.sh Orchestrator](../walkthroughs/init-sh.md) — the production script that runs all of these stages (plus Overture buildings) automatically.
+- [Working Directory](working-directory.md) and [Troubleshooting](../reference/troubleshooting.md) — where each command's files and logs are, and what to do when one fails.

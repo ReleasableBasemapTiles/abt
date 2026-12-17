@@ -3,9 +3,9 @@
 `import` loads what [`download`](download.md) fetched into PostgreSQL: OSM PBF data
 via `imposm3`, and/or auxiliary sources via `ogr2ogr`, driven respectively by
 `--schema-dir`'s `import/osm/*.yml` [imposm mappings](../schema/osm-mappings.md) and
-`import/aux_data/*.json` [aux configs](../schema/aux-data.md). Unlike
-[`download`](download.md) and [`export`](export.md), `import` never skips existing
-output — every run is a full re-run of whatever `-d/--data-type` selects.
+`import/aux_data/*.json` [aux configs](../schema/aux-data.md). Every run re-imports
+everything `-d/--data-type` selects: see
+[What reruns skip](../overview/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py import -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n workers] [-p pg_config] [-k osm_key] [-f] [-c]
@@ -26,8 +26,6 @@ python abt-tools.py import -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n
 
 ## Notable behavior & edge cases
 
-- **Always a full re-run.** There's no incremental/skip behavior here — re-running
-  `import` re-imports everything `-d` selects.
 - **OSM import aborts if data already exists**, rather than silently overwriting
   it, because a full re-import can take 24+ hours. Pass `-f`/`--force` to proceed
   anyway.
@@ -57,7 +55,8 @@ python abt-tools.py debug_aux_import -w <working_dir> -s <schema_dir> -a <aux_fi
 Imports one aux file in isolation — useful for testing a single
 `import/aux_data/*.json` config without running the rest of `import`. `-a`/
 `--aux-file` takes the config's base filename without the `.json` extension (it
-resolves to `<schema_dir>/import/aux_data/<aux_file>.json`). See
+resolves to `<schema_dir>/import/aux_data/<aux_file>.json`). It writes its log under
+`logs/<run_id>/` but no `summary.json`. See
 [Auxiliary Data](../schema/aux-data.md) for the config format this reads.
 
 | Flag | Required | Default | Description |
@@ -79,4 +78,7 @@ resolves to `<schema_dir>/import/aux_data/<aux_file>.json`). See
   by the aux import and by `debug_aux_import`.
 - [Configuration](../install/configuration.md) — PostgreSQL role/extension
   requirements behind `-p/--pg-config`.
+- [Troubleshooting](../reference/troubleshooting.md#download-and-import) — the
+  errors this stage gives; [Connecting to Postgres](../reference/troubleshooting.md#connecting-to-postgres)
+  for a refused connection.
 - [Download](download.md) — the previous stage; [Carto](carto.md) — the next one.

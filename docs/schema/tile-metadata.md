@@ -35,9 +35,14 @@ includes:
 | `center` | `[lon, lat, zoom]` |
 | `type` | e.g. `baselayer` |
 
-!!! warning "`bounds`, `center`, and `format` are overwritten by `bundler`"
-    Regardless of what's set here, those three fields are computed from the
-    actual joined tiles, not user-configurable.
+!!! warning "`bounds`, `center`, and `format` are not copied through like the other keys"
+    - `bounds` and `format` set here are ignored: `tile-join` computes both
+      from the joined tiles.
+    - `center` set here is kept for a Web Mercator build, where it replaces
+      the one `tile-join` computes.
+    - For a bundle of layers exported with `export --projection-override`,
+      `bounds` and `center` are both replaced by the target CRS's area of
+      use, and this file's `center` isn't used.
 
 !!! note "`version` is not set here"
     The bundler writes the `version` row itself: the build date and a counter,

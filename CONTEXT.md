@@ -3,7 +3,7 @@
 This is background for anyone, human or agent, who is about to change this repo. It covers what
 the project produces, its vocabulary, how the pieces fit together, and why they are built the way
 they are. Operational rules and commands are in [CLAUDE.md](CLAUDE.md), and step-by-step guides
-are in `docs/`. Everything here was checked against the code on 2026-09-29. Where the prose docs
+are in `docs/`. It was last reviewed against the code on 2026-12-17. Where the prose docs
 and the code disagree, the code wins; see [Known doc drift](#known-doc-drift).
 
 ## What the project produces
@@ -158,7 +158,7 @@ except `vundler`'s. `docs/overview/working-directory.md` lists every file:
 
 ```text
 abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFILE, then it
-                             mounts one sub-app per command (9 in all)
+                             mounts one sub-app per command
   abt/cli_funcs/<stage>.py   parses flags (from utils/fields.py), calls init_*(), sets the exit code
     engine module            builds command lines or SQL from the schema config
       run_subprocess()       runs ogr2ogr, tippecanoe, tile-join, imposm, abt-vundler, or
@@ -230,12 +230,14 @@ abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFI
 
 ### Failure semantics
 
-Every command except `vundler` records each task's outcome and `duration_s` in `RunReporter`.
-When a step fails, the task's later steps are recorded `FAILED` as `not attempted (<stage>
-failed)`, and `carto` also records every script under `carto_scripts`. A command exits with code
-1 if it raises an exception or if `overall_status` isn't `SUCCESS`; `vundler` exits 1 only if it
-raises. When something fails, read `logs/<run_id>/summary.json` first, then the failed task's
-`*.log`.
+Every command except `vundler` and `debug_aux_import` records each task's outcome and
+`duration_s` in a `RunReporter`, which writes `logs/<run_id>/summary.json`. `publish --preflight`
+reads no build and writes none. When a step fails, the task's later steps are recorded `FAILED`
+as `not attempted (<stage> failed)`, and `carto` also records every script under
+`carto_scripts`. A command exits with code 1 if it raises an exception or if `overall_status`
+isn't `SUCCESS`; `vundler` and `debug_aux_import` exit 1 only if they raise. When something
+fails, read `logs/<run_id>/summary.json` first, then the failed task's `*.log`.
+`docs/reference/troubleshooting.md` says where each command writes its logs.
 
 Some failures are quiet, or show up only a stage later:
 
@@ -343,7 +345,7 @@ The script runs seven steps:
 | Flag | Effect |
 |---|---|
 | `--projections "3857 3395 4087"` | Sets which projections to build. |
-| `--overture [list]` | Adds the Overture buildings. |
+| `--overture [list]` | Adds the Overture buildings. On a rerun it tiles only the projections whose `building_polygon_<srs>.mbtiles` is missing. |
 | `--overture-clean` | Like `--overture`, and also deletes each projection's `.fgb` shards once that projection is tiled. |
 | `--contours <dir>` | Adds contours from `<dir>`. |
 | `--from export` | Skips steps 1–3. A preflight first runs `ogrinfo` to confirm that every `.fgb` exists and is readable. |
@@ -395,7 +397,8 @@ The scripts in `rbt-schema/scripts/overture/` build the buildings layer without 
 2. `tile.sh` runs tippecanoe on the shards, writing to `<data_dir>/.partial/`.
 3. `tag_crs.py` writes `crs` into each non-3857 output. It uses only the standard library.
    Only then does `tile.sh` move the file to `<data_dir>/building_polygon_<srs>.mbtiles`, so a
-   killed run leaves nothing there for `init.sh`'s `overture_already_tiled` check to skip on.
+   killed run leaves nothing there. That matters because `init.sh --overture` takes a file at
+   that path as finished: on a rerun it tiles only the projections that have none.
 
 `lock.sh` takes an `flock` on the data dir so that two runs can't write to it at the same time.
 The pipeline needs `duckdb` and the AWS CLI. That's why `setup_ubuntu.sh` installs both, even
@@ -495,7 +498,8 @@ cover:
 - the Rust toolchain and `abt-vundler`
 - a micromamba environment built from `env.yaml`
 - `/etc/profile.d/99-abt-io-tuning.sh`, the I/O settings GDAL, SQLite and imposm read from the
-  environment
+  environment. Every login shell sources it, and `init.sh` sources it itself when it can read
+  it, so a build started from cron or a systemd unit gets the settings too.
 
 A fresh cluster gets a stock Ubuntu cluster's authentication: `peer` on the local socket and
 `scram-sha-256` over TCP (`PG_AUTH_LOCAL` and `PG_AUTH_HOST`; `trust` for both restores the rules

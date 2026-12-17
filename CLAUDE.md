@@ -41,7 +41,7 @@ versions. None of these commands need Postgres, GDAL, tippecanoe, or network acc
 # pythonpath=["."] is what makes `abt` importable, so run pytest from this directory.
 cd abtv2-tools
 pip install -r requirements-dev.txt     # or: conda env create -f env.yaml && conda activate abtv2
-pytest                                  # a few seconds; one skip unless duckdb is on PATH
+pytest                                  # a few seconds; two tests skip without duckdb and ogr2ogr on PATH
 pytest tests/test_carto_processing_model.py -k plan
 
 # Cross-component checks (layer names, shard counts, the carto plan, imposm tags) and the

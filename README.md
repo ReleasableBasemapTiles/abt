@@ -1,6 +1,6 @@
 # ABT (Releasable/Army Basemap Tiles)
 
-ABT turns OpenStreetMap data plus a handful of auxiliary open datasets (Natural Earth, NGA GeoNames, OurAirports, FieldMaps admin boundaries, USGS domestic names, US Dept. of State LSIB, DISDI/MIRTA installations, Overture Maps buildings) into a bundled Mapbox vector tileset (`.mbtiles`), with an optional conversion to an Esri Compact Cache V2 tile bundle.
+ABT turns OpenStreetMap data plus a handful of auxiliary open datasets (Natural Earth, NGA GeoNames, OurAirports, FieldMaps admin boundaries, USGS domestic names, US Dept. of State LSIB, DISDI/MIRTA installations, Overture Maps buildings and land cover) into a bundled Mapbox vector tileset (`.mbtiles`). Optional stages convert that file to a PMTiles archive or an Esri Compact Cache V2 tile bundle, and publish a three-projection build to the S3 release layout.
 
 This monorepo contains two components used together:
 
@@ -13,9 +13,9 @@ Neither is useful without the other: `abtv2-tools` is a generic pipeline runner,
 
 Full documentation is published at <https://ReleasableBasemapTiles.github.io/abt/>. The source is [`docs/`](docs/index.md) (MkDocs Material); to render it locally, see [Building the docs site](#building-the-docs-site):
 
-- **New here?** Start with the [Repository Tour](docs/overview/repo-tour.md) and [Architecture](docs/overview/architecture.md); the [Glossary](docs/overview/glossary.md) explains the names (ABT, RBT, carto, bundler, vundler).
+- **New here?** Start with the [Pipeline](docs/overview/pipeline.md) overview, then the [Repository Tour](docs/overview/repo-tour.md) and [Architecture](docs/overview/architecture.md); the [Glossary](docs/overview/glossary.md) explains the names (ABT, RBT, carto, bundler, vundler).
 - **Setting up a host?** [Prerequisites](docs/install/prerequisites.md), then [Ubuntu Setup](docs/install/ubuntu.md) and [Performance & Sizing](docs/install/performance.md).
-- **Running the pipeline?** [Norway walkthrough](docs/walkthroughs/norway.md) (fast, single-country) or [Planet walkthrough](docs/walkthroughs/planet.md) (full-scale), or the all-in-one [`init.sh` orchestrator](docs/walkthroughs/init-sh.md) for production runs.
+- **Running the pipeline?** [Norway walkthrough](docs/walkthroughs/norway.md) (fast, single-country) or [Planet walkthrough](docs/walkthroughs/planet.md) (full-scale), or the all-in-one [`init.sh` orchestrator](docs/walkthroughs/init-sh.md) for production runs. Every command and flag is in the [CLI Reference](docs/reference/cli.md).
 - **Working on the schema?** [Schema Reference](docs/schema/index.md) and the generated [Layer Registry](docs/schema/layers.md).
 - **Something broken?** [Troubleshooting](docs/reference/troubleshooting.md), and [Working Directory](docs/overview/working-directory.md) for where each command's logs and `summary.json` land.
 - **Contributing?** [Contributing](docs/project/contributing.md) and [Testing](docs/project/testing.md).
@@ -65,7 +65,13 @@ python abt-tools.py export   -w ~/abt/run-norway -s ../rbt-schema -p env -z 13
 python abt-tools.py bundler  -w ~/abt/run-norway -s ../rbt-schema -p env
 ```
 
-The tileset is `~/abt/run-norway/bundled/joined.mbtiles`. Each command exits non-zero if any of its tasks failed, and prints the path of the `summary.json` that says which. The [Norway walkthrough](docs/walkthroughs/norway.md) explains each step and its flags, [Troubleshooting](docs/reference/troubleshooting.md) covers the failures people hit, and the [Planet walkthrough](docs/walkthroughs/planet.md) is the full-scale build.
+The tileset is `~/abt/run-norway/bundled/joined.mbtiles`. Each command exits non-zero if any of its tasks failed, and prints the path of the `summary.json` that says which. To see every run's status at once:
+
+```bash
+grep -H '"overall_status"' ~/abt/run-norway/logs/*/summary.json
+```
+
+The [Norway walkthrough](docs/walkthroughs/norway.md) explains each step and its flags, [Troubleshooting](docs/reference/troubleshooting.md) covers the failures people hit, and the [Planet walkthrough](docs/walkthroughs/planet.md) is the full-scale build.
 
 ## Building the docs site
 
