@@ -7,10 +7,10 @@ This whole test-harness effort — the Python `abtv2-tools/tests/` suite plus th
 
 ## Running the suites locally
 
-None of the suites needs Postgres, GDAL, tippecanoe or network access, so they run on macOS or any Linux, with no need for the [Ubuntu setup](../install/ubuntu.md) the pipeline itself needs. Use Python 3.13, the version CI and `env.yaml` use. From the repository root:
+None of the suites needs Postgres, GDAL, tippecanoe or network access, so they run on macOS or any Linux, with no need for the [Ubuntu setup](../install/ubuntu.md) the pipeline itself needs. Use Python 3.15, the version CI and `env.yaml` use. From the repository root:
 
 ```bash
-python3.13 -m venv .venv
+python3.15 -m venv .venv
 source .venv/bin/activate
 pip install -r abtv2-tools/requirements-dev.txt
 (cd abtv2-tools && pytest)

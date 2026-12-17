@@ -44,7 +44,7 @@ jobs:
           fetch-depth: 0 # git-revision-date-localized-plugin needs full history
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           cache: pip
           cache-dependency-path: |
             requirements-docs.txt
@@ -79,7 +79,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           if ! git diff --exit-code -- docs/; then
-            echo "::error::The build regenerated the pages above. Install requirements-docs.txt and abtv2-tools/requirements-dev.txt, run 'mkdocs build --strict' on Python 3.13, and commit the changes under docs/."
+            echo "::error::The build regenerated the pages above. Install requirements-docs.txt and abtv2-tools/requirements-dev.txt, run 'mkdocs build --strict' on Python 3.15, and commit the changes under docs/."
             exit 1
           fi
       - uses: actions/configure-pages@v5

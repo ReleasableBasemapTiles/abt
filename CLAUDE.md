@@ -32,9 +32,9 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
 
 ## Commands
 
-The target is Python 3.13, which `abtv2-tools/env.yaml` pins and CI runs. The pin dates from
-pyclipper's missing 3.14 build; env.yaml no longer lists pyclipper, but CI tests only 3.13. None
-of these commands need Postgres, GDAL, tippecanoe, or network access.
+The target is Python 3.15, which `abtv2-tools/env.yaml` pins and CI runs. CI tests only 3.15,
+and `tests/test_setup_versions.py` fails when the workflows and `env.yaml` name different
+versions. None of these commands need Postgres, GDAL, tippecanoe, or network access.
 
 ```bash
 # Python unit tests, from abtv2-tools/. The package isn't installed: pyproject.toml's
@@ -86,7 +86,7 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
   regenerated page (see [Docs gotchas](#docs-gotchas)).
 - **Tests** runs on every push to `main`, and on a PR that touches `abtv2-tools/`,
   `rbt-schema/`, `tests/`, `init.sh`, `setup_ubuntu.sh`, `.github/scripts/`, or its workflow
-  file. On Python 3.13 it runs `pytest` in `abtv2-tools/` and `pytest tests` at the root. It
+  file. On Python 3.15 it runs `pytest` in `abtv2-tools/` and `pytest tests` at the root. It
   runs `cargo test --locked`, builds `abt-vundler`, and runs the golden tests. It runs
   `shellcheck` on `init.sh`, `setup_ubuntu.sh`, and `subtree-sync.sh`, then `bash init.sh --help`.
 - **Nothing lints Python or runs clippy or rustfmt,** and `shellcheck` skips
@@ -263,7 +263,7 @@ EOF
 
 - **The CLI reference is rendered for a 48 vCPU host.** `gen_cli_reference.py` sets
   `PYTHON_CPU_COUNT=48`, so `[default: N]` in `docs/reference/cli.md` doesn't follow your CPU
-  count. Python 3.12 and older ignore the variable: build with 3.13, or don't commit that churn.
+  count. Python 3.12 and older ignore the variable: build with 3.15, or don't commit that churn.
 - **The CLI reference is rendered by a pinned Typer.** `requirements-docs.txt` pins `typer` and
   `rich` to exact versions, because a release of either can change how `docs/reference/cli.md`
   reads and fail the stale-page check. Build the docs in an environment installed from that
