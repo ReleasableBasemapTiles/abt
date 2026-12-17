@@ -21,12 +21,17 @@ INIT_SH = Path(__file__).resolve().parents[1] / "init.sh"
 # Anything else init.sh runs through $PYTHON (check_proj_agreement.py, the
 # inline layer-id script) is not a stage and is not logged. A stage named in
 # $STUB_FAIL exits 1, as "<stage>" or "<stage>:<flag>" for one invocation.
+# Each variable named in $STUB_RECORD_ENV goes to $STUB_LOG.env as
+# "<stage> <name>=<value>", with "(unset)" for one the stage wasn't given.
 STUB_PYTHON = """#!/usr/bin/env bash
 [[ "${1-}" == "$ABT_TOOLS" ]] || exit 0
 stage="$2"
 shift 2
 echo "$stage" >> "$STUB_LOG"
 echo "$stage ${ABT_DATA_VERSION-} $*" >> "$STUB_LOG.args"
+for name in ${STUB_RECORD_ENV-}; do
+  echo "$stage $name=${!name-(unset)}" >> "$STUB_LOG.env"
+done
 for failing in ${STUB_FAIL-}; do
   if [[ "$failing" == "$stage" || ( "$failing" == "$stage":* && " $* " == *" ${failing#*:} "* ) ]]; then
     echo "stub: $stage failed" >&2
@@ -65,11 +70,18 @@ except OSError:
     sys.exit(1)
 """
 
+# The tool I/O settings setup_ubuntu.sh writes to a file init.sh sources.
+IO_SETTINGS = (
+    "OGR_PG_CURSOR_PAGE", "OGR_SQLITE_CACHE", "OGR_SQLITE_SYNCHRONOUS", "CPL_TMPDIR", "SQLITE_TMPDIR",
+    "IMPOSM_CACHE_CONFIG", "PYTHON_JIT",
+)
+
 # Variables a developer's shell may carry that would steer init.sh.
 _INHERITED = (
     "ABT_RUN_DIR", "ABT_OVERTURE_DIR", "ABT_JOBS", "ABT_S3_BUCKET_PREFIX", "ABT_DATA_VERSION",
     "ABT_STYLES_VERSION", "ABT_SCHEMA_VERSION", "ABT_AUX_CACHE",
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION", "AWS_PROFILE",
+    *IO_SETTINGS,
 )
 
 
@@ -106,6 +118,9 @@ def run_init(
         ABT_SCHEMA_DIR=str(tmp_path / "schema"),
         ABT_WORKSPACE_DIR=str(tmp_path / "rbt"),
         STUB_LOG=str(tmp_path / "stages.log"),
+        # No settings file unless a test names one: a host set up by
+        # setup_ubuntu.sh has the real one in /etc/profile.d.
+        ABT_IO_ENV_FILE="",
     )
     for name in _INHERITED:
         env.pop(name, None)
@@ -135,3 +150,16 @@ def stage_calls(tmp_path: Path, stage: str) -> List[Dict[str, object]]:
         if name == stage:
             calls.append({"data_version": data_version, "args": [a for a in arguments if a]})
     return calls
+
+
+def stage_env(tmp_path: Path, stage: str) -> Dict[str, str]:
+    """The $STUB_RECORD_ENV variables as the last invocation of `stage` saw
+    them: "(unset)" for one it wasn't given."""
+    log = tmp_path / "stages.log.env"
+    seen = {}
+    for line in log.read_text().splitlines() if log.exists() else []:
+        name, _, assignment = line.partition(" ")
+        if name == stage:
+            variable, _, value = assignment.partition("=")
+            seen[variable] = value
+    return seen

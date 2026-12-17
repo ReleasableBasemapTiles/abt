@@ -89,6 +89,10 @@ Environment variables (default in brackets):
   ABT_STYLES_VERSION    Styles version for the manifest; needed by --publish
   ABT_SCHEMA_VERSION    Schema version for the manifest [this checkout's
                         git tag]
+  ABT_IO_ENV_FILE       Tool I/O settings sourced before the first stage,
+                        where the file is there: what setup_ubuntu.sh
+                        writes for GDAL, SQLite and imposm. Set it empty to
+                        source nothing [/etc/profile.d/99-abt-io-tuning.sh]
   AWS_DEFAULT_REGION    Region for the AWS calls [us-east-1]
   PYTHON                Python interpreter [python]
   PG_HOST PG_PORT PG_USER PG_PASSWORD PG_DB
@@ -324,6 +328,34 @@ export PGDATABASE="${PG_DB:-rbt}"
 # already exported, else us-east-1. Both follow S3's redirect to a bucket in
 # another region.
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
+
+# The tool I/O settings setup_ubuntu.sh writes for login shells: ogr2ogr's
+# fetch size, GDAL's and SQLite's temp directory, imposm's cache config.
+# Sourced here because a build started from cron, a systemd unit or
+# `ssh host 'bash init.sh'` is not a login shell: it ran with ogr2ogr's
+# 500-row fetches and its temp files on the root disk, and nothing said so.
+# The file sets only what isn't set already, so a value exported for this
+# run wins. `-` rather than `:-`, so ABT_IO_ENV_FILE set to nothing sources
+# nothing. Without nounset while it's read: /etc/profile sources it that
+# way, and a line added by hand that works there must not stop a build.
+IO_ENV_FILE="${ABT_IO_ENV_FILE-/etc/profile.d/99-abt-io-tuning.sh}"
+IO_SETTINGS=(OGR_PG_CURSOR_PAGE OGR_SQLITE_CACHE OGR_SQLITE_SYNCHRONOUS CPL_TMPDIR SQLITE_TMPDIR IMPOSM_CACHE_CONFIG PYTHON_JIT)
+if [[ -n "$IO_ENV_FILE" && -r "$IO_ENV_FILE" ]]; then
+    set +u
+    # shellcheck source=/dev/null
+    . "$IO_ENV_FILE"
+    set -u
+    io_settings_from="from $IO_ENV_FILE"
+elif [[ -n "$IO_ENV_FILE" ]]; then
+    io_settings_from="(no $IO_ENV_FILE on this host, so the tools' own defaults unless set here)"
+else
+    io_settings_from="(ABT_IO_ENV_FILE is empty, so none sourced)"
+fi
+io_settings=""
+for name in "${IO_SETTINGS[@]}"; do
+    io_settings+=" $name=${!name-(unset)}"
+done
+echo "[config] tool I/O settings $io_settings_from:$io_settings"
 
 # No AWS credential variables are checked here. [7/7] goes through boto3's
 # own credential chain (environment, profile, instance role), so long-lived

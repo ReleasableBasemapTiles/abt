@@ -848,40 +848,45 @@ has_mount_option() {
 # tools take from the environment. $1 is the temp directory, $2 the imposm
 # cache config to point imposm at (empty for none), $3 "true" to turn the
 # Python JIT on. Written for sh, which is what /etc/profile sources it with.
+# Every line is NAME="${NAME:-value}": init.sh sources the file on each
+# start, and a plain assignment there would put back a value the caller
+# exported to try another one.
 io_tuning_env() {
     local tmp_dir="$1" imposm_config="$2" python_jit="$3"
     cat <<EOF
 # Managed by setup_ubuntu.sh -- I/O settings for the ABT pipeline's tools.
-# Re-running the script regenerates this file.
+# Re-running the script regenerates this file. Login shells source it, and
+# so does init.sh. Each variable is set only when it isn't already, so a
+# value you export yourself wins.
 
 # ogr2ogr reads Postgres through a cursor, 500 rows per fetch by default:
 # one round trip per 500 features of every layer export writes.
-export OGR_PG_CURSOR_PAGE=10000
+export OGR_PG_CURSOR_PAGE="\${OGR_PG_CURSOR_PAGE:-10000}"
 
 # GDAL's own SQLite/GeoPackage reads and writes: a 1 GB page cache instead
 # of 2 MB, and no fsync per transaction. The files are intermediates that a
 # rerun rebuilds.
-export OGR_SQLITE_CACHE=1024
-export OGR_SQLITE_SYNCHRONOUS=OFF
+export OGR_SQLITE_CACHE="\${OGR_SQLITE_CACHE:-1024}"
+export OGR_SQLITE_SYNCHRONOUS="\${OGR_SQLITE_SYNCHRONOUS:-OFF}"
 
 # GDAL's and SQLite's temp files. Unset, GDAL writes them to TMPDIR or else
 # the directory it was started in, and SQLite to /var/tmp or /tmp on the
 # root disk. Only while the directory is there: GDAL fails outright on a
 # CPL_TMPDIR that isn't.
 if [ -d "${tmp_dir}" ]; then
-    export CPL_TMPDIR="${tmp_dir}"
-    export SQLITE_TMPDIR="${tmp_dir}"
+    export CPL_TMPDIR="\${CPL_TMPDIR:-${tmp_dir}}"
+    export SQLITE_TMPDIR="\${SQLITE_TMPDIR:-${tmp_dir}}"
 fi
 EOF
     if [[ -n "$imposm_config" ]]; then
         echo
         echo "# imposm reads its LevelDB cache settings from this file at start."
-        echo "export IMPOSM_CACHE_CONFIG=\"${imposm_config}\""
+        echo "export IMPOSM_CACHE_CONFIG=\"\${IMPOSM_CACHE_CONFIG:-${imposm_config}}\""
     fi
     if [[ "$python_jit" == "true" ]]; then
         echo
         echo "# CPython's experimental JIT (ABT_PYTHON_JIT=true)."
-        echo "export PYTHON_JIT=1"
+        echo "export PYTHON_JIT=\"\${PYTHON_JIT:-1}\""
     fi
 }
 
@@ -1544,9 +1549,10 @@ fi
 # --- 2c. Tool I/O settings (GDAL, SQLite, imposm) -------------------------------
 #
 # The tools the pipeline runs take these from the environment, so they go in
-# /etc/profile.d next to the PATH files below: a login shell has them, and
-# so does init.sh started from one. A build started some other way (cron, a
-# systemd unit) has to source the file itself.
+# /etc/profile.d next to the PATH files below. A login shell has them, and
+# init.sh sources the file itself, so a build it runs from cron or a systemd
+# unit has them too. A stage run by hand outside a login shell has to source
+# the file first.
 
 if [[ "$TOOL_ENV_TUNE" == "true" ]]; then
     stage "Writing tool I/O settings (/etc/profile.d/99-abt-io-tuning.sh)"
