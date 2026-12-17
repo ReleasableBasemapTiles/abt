@@ -131,6 +131,12 @@ def test_verify_tls_false_is_scoped_to_its_own_source():
     assert layer.dl_cls.verify_tls is False
 
 
+def test_a_source_is_kept_in_the_s3_cache_unless_its_config_opts_out():
+    config = {"folder_name": "test", "url": "https://example.com/data.zip", "type": "shp", "zipped": True}
+    assert AuxDataLayer.from_dict(config).cache is True
+    assert AuxDataLayer.from_dict({**config, "cache": False}).cache is False
+
+
 # --- init_importer: prep never runs a tool, and a bad source fails alone -------
 
 def test_filegdb_import_defers_its_conversion_to_the_import_task(tmp_path, monkeypatch):

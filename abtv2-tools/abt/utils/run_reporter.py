@@ -56,9 +56,12 @@ class RunReporter:
         log_file: Optional[Path] = None,
         error: Optional[str] = None,
         duration_s: Optional[float] = None,
+        message: Optional[str] = None,
     ) -> None:
         """Records the outcome of one task within one stage, and optionally
-        how long it took in seconds. Thread-safe."""
+        how long it took in seconds and a `message`: what a task that
+        succeeded wants read, such as a download that came from the cache
+        because its source was down. Thread-safe."""
         if status not in (STATUS_SUCCESS, STATUS_FAILED):
             raise ValueError(f"Unknown status '{status}', expected SUCCESS or FAILED")
         entry: Dict[str, Any] = {"task": task, "status": status}
@@ -68,6 +71,8 @@ class RunReporter:
             entry["log_file"] = str(log_file)
         if error is not None:
             entry["error"] = error
+        if message is not None:
+            entry["message"] = message
         with self._lock:
             self._stages.setdefault(stage, []).append(entry)
 
@@ -139,7 +144,8 @@ class RunReporter:
 
 def run_stages(task: str, stages: List[Tuple[str, Callable[[], Any]]], reporter: RunReporter) -> None:
     """Runs one task's dependent steps in order, recording each into
-    `reporter` under its own stage name, with its duration.
+    `reporter` under its own stage name, with its duration. Text that a step
+    returns is recorded as that step's message.
 
     When a step raises, it is recorded FAILED, every later step is recorded
     FAILED as "not attempted (<stage> failed)" without being run, and the
@@ -149,7 +155,7 @@ def run_stages(task: str, stages: List[Tuple[str, Callable[[], Any]]], reporter:
     for index, (stage, step) in enumerate(stages):
         started = time.monotonic()
         try:
-            step()
+            returned = step()
         except Exception as e:
             reporter.record(
                 stage=stage, task=task, status=STATUS_FAILED, error=str(e), duration_s=time.monotonic() - started
@@ -159,4 +165,7 @@ def run_stages(task: str, stages: List[Tuple[str, Callable[[], Any]]], reporter:
                     stage=later_stage, task=task, status=STATUS_FAILED, error=f"not attempted ({stage} failed)"
                 )
             raise
-        reporter.record(stage=stage, task=task, status=STATUS_SUCCESS, duration_s=time.monotonic() - started)
+        reporter.record(
+            stage=stage, task=task, status=STATUS_SUCCESS, duration_s=time.monotonic() - started,
+            message=returned if isinstance(returned, str) else None,
+        )

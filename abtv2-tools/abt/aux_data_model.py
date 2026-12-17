@@ -119,6 +119,9 @@ class AuxDataLayer(BaseModel):
             (default True). Set `"verify_tls": false` only for a host whose
             certificate chain is broken server-side; the download logs a
             warning every time.
+        cache: Whether `download` may keep this source in the S3 cache and
+            take it from there when the source is down (default True). Set
+            `"cache": false` for a source that must not be rehosted.
     """
     folder_name: str
     url: Optional[HttpUrl] = None
@@ -128,6 +131,7 @@ class AuxDataLayer(BaseModel):
     overture_params: Optional[dict] = None
     aux_load: Optional[List[AuxLayer]] = None
     verify_tls: bool = True
+    cache: bool = True
 
     @model_validator(mode='after')
     def validate_source(self) -> "AuxDataLayer":
@@ -149,6 +153,7 @@ class AuxDataLayer(BaseModel):
             zipped=d.get('zipped', False),
             overture_params=d.get('overture_params', None),
             verify_tls=d.get('verify_tls', True),
+            cache=d.get('cache', True),
             aux_load=[
                 AuxLayer(
                     file_name=aux.get("aux_file_name") or aux.get("aux_folder_name"),

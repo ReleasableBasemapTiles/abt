@@ -54,6 +54,10 @@ Files land in &lt;working-dir&gt;/osm and &lt;working-dir&gt;/aux_downloads, and
 finished files from an earlier run are skipped. Each zipped aux source
 is extracted as soon as it downloads.
 
+With --aux-cache and --update-aux-cache, each aux download is then
+uploaded to a dated snapshot in S3. Nothing is written to S3 without
+--update-aux-cache.
+
 **Usage**:
 
 ```console
@@ -67,6 +71,9 @@ $ abt-tools download [OPTIONS]
 * `-d, --data-type <osm|aux|all>`: Which data to download or import. &#x27;osm&#x27;: the --osm-key extract, one file, imported with imposm. &#x27;aux&#x27;: the import/aux_data/*.json sources, --num-workers at a time, imported with ogr2ogr. &#x27;all&#x27;: both, the OSM extract alongside the aux sources.  [required]
 * `-n, --num-workers <int>`: Number of parallel workers: aux downloads (download), aux imports (import), layers (export) or conversion threads (vundler). Defaults to a value scaled to this host&#x27;s CPU count (minimum 4); pass explicitly to override.  [default: 12]
 * `-k, --osm-key <str>`: Which OSM data to use: &#x27;planet&#x27; for the full planet, or a Geofabrik extract id such as &#x27;norway&#x27; (the ids in download.geofabrik.de/index-v1.json).  [default: planet]
+* `--aux-cache <str>`: Where dated snapshots of the aux downloads are kept in S3, as s3://bucket/prefix: one folder per data version, holding each remote source&#x27;s file as it was downloaded. Nothing is written there without --update-aux-cache.  [env var: ABT_AUX_CACHE]
+* `--update-aux-cache`: Upload each aux download to &lt;aux-cache&gt;/&lt;data version&gt;/ once it has downloaded and, if zipped, extracted. Writes to S3, with the AWS credentials boto3 finds. Needs --aux-cache. A file the snapshot already holds is not sent again.
+* `--data-version <str>`: The snapshot --update-aux-cache uploads to, as YYYY-MM-DD.N. Defaults to today&#x27;s UTC date with .0. Give a build the same version here as its bundler gets, and the snapshot is named for the release it went into. The flag wins over the ABT_DATA_VERSION environment variable.  [env var: ABT_DATA_VERSION]
 * `--help`: Show this message and exit.
 
 ## `abt-tools import`

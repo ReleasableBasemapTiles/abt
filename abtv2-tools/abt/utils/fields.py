@@ -275,6 +275,34 @@ pmtiles_output_field = typer.Option(
          "Defaults to the input's name with a .pmtiles extension, in <working-dir>/bundled.",
 )
 
+aux_cache_field = typer.Option(
+    ...,
+    '--aux-cache',
+    envvar="ABT_AUX_CACHE",
+    help="Where dated snapshots of the aux downloads are kept in S3, as "
+         "s3://bucket/prefix: one folder per data version, holding each remote source's "
+         "file as it was downloaded. Nothing is written there without --update-aux-cache.",
+)
+
+update_aux_cache_field = typer.Option(
+    ...,
+    '--update-aux-cache',
+    help="Upload each aux download to <aux-cache>/<data version>/ once it has downloaded "
+         "and, if zipped, extracted. Writes to S3, with the AWS credentials boto3 finds. "
+         "Needs --aux-cache. A file the snapshot already holds is not sent again.",
+)
+
+aux_cache_version_field = typer.Option(
+    ...,
+    *data_version_aliases,
+    envvar="ABT_DATA_VERSION",
+    callback=validate_data_version,
+    help="The snapshot --update-aux-cache uploads to, as YYYY-MM-DD.N. Defaults to "
+         "today's UTC date with .0. Give a build the same version here as its bundler "
+         "gets, and the snapshot is named for the release it went into. The flag wins "
+         "over the ABT_DATA_VERSION environment variable.",
+)
+
 publish_working_dir_field = typer.Option(
     ...,
     *working_dir_aliases,

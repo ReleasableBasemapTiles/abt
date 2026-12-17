@@ -141,6 +141,16 @@ def test_record_stores_a_rounded_duration_only_when_given(tmp_path):
     assert "duration_s" not in tasks["untimed"]
 
 
+def test_record_stores_a_message_only_when_given(tmp_path):
+    reporter = RunReporter(run_id="r1", command="cmd")
+    reporter.record(stage="s1", task="noted", status=STATUS_SUCCESS, message="served from the cache")
+    reporter.record(stage="s1", task="plain", status=STATUS_SUCCESS)
+    summary = reporter.write_summary(tmp_path / "summary.json")
+    tasks = {t["task"]: t for t in summary["stages"][0]["tasks"]}
+    assert tasks["noted"]["message"] == "served from the cache"
+    assert "message" not in tasks["plain"]
+
+
 def test_slowest_sorts_one_stages_timed_tasks_and_skips_untimed_ones():
     reporter = RunReporter(run_id="r1", command="cmd")
     for task, seconds in [("a", 3.0), ("b", 30.0), ("c", None), ("d", 12.5)]:
@@ -197,6 +207,17 @@ def test_run_stages_records_every_step_with_its_duration(tmp_path):
         assert task["task"] == "roads"
         assert task["status"] == STATUS_SUCCESS
         assert task["duration_s"] >= 0
+
+
+def test_run_stages_records_the_text_a_step_returns_as_its_message(tmp_path):
+    # A step says what it did by returning text: "already extracted", or
+    # that a download came from the cache. Anything else it returns is its
+    # own business and stays out of the summary.
+    reporter = RunReporter(run_id="r1", command="cmd")
+    run_stages("lsib", [("download", lambda: "served from the cache"), ("extract", lambda: 3)], reporter)
+    tasks = _stage_tasks(reporter, tmp_path)
+    assert tasks["download"][0]["message"] == "served from the cache"
+    assert "message" not in tasks["extract"][0]
 
 
 def test_run_stages_marks_the_steps_after_a_failure_not_attempted(tmp_path):
