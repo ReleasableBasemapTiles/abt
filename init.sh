@@ -294,21 +294,22 @@ overture_for() {
     echo "$OVERTURE_DIR/building_polygon_$1.mbtiles"
 }
 
-# True when every listed projection's Overture buildings output already
-# exists (e.g. from an earlier --overture run) -- used below to skip
-# re-launching the multi-hour fetch+tile pipeline while still folding the
-# existing file into [5/7] via -q, exactly as a fresh run would. tile.sh
-# itself always runs tippecanoe with --force and has no such check, so
-# without this a re-run of --overture (e.g. alongside --from export) would
-# re-tile buildings from scratch every time. Existence is enough to go on:
-# tile.sh builds under .partial/ and moves the tileset to this name only
-# once it's finished, so a run cleanup_overture killed leaves nothing here.
-overture_already_tiled() {
+# Prints each listed projection whose Overture buildings output isn't there
+# yet -- used below to fetch and tile only those, while every projection's
+# file, old or new, is still folded into [5/7] via -q. tile.sh itself always
+# runs tippecanoe with --force and has no such check, so without this a
+# re-run of --overture (e.g. alongside --from export) would re-tile
+# buildings from scratch every time. Per projection rather than all or
+# nothing: a run that stopped with one projection tiled used to start all of
+# them again, and with --overture-clean had to shard the finished one again
+# too. Existence is enough to go on: tile.sh builds under .partial/ and
+# moves the tileset to this name only once it's finished, so a run
+# cleanup_overture killed leaves nothing here.
+overture_untiled() {
     local srs
     for srs in "${PROJECTIONS[@]}"; do
-        [[ -f "$(overture_for "$srs")" ]] || return 1
+        [[ -f "$(overture_for "$srs")" ]] || echo "$srs"
     done
-    return 0
 }
 
 contours_for() {
@@ -638,21 +639,25 @@ trap cleanup_overture EXIT INT TERM
 # failed Overture run aborts the script there instead of silently bundling
 # without buildings.
 if [[ "$RUN_OVERTURE" == true ]]; then
-    if overture_already_tiled; then
+    mapfile -t OVERTURE_TODO < <(overture_untiled)
+    if [[ "${#OVERTURE_TODO[@]}" -eq 0 ]]; then
         echo "[overture] skipping fetch+tile: building_polygon output already exists for every projection (${PROJECTIONS[*]})"
     else
+        if [[ "${#OVERTURE_TODO[@]}" -lt "${#PROJECTIONS[@]}" ]]; then
+            echo "[overture] building_polygon output already exists for some of ${PROJECTIONS[*]}: fetching and tiling only ${OVERTURE_TODO[*]}"
+        fi
         echo "[overture] starting in background (log: $OVERTURE_DIR/overture.log)"
         mkdir -p "$OVERTURE_DIR"
         # With --overture-clean, each tile.sh drops its own parts dir as it finishes,
         # so every shard set is gone well before [5/7]/[6/7] need room for the
-        # bundles and archives. Note it does not lower the *peak*: fetch.sh shards every listed
-        # projection before any tiling starts, so all of them still coexist during
-        # that phase. Interleaving fetch and tile per projection would be the fix
+        # bundles and archives. Note it does not lower the *peak*: fetch.sh shards every
+        # projection it is given before any tiling starts, so all of them still coexist
+        # during that phase. Interleaving fetch and tile per projection would be the fix
         # if peak, not tail, is what's tight.
         set -m    # own process group, so cleanup_overture (above) can signal the whole tree
         (
-            SRS_LIST="${PROJECTIONS[*]}" bash "$OVERTURE_SCRIPTS/fetch.sh" "$OVERTURE_DIR" "$JOBS"
-            for srs in "${PROJECTIONS[@]}"; do
+            SRS_LIST="${OVERTURE_TODO[*]}" bash "$OVERTURE_SCRIPTS/fetch.sh" "$OVERTURE_DIR" "$JOBS"
+            for srs in "${OVERTURE_TODO[@]}"; do
                 CLEAN_PARTS="$CLEAN_OVERTURE_PARTS" bash "$OVERTURE_SCRIPTS/tile.sh" "$OVERTURE_DIR" "$srs"
             done
         ) > "$OVERTURE_DIR/overture.log" 2>&1 &
