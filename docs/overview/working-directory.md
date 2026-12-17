@@ -16,6 +16,7 @@ Every command except `vundler` creates the top-level folders below when it start
 │   └── imposm_cache/              import: imposm's node, way and relation cache
 ├── aux_downloads/
 │   ├── <file>                     download: one per import/aux_data/*.json source that has a url
+│   ├── .<file>.source.json        download, with --aux-cache: whether <file> is from its source or the S3 cache
 │   ├── <name>_extracted/          download: a zip's contents (<name>_extracted.gdb for a geodatabase)
 │   ├── .<name>_extracted.complete download: written once that extraction has finished
 │   └── <layer>.fgb                import: a geodatabase layer converted before loading (MIRTA)
@@ -113,12 +114,13 @@ Every command except `vundler` ends by writing `logs/<run_id>/summary.json` and 
 ```
 
 - A stage's `status` is `SUCCESS` when all its tasks succeeded, `FAILED` when all failed, and `PARTIAL_FAILURE` otherwise. `overall_status` combines the stages the same way.
+- `message` is what a task that succeeded wants read: that an extraction was skipped, or that a download is a copy from the [aux cache](../pipeline/download.md#aux-cache) because its source was down.
 - `duration_s` is each task's wall-clock time in seconds. A task that was never started, because an earlier step of it failed, has no duration and the error `not attempted (<stage> failed)`.
 - Passwords are redacted from every recorded command.
 
 | Command | Stages it records |
 |---|---|
-| `download` | `download` (one task per source, the OSM extract included) and `aux_extraction` |
+| `download` | `download` (one task per source, the OSM extract included), `aux_extraction`, and with `--update-aux-cache` `aux_cache` (one task per upload) |
 | `import` | `import` (one task per source) |
 | `carto` | `carto` (one task, `process_sql`) and `carto_scripts` (one task per script, which is where to look for the slow ones) |
 | `export` | `export_to_fgb` and `export_to_mbtiles` (one task per layer in each) |

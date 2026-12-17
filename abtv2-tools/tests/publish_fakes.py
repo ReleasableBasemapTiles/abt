@@ -1,6 +1,6 @@
-"""Stand-ins shared by the publish tests: an in-memory S3 client that records
-every call it is given, and builders for a finished build's working
-directories. Nothing here reaches the network or a real bucket."""
+"""Stand-ins shared by the publish and aux-cache tests: an in-memory S3 client
+that records every call it is given, and builders for a finished build's
+working directories. Nothing here reaches the network or a real bucket."""
 
 import io
 import os
@@ -22,6 +22,8 @@ class FakeS3:
 
     def __init__(self, objects: Optional[Dict[str, bytes]] = None):
         self.objects: Dict[str, bytes] = dict(objects or {})
+        # Key -> the user metadata it was uploaded with, for the keys that have any.
+        self.metadata: Dict[str, Dict[str, str]] = {}
         self.calls: List[Tuple[str, dict]] = []
         self.mutations: List[Tuple[str, str]] = []
 
@@ -53,7 +55,12 @@ class FakeS3:
 
     def head_object(self, **kwargs):
         self.calls.append(("head_object", kwargs))
-        return {"ContentLength": len(self._existing("HeadObject", kwargs["Key"]))}
+        body = self._existing("HeadObject", kwargs["Key"])
+        return {"ContentLength": len(body), "Metadata": dict(self.metadata.get(kwargs["Key"], {}))}
+
+    def download_file(self, Bucket, Key, Filename, ExtraArgs=None, Config=None):
+        self.calls.append(("download_file", {"Bucket": Bucket, "Key": Key, "Filename": Filename, "ExtraArgs": ExtraArgs}))
+        Path(Filename).write_bytes(self._existing("GetObject", Key))
 
     # --- writes --------------------------------------------------------------
     def put_object(self, **kwargs):
@@ -75,6 +82,7 @@ class FakeS3:
         self.calls.append(("upload_file", {"Filename": Filename, "Bucket": Bucket, "Key": Key, "ExtraArgs": ExtraArgs}))
         self.mutations.append(("upload", Key))
         self.objects[Key] = Path(Filename).read_bytes()
+        self.metadata[Key] = dict((ExtraArgs or {}).get("Metadata", {}))
 
 
 def make_bundle(path: Path, version: Optional[str] = "2026-12-16.0", crs: Optional[str] = None) -> Path:

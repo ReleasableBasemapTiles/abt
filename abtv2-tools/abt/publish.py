@@ -21,6 +21,10 @@ TERRAIN is not built by this pipeline and is never uploaded from here. It is
 carried forward: the TERRAIN objects in latest/ stay where they are and are
 copied into the outgoing release. New terrain is put in latest/ by hand.
 
+The same bucket also holds aux-cache/<data version>/, which download keeps
+(see download/aux_cache.py). It is not part of the release layout, and
+nothing here reads or writes it.
+
 This module checks and plans; nothing in it writes to the bucket except
 execute_plan.
 """
