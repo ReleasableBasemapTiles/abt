@@ -53,14 +53,18 @@ echo "release: $RELEASE"
 mkdir -p "$PARQUET_DIR"
 
 # aws s3 sync defaults to 10 concurrent requests. A throwaway config file
-# raises that without touching the operator's own ~/.aws/config.
-AWS_CONFIG_FILE="$(mktemp)"
+# raises that without touching the operator's own ~/.aws/config. It holds
+# only [default], so the sync runs with no named profile: one set in
+# AWS_PROFILE is defined in the operator's config, and the CLI would stop on
+# "The config profile (...) could not be found". The sync is unsigned and
+# needs none.
+AWS_CONFIG_FILE="$(mktemp "${TMPDIR:-/tmp}/abt-overture-aws.XXXXXX")"
 export AWS_CONFIG_FILE
 trap 'rm -f "$AWS_CONFIG_FILE"' EXIT
 printf '[default]\ns3 =\n  max_concurrent_requests = %s\n  multipart_chunksize = 64MB\n' "$JOBS" > "$AWS_CONFIG_FILE"
 
 echo "downloading -> $PARQUET_DIR"
-aws s3 sync --no-sign-request --only-show-errors \
+env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE aws s3 sync --no-sign-request --only-show-errors \
   "s3://overturemaps-us-west-2/release/$RELEASE/theme=base/type=land_cover/" \
   "$PARQUET_DIR/"
 
