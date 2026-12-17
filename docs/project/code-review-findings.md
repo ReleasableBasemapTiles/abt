@@ -1,5 +1,8 @@
 # Code review findings
 
+!!! note "This page is a record"
+    It describes the code as it was when the review finished. For what is still open today, see [Known Issues](known-issues.md).
+
 This page is a historical record of a specific code review pass over `abtv2-tools` (Python) and `abtv2-tools/vundler-rs` (Rust), preserved below. The **Status** column was added by the [September 2026 review](code-review-2026-09.md), which rechecked every item; that review's own findings are on its page.
 
 Findings from a full review of `abtv2-tools` (Python) and `abtv2-tools/vundler-rs` (Rust)

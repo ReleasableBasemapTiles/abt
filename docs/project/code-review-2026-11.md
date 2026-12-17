@@ -1,5 +1,8 @@
 # Code Review, November 2026
 
+!!! note "This page is a record"
+    It describes the code as it was when the review finished. For what is still open today, see [Known Issues](known-issues.md).
+
 A review of the whole monorepo, finished on 2026-11-19, at commit `7201e2e`: the project structure, `init.sh` and `setup_ubuntu.sh`, the CI workflows, `abtv2-tools/`, `rbt-schema/` and this documentation. It looked for changes that would do one of three things:
 
 1. make the project easier for a new user to pick up;

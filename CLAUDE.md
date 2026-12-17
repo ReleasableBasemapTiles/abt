@@ -242,12 +242,14 @@ EOF
   - Pin a known bug with `xfail` rather than asserting the wrong behavior.
   - `abt-tools.py` can't be imported by name, so tests load it with
     `importlib.util.spec_from_file_location`.
-- **Some known issues are unfixed on purpose.** They're waiting on a product decision: R5 and
-  R7–R10 in `docs/project/code-review-findings.md` (R1–R3 stand by design), the
-  "Report only" section of `docs/project/code-review-2026-09.md`, and L6 and L13 in
-  `docs/project/code-review-2026-11.md`. One example is the connection that each `PGConfig`
-  query method except `table_sizes` leaks on every call (R5). Raise these issues rather than
-  fixing them in passing.
+- **Some known issues are unfixed on purpose.** They're waiting on a decision, and
+  `docs/project/known-issues.md` lists them under "Don't fix in passing": R5 and R7–R10 (R1–R3
+  stand by design), L6 and L13, P30 and P32, and the SQL that changes tile output. One example
+  is the connection that each `PGConfig` query method except `table_sizes` leaks on every call
+  (R5). Raise these issues rather than fixing them in passing.
+- **Keep `docs/project/known-issues.md` current.** When a change closes an item listed there,
+  update its row in the same PR. The `code-review-*.md` pages are records: leave their findings
+  as written, and add at most a dated *Since:* note.
 
 ## Rust (`abtv2-tools/vundler-rs/`)
 
@@ -289,7 +291,8 @@ EOF
 - **A new page needs a `nav:` entry.** Each tab opens on its directory's `index.md`, which lists
   the tab's pages with a line each. Add the page to both.
 - **Some prose has drifted from the code.** Trust code and config over prose. Fix any prose you
-  find stale in the files you touch. CONTEXT.md lists the drift that's already known.
+  find stale in the files you touch. `docs/project/known-issues.md` lists the drift that's
+  already known.
 
 ## Don't run casually
 

@@ -4,7 +4,7 @@ This is background for anyone, human or agent, who is about to change this repo.
 the project produces, its vocabulary, how the pieces fit together, and why they are built the way
 they are. Operational rules and commands are in [CLAUDE.md](CLAUDE.md), and step-by-step guides
 are in `docs/`. It was last reviewed against the code on 2026-12-17. Where the prose docs
-and the code disagree, the code wins; see [Known doc drift](#known-doc-drift).
+and the code disagree, the code wins; `docs/project/known-issues.md` lists the drift that's known.
 
 ## What the project produces
 
@@ -477,7 +477,10 @@ The tests, from narrowest to widest scope:
   the root `tests/` suite, and added the Tests workflow, which runs every suite in CI. The
   November 2026 review (`docs/project/code-review-2026-11.md`) made the bundle, the Overture
   tileset and `summary.json` appear only when complete, added the `init.sh` lock, and left 32
-  of its 43 findings as recommendations.
+  of its 43 findings as recommendations. The December 2026 review
+  (`docs/project/code-review-2026-12.md`) made four SQL changes that leave every row the same,
+  had `init.sh` source the tool I/O settings itself, regrouped the docs navigation, and moved
+  the list of open items to `docs/project/known-issues.md`.
 
 ## Hosts and sizing
 
@@ -522,46 +525,15 @@ Minimum tool versions: PostgreSQL 16 with PostGIS 3.4, GDAL 3.9.2, imposm3 0.14,
 
 ## Known issues and open decisions
 
-These findings from the code review (`docs/project/code-review-findings.md`) are still open. The
-September 2026 review fixed R4 and R6 and says R1–R3 stand by design, though the findings table
-still marks them Open. The rest wait on a decision.
+`docs/project/known-issues.md` is the one list of what is still open from the four code reviews,
+with each item's status. Its "Don't fix in passing" section holds the items that wait on a
+decision or change what a tile holds: R5 and R7-R10, L6 and L13, P30 and P32, and the SQL that
+changes output. Raise those rather than fixing them. The review pages themselves
+(`docs/project/code-review-*.md`) are records of their dates and aren't kept current.
 
-| # | Issue |
-|---|---|
-| R1 | For an orphaned `map` row, Rust writes an empty `.bundle` file; Python writes nothing. |
-| R2 | At zoom 17 and above, bundle filenames grow past `R####C####` (in both implementations). |
-| R3 | A missing `metadata` table makes both implementations fail. |
-| R5 | `with self.conn as conn:` doesn't close psycopg2 connections, so `osm_populated`, `reset_aux_schema`, `test_sql`, and `execute_sql` (which `runSQLScript` calls) each leak one connection per call. `table_sizes` closes its own. |
-| R7 | Flag strings are split on spaces instead of with `shlex.split`. |
-| R8 | `layer_id` and attribute names go into SQL identifiers unescaped. The risk is low because the config is static. |
-| R9 | Loggers don't create their log directories, so every caller has to. |
-| R10 | Loggers are cached for the whole process by stage and name, so a later call with a different directory keeps writing to the first one. |
-
-The "Report only" section of `docs/project/code-review-2026-09.md` holds newer open decisions.
-Among them: sequential `carto` never creates the plan's extensions (`004` and `014` need
-`pg_trgm`); the `dblink` connection strings name no user; `init.sh --from` can't restart between
-download and export; the Overture scripts have shellcheck findings, so CI skips them; and several
-SQL behaviors change the output.
-
-`docs/project/code-review-2026-11.md` lists 32 more recommendations (L, P and O numbers). Two of
-them wait on a decision and shouldn't be changed in passing: whether `import -f` should drop the
-`backup` schema imposm leaves (L6), and the licence entries missing from the tile metadata (L13).
-L4, the upload default, was settled by the `publish` stage: nothing is written to S3 without
-`--publish`.
-
-### Known doc drift
-
-Two items are known as of 2026-11-19. If you find prose that disagrees with the code and can't
-fix it in the same change, list it here.
-
-- The `-- Sources:` header lines of `carto_sql/003`, `006`, `023`, `025`, and `026` don't match
-  the `osm.*` and `aux_data.*` tables those scripts read. `docs/schema/database.md` is generated
-  from the headers, so its source lists for those layers are wrong too (finding L19 in
-  `docs/project/code-review-2026-11.md`).
-- The comment above `ABT_REPO` in `setup_ubuntu.sh` says the repository is private. It's public,
-  and the default is still the deploy-key SSH alias `git@abt:…`, which a host without that alias
-  can't clone from. The README quick start clones over HTTPS and runs the script from the
-  checkout instead.
+When you close an item, update its row on that page in the same change. Prose that disagrees
+with the code, and that you can't fix in the same change, goes in that page's "Known doc drift"
+section.
 
 ## Where to start
 

@@ -1,5 +1,8 @@
 # Code Review, September 2026
 
+!!! note "This page is a record"
+    It describes the code as it was when the review finished. For what is still open today, see [Known Issues](known-issues.md).
+
 A review of the whole monorepo, finished on 2026-09-28: `abtv2-tools/` (the Python CLI and `vundler-rs/`), `rbt-schema/` (SQL, mappings and configs), `init.sh`, `setup_ubuntu.sh` and this documentation. It looked for three things:
 
 1. bugs in the code and the docs;

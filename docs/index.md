@@ -47,7 +47,7 @@ ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open data
 
     Start from the run's `summary.json`, then look the error up by stage.
 
-    [Troubleshooting](reference/troubleshooting.md) · [Where the logs are](overview/working-directory.md#logs) · [What a rerun skips](overview/working-directory.md#what-reruns-skip)
+    [Troubleshooting](reference/troubleshooting.md) · [Where the logs are](overview/working-directory.md#logs) · [What a rerun skips](overview/working-directory.md#what-reruns-skip) · [Known Issues](project/known-issues.md)
 
 </div>
 

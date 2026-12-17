@@ -8,10 +8,11 @@ How the project is run: contributing, tests and CI, the mirror repositories, and
 | [Testing](testing.md) | Every test suite, how to run it, and what CI enforces |
 | [Upstream Mirrors](mirrors.md) | How `abtv2-tools/` and `rbt-schema/` are published as standalone repositories, and what to do when one diverges |
 | [Security](security.md) | How to report a security issue |
+| [Known Issues](known-issues.md) | Every open finding from the code reviews, with its status. Kept current |
 
 ## Code reviews
 
-Each review page records what was found on its date, so parts of the older ones no longer describe the code.
+Each review page records what was found on its date, so parts of the older ones no longer describe the code. [Known Issues](known-issues.md) has what is still open.
 
 | Review | Scope |
 |---|---|

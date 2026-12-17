@@ -194,6 +194,7 @@ nav:
     - Testing: project/testing.md
     - Upstream Mirrors: project/mirrors.md
     - Security: project/security.md
+    - Known Issues: project/known-issues.md
     - Code reviews:
       - November 2026: project/code-review-2026-11.md
       - September 2026: project/code-review-2026-09.md
