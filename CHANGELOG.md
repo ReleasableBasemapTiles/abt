@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install the newest PostgreSQL and PostGIS from PGDG
 - Size Postgres and the kernel from the host's cores and RAM
 - Tune an NVMe RAID0 workspace, ext4 and the tools' I/O settings
+- Record how long the join and a publish take
 
 ### Changed
 
@@ -30,11 +31,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Describe the aux_data S3 cache
 - Have aria2c reserve the planet file with fallocate
 - Move the conda env and CI to Python 3.15
+- Let the planner inline lifecycle_type
+- Compute each land-cover and water expression once
+- Run 005b beside 005a instead of after it
+- Stop computing two columns that nothing reads
+- List the tables each carto script really reads
+- Tile only the Overture projections a rerun is missing
+- Download the buildings parquet with the host's concurrency
+- Key the cargo cache on the compiler version
+- Correct comments on the clone URL, the AWS CLI and carto's settings
+- Ask for a merge commit instead of a squash
+- Make adding a layer one checked procedure
+- Give each error its own heading and anchor
+- Document the land cover extract and fetch.sh's arguments
+- Describe carto's phases once and link to them
+- Lead Ubuntu Setup with setup_ubuntu.sh and what a re-run does
+- Say how to tell that each step worked
+- List every test file and what fails each CI workflow
+- Open each tab on an index page and group the operating pages
+- Say that an older tool I/O settings file overrides an exported value
+- Say that an explicit -p string is still test-connected
+- Keep one list of the findings that are still open
+- Record the December 2026 review
+- Assess a Rust rewrite and measure a tile-join replacement
 
 ### Fixed
 
 - Correct the "Rocky Mountains" spelling in physical_labels
 - Import MIRTA areas from the FY25 DISDI release
+- Name the PG* variables a command is missing
+- Apply the host's tool I/O settings to a build started outside a login shell
+- Download the Overture data when AWS_PROFILE names a profile
+
+### Security
+
+- Correct log paths, rerun behaviour and counts that had drifted
 
 ## [2.2.1] - 2026-11-19
 
