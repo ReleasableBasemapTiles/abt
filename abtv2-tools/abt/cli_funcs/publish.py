@@ -1,6 +1,7 @@
 import re
 import subprocess
 import sys
+import time
 import typer
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Dict, List, Optional
@@ -207,6 +208,12 @@ def init_publish(
     processing_directory = ProcessingDirectorySchema.init_working_directories(working_dir=working_dir)
     reporter = RunReporter(run_id=processing_directory.run_id, command="abt publish")
     stage = "publish" if execute else "plan"
+    # From here to the record: reading the bucket, hashing and the uploads.
+    started = time.monotonic()
+
+    def record(status: str, error: Optional[str] = None) -> None:
+        reporter.record(stage=stage, task=version, status=status, error=error, duration_s=time.monotonic() - started)
+
     try:
         styles = schema = None
         if execute:
@@ -231,7 +238,7 @@ def init_publish(
             print(f"WARNING: {target.url()} could not be read ({e}), so this plan leaves out what is there now "
                   "and what would move to releases/. The build itself passed its checks.")
             print("--- DRY RUN: nothing was written. Re-run with --execute to publish. ---")
-            reporter.record(stage=stage, task=version, status="SUCCESS")
+            record("SUCCESS")
             return reporter
 
         check_remote_state(state, version)
@@ -240,7 +247,7 @@ def init_publish(
             print(line)
         if not execute:
             print("--- DRY RUN: nothing was written. Re-run with --execute to publish. ---")
-            reporter.record(stage=stage, task=version, status="SUCCESS")
+            record("SUCCESS")
             return reporter
 
         # Hashed before the first write: a read error here costs nothing,
@@ -252,10 +259,10 @@ def init_publish(
         except BaseException:
             print(interrupted_help(plan, target), file=sys.stderr)
             raise
-        reporter.record(stage=stage, task=version, status="SUCCESS")
+        record("SUCCESS")
         print(f"--- Published {version} to {target.url(LATEST)} ---")
     except Exception as e:
-        reporter.record(stage=stage, task=version, status="FAILED", error=str(e))
+        record("FAILED", error=str(e))
         raise
     finally:
         reporter.write_summary(processing_directory.summary_file)
