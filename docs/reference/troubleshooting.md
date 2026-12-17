@@ -175,6 +175,10 @@ For the same reason the unit won't start at boot without that filesystem (`Requi
 
 That is the cluster Ubuntu's `postgresql` package creates, as in the [manual steps](../install/ubuntu.md), and `pg_lsclusters` lists it. The script runs its own cluster on the same port under `postgresql-rbt`, so the packaged one has to go, and `pg_dropcluster` deletes its data directory. The script stops before it installs, stops or drops anything. If that cluster holds a database you need, dump it first (`pg_dump`). Then drop it yourself with `sudo pg_dropcluster --stop 18 main` and rerun, or rerun with `FORCE_REINIT_POSTGRES=true`, which drops it and also initializes the script's own cluster from empty.
 
+**The script warns that the kernel could reserve only some of the huge pages, or stops there under `PG_HUGE_PAGES=on`.**
+
+A huge page is 2 MB of contiguous memory, and a host that has been up a while may not have enough of it left. `/etc/sysctl.d/99-abt-hugepages.conf` reserves the pages at boot, so reboot. Under the default `PG_HUGE_PAGES=try` Postgres is already running on ordinary pages, and uses huge pages after the reboot. Under `on` the script stopped with Postgres down: reboot, then rerun it. `SHOW huge_pages_status` (PostgreSQL 17 or later) says what a running server got. See [Huge pages](../install/performance.md#huge-pages).
+
 **A tool the script built or downloaded is newer than the build was tested with.**
 
 By default every run moves each tool to its newest release. Pin what you need to hold back and rerun: `IMPOSM_REF` or `TIPPECANOE_REF` set to a tag or commit, `DUCKDB_VERSION` (`v1.5.6` is the last 1.x release), or `SQLITE_FROM_SOURCE=false` for Ubuntu's SQLite. `GO_VERSION` is read only when imposm is built, so pair it with `FORCE_REBUILD_IMPOSM=true`. PostgreSQL never changes major on its own: `PG_MAJOR=18` picks the major for a host's first run, and an existing cluster keeps the one it has. `UPGRADE_TOOLS=false` leaves everything that is already installed alone, apt packages included. See [Configuration](../install/configuration.md#setup_ubuntush-environment-variables).
@@ -183,7 +187,7 @@ By default every run moves each tool to its newest release. Pin what you need to
 
 **A stage fails with `Cannot allocate memory`, `out of memory` or `std::bad_alloc` while `free` shows memory to spare.**
 
-`setup_ubuntu.sh` sets `vm.overcommit_memory=2`, which makes the kernel refuse an allocation up front once the memory every process has *reserved* reaches a fixed limit, rather than let the OOM killer pick a victim later. That limit is swap plus `vm.overcommit_ratio` percent of RAM (80 by default), and Postgres's `shared_buffers` counts against it. So a build can be refused memory with plenty of it unused. Postgres reports `ERROR: out of memory` or `could not fork new process for connection: Cannot allocate memory`; tippecanoe and the other tools report `Cannot allocate memory` or `std::bad_alloc`. Compare the two figures:
+`setup_ubuntu.sh` sets `vm.overcommit_memory=2`, which makes the kernel refuse an allocation up front once the memory every process has *reserved* reaches a fixed limit, rather than let the OOM killer pick a victim later. That limit is swap plus `vm.overcommit_ratio` percent of RAM (80 by default), and Postgres's `shared_buffers` counts against it. Where huge pages are reserved for `shared_buffers`, they come out of the RAM the limit is a percentage of instead. So a build can be refused memory with plenty of it unused. Postgres reports `ERROR: out of memory` or `could not fork new process for connection: Cannot allocate memory`; tippecanoe and the other tools report `Cannot allocate memory` or `std::bad_alloc`. Compare the two figures:
 
 ```bash
 grep -E 'CommitLimit|Committed_AS' /proc/meminfo

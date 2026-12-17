@@ -484,7 +484,7 @@ at its version). By default the
 Postgres tuning stage re-applies its settings and restarts Postgres on every run. The stages
 cover:
 
-- kernel and ulimit tuning
+- kernel and ulimit tuning, and huge pages for `shared_buffers`
 - PostgreSQL and PostGIS from the PGDG apt repository, the newest major on a fresh host, run
   under a custom systemd unit (`postgresql-rbt`). An existing cluster keeps its major.
 - imposm (with the newest Go) and tippecanoe (against a SQLite built from source), both from

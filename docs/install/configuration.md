@@ -97,25 +97,29 @@ All configuration for `setup_ubuntu.sh` is via environment variables — every o
 
 ### PostgreSQL tuning
 
-`PG_TIER` picks which of the two [documented hardware tiers](performance.md#two-documented-hardware-tiers) the defaults below come from. Any variable you set yourself wins over its tier default.
+`PG_TIER=auto` (the default) sizes the settings below from this host's own cores and RAM. `planet` and `small` size them for the two [documented hardware tiers](performance.md#two-documented-hardware-tiers) instead, whatever this host has. Any variable you set yourself wins over its computed default. [How `setup_ubuntu.sh` sizes Postgres](performance.md#how-setup_ubuntush-sizes-postgres) lists what the formulas give on three hosts.
 
-| Variable | Planet default | Small default | Purpose |
-|---|---|---|---|
-| `PG_TIER` | `auto` | `auto` | `planet` (48 vCPU / 384 GB), `small` (8 vCPU / 32 GB), or `auto`: planet on a host with 128 GB of RAM or more (a `MemTotal` of at least 120 GiB), else small. |
-| `PG_SHARED_BUFFERS` | `96GB` | `8GB` | ~25% of the tier's RAM, and never more than 30% of this host's. The script stops before installing anything if this is over 40% of RAM, since Postgres would then fail to start. |
-| `PG_EFFECTIVE_CACHE_SIZE` | `192GB` | `24GB` | A planner hint, not an allocation; never more than 80% of this host's RAM. |
-| `PG_MAINTENANCE_WORK_MEM` | `8GB` | `2GB` | |
-| `PG_MAX_WORKER_PROCESSES` | `44` | `10` | Leaves a few cores for the OS/other daemons. |
-| `PG_MAX_PARALLEL_WORKERS` | `40` | `10` | |
-| `PG_MAX_PARALLEL_WORKERS_PER_GATHER` | `8` | `4` | |
-| `PG_MAX_PARALLEL_MAINTENANCE_WORKERS` | `8` | `2` | Parallel workers per `CREATE INDEX` (B-tree, BRIN and GIN; GiST builds are single-threaded). |
-| `PG_MAX_WAL_SIZE` | `64GB` | `8GB` | Postgres's default of 1GB forces a checkpoint every few minutes during a bulk load. |
-| `PG_CHECKPOINT_TIMEOUT` | `30min` | `30min` | |
-| `PG_WAL_BUFFERS` | `64MB` | `64MB` | |
-| `PG_IO_CONCURRENCY` | `200` | `200` | Sets both `effective_io_concurrency` and `maintenance_io_concurrency`; sized for SSD/NVMe. |
-| `PG_BULK_LOAD` | `true` | `true` | Also sets `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off` — see [Performance & Sizing](performance.md#bulk-load-profile). Set `false` on a host that replicates or archives WAL; a rerun then resets those three to Postgres's defaults. |
-| `PG_MAX_CONNECTIONS` | `400` | `400` | Raised unconditionally from Postgres's factory default (100) since concurrent `carto` groups can each open up to ~16 additional `dblink` worker connections for the water/land-cover dissolves; a too-low ceiling fails hard (`FATAL: sorry, too many clients already`) deep into a run rather than at startup. |
-| `PG_MAX_FILES_PER_PROCESS` | `4096` | `4096` | Matches the `NOFILE_LIMIT` ulimit tuning below. |
+| Variable | Default | Purpose |
+|---|---|---|
+| `PG_TIER` | `auto` | `auto` (this host's cores and RAM), `planet` (48 vCPU / 384 GB) or `small` (8 vCPU / 32 GB). A fixed tier's RAM is capped to this host's, so its `shared_buffers` still fits. |
+| `PG_SHARED_BUFFERS` | RAM/4, at most 128 GB | The script stops before installing anything if this is over 40% of RAM, since Postgres would then fail to start. |
+| `PG_EFFECTIVE_CACHE_SIZE` | RAM/2 on a host of 128 GB or more (a `MemTotal` of at least 120 GiB), else 3/4 of RAM | A planner hint, not an allocation. |
+| `PG_MAINTENANCE_WORK_MEM` | RAM/48, 2 to 16 GB | A parallel index build splits it between its workers. |
+| `PG_WORK_MEM` | RAM / (4 × `PG_MAX_CONNECTIONS`), 16 to 256 MB | Per sort or hash, per backend. Postgres's own default is 4 MB, which is what the `carto` joins that set no `work_mem` of their own ran at (finding P4 of the [November review](../project/code-review-2026-11.md)). |
+| `PG_AUTOVACUUM_WORK_MEM` | `1GB` | Unset in Postgres, each autovacuum worker may take all of `maintenance_work_mem`. |
+| `PG_MAX_WORKER_PROCESSES` | cores − 4, at least 10 | Leaves a few cores for the OS and the pipeline's own tools. |
+| `PG_MAX_PARALLEL_WORKERS` | cores − 8, at least 10 | |
+| `PG_MAX_PARALLEL_WORKERS_PER_GATHER` | cores/2, 2 to 8 | |
+| `PG_MAX_PARALLEL_MAINTENANCE_WORKERS` | cores/4, 2 to 8 | Parallel workers per `CREATE INDEX` (B-tree, BRIN and GIN; GiST builds are single-threaded). |
+| `PG_MAX_WAL_SIZE` | RAM/6, 8 to 128 GB | Postgres's default of 1GB forces a checkpoint every few minutes during a bulk load. |
+| `PG_MIN_WAL_SIZE` | a quarter of `PG_MAX_WAL_SIZE`, computed or set | Keeps recycled WAL segments for the next burst. |
+| `PG_CHECKPOINT_TIMEOUT` | `30min` | |
+| `PG_WAL_BUFFERS` | `64MB` | |
+| `PG_IO_CONCURRENCY` | `200` | Sets both `effective_io_concurrency` and `maintenance_io_concurrency`; sized for SSD/NVMe. |
+| `PG_HUGE_PAGES` | `try` | Huge pages for `shared_buffers`. `try` reserves them (`vm.nr_hugepages`, in `/etc/sysctl.d/99-abt-hugepages.conf`) when `shared_buffers` is 32 GB or more, and lets Postgres start without them when the kernel couldn't find the memory. `on` reserves them at any size and stops the script if it can't. `off` reserves none. Under `KERNEL_TUNE=false` the script reserves nothing, so `on` needs `vm.nr_hugepages` set some other way before Postgres will start. See [Huge pages](performance.md#huge-pages). |
+| `PG_BULK_LOAD` | `true` | Also sets `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off` — see [Performance & Sizing](performance.md#bulk-load-profile). Set `false` on a host that replicates or archives WAL; a rerun then resets those three to Postgres's defaults. |
+| `PG_MAX_CONNECTIONS` | `400` | Raised unconditionally from Postgres's factory default (100) since concurrent `carto` groups can each open up to ~16 additional `dblink` worker connections for the water/land-cover dissolves; a too-low ceiling fails hard (`FATAL: sorry, too many clients already`) deep into a run rather than at startup. |
+| `PG_MAX_FILES_PER_PROCESS` | `4096` | Matches the `NOFILE_LIMIT` ulimit tuning below. |
 
 The script also always sets `random_page_cost = 1.1`, `jit = off`, and `wal_compression` to `lz4` (or `pglz` on a build without lz4).
 
@@ -123,13 +127,17 @@ The script also always sets `random_page_cost = 1.1`, `jit = off`, and `wal_comp
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `KERNEL_TUNE` | `true` | Set `false` to skip all of the `/etc/sysctl.d`, `/etc/security/limits.d`, and systemd `LimitNOFILE` tuning below. |
+| `KERNEL_TUNE` | `true` | Set `false` to skip all of the `/etc/sysctl.d`, `/etc/security/limits.d`, and systemd `LimitNOFILE` tuning below, and the huge-page reservation. |
 | `VM_SWAPPINESS` | `1` | Kept above 0 (rather than fully disabled) since an outright swap-averse kernel makes the OOM killer more likely to strike instead. |
 | `VM_OVERCOMMIT_MEMORY` | `2` | Strict memory accounting, per PostgreSQL's own recommendation, to keep the OOM killer from targeting the postmaster. |
 | `VM_OVERCOMMIT_RATIO` | `80` | Caps allocations at swap + this percentage of RAM. |
 | `VM_DIRTY_BACKGROUND_RATIO` / `VM_DIRTY_RATIO` | `3` / `10` | Flush dirty pages earlier and in smaller batches than Ubuntu's defaults (10%/20%), so large `COPY`/import bursts don't build up a huge writeback backlog. |
-| `FS_FILE_MAX` / `FS_AIO_MAX_NR` | `2097152` / `1048576` | System-wide ceilings on open file descriptors and in-flight async I/O requests (relevant to PostgreSQL 18's `io_uring` support). |
+| `VM_MIN_FREE_KBYTES` | RAM/256, at most 2 GB, never below the kernel's current value | Memory the kernel keeps free for allocations that can't wait. Its own default is about 90 MB at 512 GB, which an NVMe array filling the page cache runs through before reclaim catches up. |
+| `VM_WATERMARK_SCALE_FACTOR` | `50` | Wakes background reclaim with 0.5% of RAM still free (the kernel default is 0.1%), so the processes doing the I/O don't reclaim for themselves. |
+| `FS_FILE_MAX` / `FS_AIO_MAX_NR` | `2097152` / `1048576` | System-wide ceilings on open file descriptors and on the kernel's native AIO events. `io_uring` isn't counted against `fs.aio-max-nr`. |
 | `NOFILE_LIMIT` / `NPROC_LIMIT` | `1048576` / `65536` | Per-process/user open-file and process limits (`ulimit -n`/`ulimit -u`). |
+
+The script also sets `vm.zone_reclaim_mode = 0`, `kernel.numa_balancing = 0` and `kernel.sched_autogroup_enabled = 0`.
 
 ### Tool versions and build refs
 

@@ -26,48 +26,38 @@ These scripts also open up to **16 parallel `dblink` worker connections** (`abt.
 
 | Tier | vCPUs | RAM | Disk | Use case |
 |---|---|---|---|---|
-| **Planet** | 48 | 384 GB | 2+ TB NVMe | Full-planet builds — see the [Planet walkthrough](../walkthroughs/planet.md). This is the tier `abt-tools.py`'s auto-scaled `-n/--num-workers`/`--carto-concurrency` defaults are aimed at, and the one `setup_ubuntu.sh` tunes Postgres for on a host with 128 GB of RAM or more. 32+ vCPUs / 128+ GB RAM is a workable floor, but expect the `import` step alone to take 24+ hours even on hardware this size — the planet PBF alone is 80+ GB, before Postgres or tile output. |
+| **Planet** | 48 | 384 GB | 2+ TB NVMe | Full-planet builds — see the [Planet walkthrough](../walkthroughs/planet.md). This is the tier `abt-tools.py`'s auto-scaled `-n/--num-workers`/`--carto-concurrency` defaults are aimed at. 32+ vCPUs / 128+ GB RAM is a workable floor, but expect the `import` step alone to take 24+ hours even on hardware this size — the planet PBF alone is 80+ GB, before Postgres or tile output. |
 | **Small extract** | 8 | 32 GB | 100 GB SSD | Single-country/small-region test builds — see the [Norway walkthrough](../walkthroughs/norway.md). Fast iteration on schema/SQL changes without planet-scale time or disk cost. |
 
-On the 384 GB tier, Postgres itself should still be configured with a much smaller `shared_buffers`/`effective_cache_size` than the `carto_sql` scripts' own per-session `work_mem`/`maintenance_work_mem` overrides, since those are additive per concurrent `dblink` worker rather than shared:
+A host between or beyond the two is sized the same way. The examples below add a 64 vCPU / 512 GB host with four NVMe drives in RAID0.
 
-```conf
-# Planet tier (48 vCPU / 384 GB)
-shared_buffers = 96GB
-effective_cache_size = 192GB
-maintenance_work_mem = 8GB
-max_worker_processes = 44
-max_parallel_workers = 40
-max_parallel_workers_per_gather = 8
-max_parallel_maintenance_workers = 8
-max_connections = 400
-max_files_per_process = 4096
-random_page_cost = 1.1
-max_wal_size = 64GB
-```
+## How `setup_ubuntu.sh` sizes Postgres
 
-```conf
-# Small-extract tier (8 vCPU / 32 GB)
-shared_buffers = 8GB
-effective_cache_size = 24GB
-maintenance_work_mem = 2GB
-max_worker_processes = 10
-max_parallel_workers = 10
-max_parallel_workers_per_gather = 4
-max_parallel_maintenance_workers = 2
-max_connections = 400
-max_files_per_process = 4096
-random_page_cost = 1.1
-max_wal_size = 8GB
-```
+`PG_TIER=auto` (the default) computes each setting from the host's own cores and RAM. Postgres itself should still get a much smaller share of RAM than the host has, since the `carto_sql` scripts' own per-session `work_mem`/`maintenance_work_mem` overrides are additive per concurrent `dblink` worker rather than shared, and what Postgres doesn't take is page cache for imposm, tippecanoe and its own reads.
 
-Both tiers also get the [bulk-load profile](#bulk-load-profile) below.
+| Setting | Formula | 8 vCPU / 32 GB | 48 vCPU / 384 GB | 64 vCPU / 512 GB |
+|---|---|---|---|---|
+| `shared_buffers` | RAM/4, at most 128 GB | 8GB | 96GB | 128GB |
+| `effective_cache_size` | RAM/2 at 128 GB or more, else 3/4 of RAM | 24GB | 192GB | 256GB |
+| `maintenance_work_mem` | RAM/48, 2 to 16 GB | 2GB | 8GB | 10GB |
+| `work_mem` | RAM / (4 × `max_connections`), 16 to 256 MB | 20MB | 245MB | 256MB |
+| `autovacuum_work_mem` | fixed | 1GB | 1GB | 1GB |
+| `max_worker_processes` | cores − 4, at least 10 | 10 | 44 | 60 |
+| `max_parallel_workers` | cores − 8, at least 10 | 10 | 40 | 56 |
+| `max_parallel_workers_per_gather` | cores/2, 2 to 8 | 4 | 8 | 8 |
+| `max_parallel_maintenance_workers` | cores/4, 2 to 8 | 2 | 8 | 8 |
+| `max_wal_size` | RAM/6, 8 to 128 GB | 8GB | 64GB | 85GB |
+| `min_wal_size` | a quarter of `max_wal_size` | 2GB | 16GB | 21GB |
+| I/O workers (`io_max_workers`; `io_workers` on PostgreSQL 18) | cores/4, 4 to 32 | 4 | 12 | 16 |
 
-`setup_ubuntu.sh` picks the tier for you: `PG_TIER=auto` (the default) uses the planet values on a host with 128 GB of RAM or more and the small ones otherwise, and shrinks `shared_buffers`/`effective_cache_size` to fit a host with less RAM than its tier assumes. Force a tier with `PG_TIER=planet` or `PG_TIER=small`, and override any single value with its `PG_*` variable:
+Every host also gets `max_connections = 400`, `max_files_per_process = 4096`, `random_page_cost = 1.1` and the [bulk-load profile](#bulk-load-profile) below.
+
+The columns use each host's nominal RAM. `auto` reads `MemTotal`, which is a few percent less, so the sizes that are a share of RAM come out a little lower: a 64 vCPU host that reports 503 GiB gets `shared_buffers = 128872MB`, `effective_cache_size = 257745MB`, `max_wal_size = 83GB`, `min_wal_size = 20GB` and the same worker counts.
+
+`PG_TIER=planet` and `PG_TIER=small` apply the 48 vCPU / 384 GB and 8 vCPU / 32 GB columns on any host, with the RAM capped to what the host has. Override any single value with its `PG_*` variable:
 
 ```bash
-export PG_TIER=planet
-export PG_SHARED_BUFFERS=64GB              # ~25% of RAM on a 256 GB host
+export PG_SHARED_BUFFERS=64GB              # instead of a quarter of RAM
 export PG_MAX_CONNECTIONS=400              # covers concurrent carto groups' dblink fan-out + import/export worker pools
 ./setup_ubuntu.sh
 ```
@@ -76,12 +66,29 @@ export PG_MAX_CONNECTIONS=400              # covers concurrent carto groups' dbl
 
 On the smaller 8 vCPU / 32 GB single-extract tier, `carto` runs its scripts one at a time, so each dissolve gets all 16 `dblink` workers. Every `005a` worker sets `work_mem = 1GB`, and every `009` worker `work_mem = 2GB` and `maintenance_work_mem = 16GB`, inside the SQL itself rather than from `postgresql.conf`. Those are ceilings for each sort or hash, not allocations: a dissolve only gets near them on large inputs, which is why the [Norway walkthrough](../walkthroughs/norway.md) clips its aux data with `import -c`. See [Configuration](configuration.md#setup_ubuntush-environment-variables) for the full `PG_*` environment-variable reference.
 
+## Huge pages
+
+With `shared_buffers` mapped in ordinary 4 kB pages, 128 GB is about 33 million page-table entries, and every backend that touches the buffers builds its own copy of them. In 2 MB huge pages it's about 65 thousand. `setup_ubuntu.sh` sets `huge_pages` to `PG_HUGE_PAGES` (default `try`) and, when `shared_buffers` is 32 GB or more, reserves the pages after it has written the other settings:
+
+1. It stops Postgres and asks it for the exact count, with `postgres -D "$PG_DATA_DIR" -C shared_memory_size_in_huge_pages`.
+2. It writes `vm.nr_hugepages` to `/etc/sysctl.d/99-abt-hugepages.conf` and applies it.
+3. If the kernel reserves fewer pages than that, it compacts memory and asks once more. A host that has been up a while may not have enough contiguous free memory.
+
+If the reservation is still short, `try` releases it, because Postgres can't use part of one, and starts Postgres on ordinary pages. The script's closing summary then says to reboot: the sysctl file reserves the pages at boot, before memory fragments. `PG_HUGE_PAGES=on` stops the script instead, and leaves Postgres stopped. Check what a running server got (PostgreSQL 17 or later) with:
+
+```bash
+PGPASSWORD=rbt psql -h 127.0.0.1 -U rbt -d rbt -c 'SHOW huge_pages_status'
+```
+
+Reserved huge pages are taken out of the memory everything else can use, whether Postgres is running or not. `PG_HUGE_PAGES=off` on a rerun releases them.
+
 ## Bulk-load profile
 
-Every stage bulk-loads: imposm and ogr2ogr `COPY` data in, and `carto` builds each `export.*` table with `CREATE TABLE`/`CREATE MATERIALIZED VIEW ... AS` plus its indexes. Postgres's defaults are sized for many small transactions, so `setup_ubuntu.sh` sets, on both tiers:
+Every stage bulk-loads: imposm and ogr2ogr `COPY` data in, and `carto` builds each `export.*` table with `CREATE TABLE`/`CREATE MATERIALIZED VIEW ... AS` plus its indexes. Postgres's defaults are sized for many small transactions, so `setup_ubuntu.sh` sets, on every host:
 
 ```conf
-max_wal_size = 64GB            # 8GB on the small tier
+max_wal_size = 64GB            # RAM/6: see the sizing table above
+min_wal_size = 16GB            # a quarter of max_wal_size
 checkpoint_timeout = 30min
 wal_compression = lz4          # pglz on a build without lz4
 wal_buffers = 64MB
@@ -122,7 +129,7 @@ On a big single box, both the CLI and `carto_sql` itself scale up automatically 
 | `carto` (`-n/--carto-concurrency`) | `cpu_count // 6` | 1 |
 | `vundler` (`-n`) | `cpu_count // 1` (one worker per core) | 4 |
 
-Each divisor leaves more headroom for tasks that already spawn their own multi-threaded subprocess per worker (e.g. `tippecanoe` in `export`). All of these remain fully overridable via their `-n` flag; the auto-scaled value is only the default. On the documented 48 vCPU planet tier, `--carto-concurrency` computes to 8; on the 8 vCPU small-extract tier, it computes to 1 (fully sequential, matching pre-concurrency behavior).
+Each divisor leaves more headroom for tasks that already spawn their own multi-threaded subprocess per worker (e.g. `tippecanoe` in `export`). All of these remain fully overridable via their `-n` flag; the auto-scaled value is only the default. On the documented 48 vCPU planet tier, `--carto-concurrency` computes to 8, and on a 64 vCPU host to 10; on the 8 vCPU small-extract tier, it computes to 1 (fully sequential, matching pre-concurrency behavior).
 
 ## Carto concurrency and its GUCs
 

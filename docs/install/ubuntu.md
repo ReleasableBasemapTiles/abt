@@ -100,6 +100,8 @@ max_wal_size = 64GB
 
 Restart Postgres after editing: `sudo systemctl restart postgresql`.
 
+On a host of another size, use the formulas in [How `setup_ubuntu.sh` sizes Postgres](performance.md#how-setup_ubuntush-sizes-postgres), which also give `work_mem`, `autovacuum_work_mem` and `min_wal_size`.
+
 For the smaller **8 vCPU / 32 GB single-extract tier** instead, these lighter values are comfortably sized:
 
 ```conf
@@ -290,13 +292,13 @@ Configuration is entirely via environment variables, all optional. See [Configur
 
 ### How `setup_ubuntu.sh` differs
 
-The role, database and extensions, Postgres authentication, the `postgresql.conf` values, and the tools are the same on both paths. These are not:
+The role, database and extensions, and Postgres authentication are the same on both paths. These are not:
 
 | | Manual (this page) | `setup_ubuntu.sh` |
 |---|---|---|
 | Postgres version | Ubuntu's PostgreSQL 18 and PostGIS 3.6 | The newest major in PGDG that has a PostGIS build (`PG_APT_SOURCE`, `PG_MAJOR`): PostgreSQL 19 and PostGIS 3.7 at the time of writing. `PG_MAJOR=18` keeps 18 |
 | Postgres cluster | Ubuntu's packaged cluster and `postgresql` service, tuned in `postgresql.conf` | Its own `initdb` cluster in `PG_DATA_DIR`, run by a `postgresql-rbt` unit (`PG_SERVICE_NAME`), tuned with `ALTER SYSTEM`. Restart it with `sudo systemctl restart postgresql-rbt` |
-| Postgres tier | You pick one of the two blocks in step 2 | `PG_TIER=auto` picks it from the host's RAM |
+| Postgres sizing | You pick one of the two blocks in step 2 | `PG_TIER=auto` computes it from the host's cores and RAM, with `work_mem`, huge pages and asynchronous I/O settings the blocks don't have |
 | imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`), with the newest Go release (`GO_VERSION`) |
 | tippecanoe | The 2.79.0 tag, built from source against Ubuntu's SQLite | `main` by default (`TIPPECANOE_REF`), built from source against the newest SQLite, itself built with a larger page cache (`SQLITE_FROM_SOURCE`) |
 | Checkout | `~/abt` | The checkout the script sits in, else a clone at `$ABT_WORKSPACE_DIR/rbt` (`/rbt/rbt`) |

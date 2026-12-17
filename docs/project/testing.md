@@ -99,6 +99,7 @@ The rest run one of the repository's shell scripts, or a function lifted out of 
 - `test_overture_tile_staging.py` runs `rbt-schema/scripts/overture/tile.sh` with a stand-in `tippecanoe`: a tiling run that fails, or whose output can't be tagged with its CRS, leaves no `building_polygon_<srs>.mbtiles` for a rerun to skip on and doesn't disturb one already in place, and a finished tileset isn't corrupted by a SQLite journal an earlier killed run left beside its name.
 - `test_setup_role_sql.py` checks the SQL `setup_ubuntu.sh` generates for the Postgres role: a role name or password containing a quote, `$$`, a backslash or shell syntax stays inside its literal.
 - `test_setup_log_file.py` checks how `setup_ubuntu.sh` prepares its run log: a new or existing log ends up readable by its owner only, and a `LOG_FILE` that isn't a regular file, such as `/dev/null`, keeps its mode.
+- `test_setup_sizing.py` checks the Postgres and kernel sizing `setup_ubuntu.sh` computes: `PG_TIER=planet` and `small` still give the two documented blocks, a 64 vCPU / 512 GB host gets its own values, every size stays within its bounds on small and very large hosts, `min_wal_size` follows the `max_wal_size` in use, and huge pages are asked for only at 32 GB of `shared_buffers` or under `PG_HUGE_PAGES=on`.
 
 `flock` ships with Linux and not macOS, so on a host without it the first three put a stand-in on `PATH`; CI runs them against the real one.
 

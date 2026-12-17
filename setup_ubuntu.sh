@@ -206,66 +206,198 @@ if [[ "$PG_AUTH_HOST" != "scram-sha-256" && "$PG_AUTH_HOST" != "trust" ]]; then
     exit 1
 fi
 
-# Postgres sizing tier: the two hardware tiers docs/install/performance.md
-# documents. "planet" is 48 vCPU / 384 GB, "small" is 8 vCPU / 32 GB, and
-# "auto" (the default) picks planet on a host with 128 GB of RAM or more (a
-# MemTotal of at least 120 GiB, allowing for what the kernel and firmware
-# reserve), else small. The tier only fills in defaults: any PG_* variable
-# set explicitly wins. On a host with less RAM than its tier's, the memory
-# defaults shrink to fit it: shared_buffers to at most 30% of RAM and
-# effective_cache_size to 80%.
+# Postgres's own factory default (100) is too low once carto runs multiple
+# concurrent script groups (see abt carto --carto-concurrency), each able to
+# open up to ~16 additional dblink worker connections for the water/land-cover
+# dissolves -- raised here unconditionally since headroom is cheap and a
+# too-low ceiling fails hard ("FATAL: sorry, too many clients already") deep
+# into a run rather than at startup. Set before the sizing below, which
+# divides work_mem's share of RAM by it.
+PG_MAX_CONNECTIONS="${PG_MAX_CONNECTIONS:-400}"
+if [[ ! "$PG_MAX_CONNECTIONS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "PG_MAX_CONNECTIONS must be a positive number (got '${PG_MAX_CONNECTIONS}')." >&2
+    exit 1
+fi
+
+# Postgres sizing. "auto" (the default) sizes every setting below from this
+# host's own cores and RAM. "planet" and "small" size them for the two hosts
+# docs/install/performance.md documents instead, 48 vCPU / 384 GB and
+# 8 vCPU / 32 GB, whatever this host has. The tier only fills in defaults:
+# any PG_* variable set explicitly wins.
+#
+# There used to be only the two fixed blocks, picked by RAM alone. A 64-core /
+# 512 GB host got the 48 / 384 numbers, and a 16-core / 128 GB host got 44
+# worker processes (finding P5 in docs/project/code-review-2026-11.md).
 PG_TIER="${PG_TIER:-auto}"
 MEM_TOTAL_KB="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
-if [[ "$PG_TIER" == "auto" ]]; then
-    if [[ -z "$MEM_TOTAL_KB" ]]; then
-        echo "Warning: could not read MemTotal from /proc/meminfo; using PG_TIER=small." >&2
-        PG_TIER=small
-    elif (( MEM_TOTAL_KB >= 120 * 1024 * 1024 )); then
-        PG_TIER=planet
-    else
-        PG_TIER=small
-    fi
-fi
-# Prints a tier's memory default of <tier_gb> GB, or <max_pct>% of this
-# host's RAM if that's less.
-tier_memory_default() {
-    local tier_gb="$1" max_pct="$2" max_mb
-    if [[ -n "$MEM_TOTAL_KB" ]]; then
-        max_mb=$(( MEM_TOTAL_KB * max_pct / 100 / 1024 ))
-        if (( tier_gb * 1024 > max_mb )); then
-            echo "${max_mb}MB"
+HOST_NPROC="$(nproc 2>/dev/null || echo 1)"
+
+# Prints "<nproc> <mem_kb>", the host tier $1's defaults are sized for, given
+# this host's own cores ($2) and MemTotal in kB ($3, empty when it couldn't be
+# read). A fixed tier's RAM is capped to this host's: sized for more than
+# there is, shared_buffers wouldn't fit and Postgres wouldn't start.
+# tests/test_setup_sizing.py calls this and pg_sizing on their own.
+sizing_inputs() {
+    local tier="$1" host_nproc="$2" host_mem_kb="$3" nproc mem_kb
+    case "$tier" in
+        auto)
+            if [[ -z "$host_mem_kb" ]]; then
+                echo "8 $((32 * 1024 * 1024))"
+            else
+                echo "${host_nproc} ${host_mem_kb}"
+            fi
             return
-        fi
+            ;;
+        planet) nproc=48; mem_kb=$((384 * 1024 * 1024)) ;;
+        small) nproc=8; mem_kb=$((32 * 1024 * 1024)) ;;
+        *) return 1 ;;
+    esac
+    if [[ -n "$host_mem_kb" ]] && (( host_mem_kb < mem_kb )); then
+        mem_kb="$host_mem_kb"
     fi
-    echo "${tier_gb}GB"
+    echo "${nproc} ${mem_kb}"
 }
-case "$PG_TIER" in
-    planet)
-        PG_SHARED_BUFFERS="${PG_SHARED_BUFFERS:-$(tier_memory_default 96 30)}"
-        PG_EFFECTIVE_CACHE_SIZE="${PG_EFFECTIVE_CACHE_SIZE:-$(tier_memory_default 192 80)}"
-        PG_MAINTENANCE_WORK_MEM="${PG_MAINTENANCE_WORK_MEM:-8GB}"
-        PG_MAX_WORKER_PROCESSES="${PG_MAX_WORKER_PROCESSES:-44}"
-        PG_MAX_PARALLEL_WORKERS="${PG_MAX_PARALLEL_WORKERS:-40}"
-        PG_MAX_PARALLEL_WORKERS_PER_GATHER="${PG_MAX_PARALLEL_WORKERS_PER_GATHER:-8}"
-        PG_MAX_PARALLEL_MAINTENANCE_WORKERS="${PG_MAX_PARALLEL_MAINTENANCE_WORKERS:-8}"
-        PG_MAX_WAL_SIZE="${PG_MAX_WAL_SIZE:-64GB}"
-        ;;
-    small)
-        PG_SHARED_BUFFERS="${PG_SHARED_BUFFERS:-$(tier_memory_default 8 30)}"
-        PG_EFFECTIVE_CACHE_SIZE="${PG_EFFECTIVE_CACHE_SIZE:-$(tier_memory_default 24 80)}"
-        PG_MAINTENANCE_WORK_MEM="${PG_MAINTENANCE_WORK_MEM:-2GB}"
-        PG_MAX_WORKER_PROCESSES="${PG_MAX_WORKER_PROCESSES:-10}"
-        PG_MAX_PARALLEL_WORKERS="${PG_MAX_PARALLEL_WORKERS:-10}"
-        PG_MAX_PARALLEL_WORKERS_PER_GATHER="${PG_MAX_PARALLEL_WORKERS_PER_GATHER:-4}"
-        PG_MAX_PARALLEL_MAINTENANCE_WORKERS="${PG_MAX_PARALLEL_MAINTENANCE_WORKERS:-2}"
-        PG_MAX_WAL_SIZE="${PG_MAX_WAL_SIZE:-8GB}"
-        ;;
-    *)
-        echo "PG_TIER must be auto, planet or small (got '${PG_TIER}')." >&2
-        exit 1
-        ;;
-esac
+
+# Prints one NAME=value line per sizing default, for a host with $1 cores,
+# $2 kB of RAM and max_connections $3. The formulas give the two documented
+# blocks exactly when fed those hosts' nominal figures, so PG_TIER=planet and
+# PG_TIER=small still mean what they did.
+#
+# Memory:
+#   shared_buffers        a quarter of RAM, the PostgreSQL docs' starting
+#                         point, and at most 128 GB: nothing larger has been
+#                         run here, and what Postgres doesn't take is page
+#                         cache for imposm, tippecanoe and its own reads.
+#   effective_cache_size  half of RAM on a host of 128 GB or more (a MemTotal
+#                         of 120 GiB, allowing for what firmware and the
+#                         kernel keep), three quarters below that.
+#   maintenance_work_mem  RAM/48, 2 to 16 GB. A parallel index build splits
+#                         it between its workers.
+#   work_mem              a quarter of RAM spread over max_connections, 16 to
+#                         256 MB. It is per sort or hash, per backend, and
+#                         unset it is 4 MB: the joins in the carto scripts
+#                         that set none of their own spilled to disk
+#                         (finding P4).
+#   autovacuum_work_mem   1 GB. Unset, each autovacuum worker may take all of
+#                         maintenance_work_mem.
+#   max_wal_size          RAM/6, 8 to 128 GB. min_wal_size follows it: see
+#                         pg_min_wal_size.
+# Workers:
+#   max_worker_processes  cores - 4, max_parallel_workers cores - 8, neither
+#                         under 10: the rest are for the backends that lead
+#                         the parallel queries, and for the pipeline's tools.
+#   per gather            half the cores, 2 to 8. Past 8 a scan gains little
+#                         and carto runs several groups at once.
+#   maintenance           a quarter of the cores, 2 to 8.
+#   I/O workers           a quarter of the cores, 4 to 32 (Postgres's maximum).
+pg_sizing() {
+    local nproc="$1" mem_mb=$(( $2 / 1024 )) max_connections="$3"
+    local shared cache maintenance work wal entry value
+
+    shared=$(( mem_mb / 4 ))
+    shared=$(( shared > 128 * 1024 ? 128 * 1024 : shared ))
+    if (( mem_mb >= 120 * 1024 )); then
+        cache=$(( mem_mb / 2 ))
+    else
+        cache=$(( mem_mb * 3 / 4 ))
+    fi
+    maintenance=$(( mem_mb / 48 / 1024 ))
+    maintenance=$(( maintenance < 2 ? 2 : (maintenance > 16 ? 16 : maintenance) ))
+    work=$(( mem_mb / (4 * max_connections) ))
+    work=$(( work < 16 ? 16 : (work > 256 ? 256 : work) ))
+    wal=$(( mem_mb / 6 / 1024 ))
+    wal=$(( wal < 8 ? 8 : (wal > 128 ? 128 : wal) ))
+
+    # The two sizes that are a share of RAM are printed to the megabyte, as
+    # whole GB when they are that: a quarter of 503 GiB is not 125 GB.
+    for entry in "PG_SHARED_BUFFERS ${shared}" "PG_EFFECTIVE_CACHE_SIZE ${cache}"; do
+        value="${entry#* }"
+        if (( value % 1024 == 0 )); then
+            value="$(( value / 1024 ))GB"
+        else
+            value="${value}MB"
+        fi
+        echo "${entry%% *}=${value}"
+    done
+    echo "PG_MAINTENANCE_WORK_MEM=${maintenance}GB"
+    echo "PG_WORK_MEM=${work}MB"
+    echo "PG_AUTOVACUUM_WORK_MEM=1GB"
+    echo "PG_MAX_WORKER_PROCESSES=$(( nproc - 4 > 10 ? nproc - 4 : 10 ))"
+    echo "PG_MAX_PARALLEL_WORKERS=$(( nproc - 8 > 10 ? nproc - 8 : 10 ))"
+    echo "PG_MAX_PARALLEL_WORKERS_PER_GATHER=$(( nproc / 2 < 2 ? 2 : (nproc / 2 > 8 ? 8 : nproc / 2) ))"
+    echo "PG_MAX_PARALLEL_MAINTENANCE_WORKERS=$(( nproc / 4 < 2 ? 2 : (nproc / 4 > 8 ? 8 : nproc / 4) ))"
+    echo "PG_MAX_WAL_SIZE=${wal}GB"
+    echo "PG_IO_WORKERS=$(( nproc / 4 < 4 ? 4 : (nproc / 4 > 32 ? 32 : nproc / 4) ))"
+}
+
+# Prints the default min_wal_size for a max_wal_size of $1 (64GB, 32000MB, a
+# bare count of MB): a quarter of it, so recycled segments are there for the
+# next burst. Taken from the max_wal_size in use, not the default one: a
+# quarter of the default can be more than a PG_MAX_WAL_SIZE set below it.
+# Printed in MB when the quarter isn't a whole number of GB. Fails for
+# anything that isn't a size.
+pg_min_wal_size() {
+    local value="${1// /}" number unit
+    number="${value%%[!0-9]*}"
+    unit="${value#"$number"}"
+    [[ -n "$number" ]] || return 1
+    case "$unit" in
+        TB) echo "$(( number * 256 ))GB" ;;
+        GB)
+            if (( number >= 4 )); then
+                echo "$(( number / 4 ))GB"
+            else
+                echo "$(( number * 256 ))MB"
+            fi
+            ;;
+        MB|"") echo "$(( number / 4 ))MB" ;;
+        kB) echo "$(( number / 4 ))kB" ;;
+        *) return 1 ;;
+    esac
+}
+
+if ! SIZING_INPUTS="$(sizing_inputs "$PG_TIER" "$HOST_NPROC" "$MEM_TOTAL_KB")"; then
+    echo "PG_TIER must be auto, planet or small (got '${PG_TIER}')." >&2
+    exit 1
+fi
+if [[ "$PG_TIER" == "auto" && -z "$MEM_TOTAL_KB" ]]; then
+    echo "Warning: could not read MemTotal from /proc/meminfo; sizing Postgres as PG_TIER=small." >&2
+fi
+read -r SIZING_NPROC SIZING_MEM_KB <<<"$SIZING_INPUTS"
+PG_SIZING="$(pg_sizing "$SIZING_NPROC" "$SIZING_MEM_KB" "$PG_MAX_CONNECTIONS")"
+# Prints the sizing default named $1.
+sizing_default() {
+    sed -n "s/^$1=//p" <<<"$PG_SIZING"
+}
+PG_SHARED_BUFFERS="${PG_SHARED_BUFFERS:-$(sizing_default PG_SHARED_BUFFERS)}"
+PG_EFFECTIVE_CACHE_SIZE="${PG_EFFECTIVE_CACHE_SIZE:-$(sizing_default PG_EFFECTIVE_CACHE_SIZE)}"
+PG_MAINTENANCE_WORK_MEM="${PG_MAINTENANCE_WORK_MEM:-$(sizing_default PG_MAINTENANCE_WORK_MEM)}"
+PG_WORK_MEM="${PG_WORK_MEM:-$(sizing_default PG_WORK_MEM)}"
+PG_AUTOVACUUM_WORK_MEM="${PG_AUTOVACUUM_WORK_MEM:-$(sizing_default PG_AUTOVACUUM_WORK_MEM)}"
+PG_MAX_WORKER_PROCESSES="${PG_MAX_WORKER_PROCESSES:-$(sizing_default PG_MAX_WORKER_PROCESSES)}"
+PG_MAX_PARALLEL_WORKERS="${PG_MAX_PARALLEL_WORKERS:-$(sizing_default PG_MAX_PARALLEL_WORKERS)}"
+PG_MAX_PARALLEL_WORKERS_PER_GATHER="${PG_MAX_PARALLEL_WORKERS_PER_GATHER:-$(sizing_default PG_MAX_PARALLEL_WORKERS_PER_GATHER)}"
+PG_MAX_PARALLEL_MAINTENANCE_WORKERS="${PG_MAX_PARALLEL_MAINTENANCE_WORKERS:-$(sizing_default PG_MAX_PARALLEL_MAINTENANCE_WORKERS)}"
+PG_MAX_WAL_SIZE="${PG_MAX_WAL_SIZE:-$(sizing_default PG_MAX_WAL_SIZE)}"
+if [[ -z "${PG_MIN_WAL_SIZE:-}" ]] && ! PG_MIN_WAL_SIZE="$(pg_min_wal_size "$PG_MAX_WAL_SIZE")"; then
+    echo "PG_MAX_WAL_SIZE='${PG_MAX_WAL_SIZE}' isn't a size Postgres understands (e.g. 64GB, 32000MB)." >&2
+    exit 1
+fi
 PG_MAX_FILES_PER_PROCESS="${PG_MAX_FILES_PER_PROCESS:-4096}"
+
+# Huge pages for shared_buffers. Mapped in 4 kB pages, 128 GB is 33 million
+# page-table entries, and every backend that touches the buffers builds its
+# own copy of them; in 2 MB pages it is 65 thousand. "try" (the default)
+# reserves them when shared_buffers is 32 GB or more and lets Postgres start
+# without them if the kernel couldn't find the memory, which on a host that
+# has been up a while can take a reboot. "on" reserves them at any size and
+# makes Postgres refuse to start without them. "off" reserves none.
+# Section 5 reads the exact count from Postgres and writes vm.nr_hugepages.
+PG_HUGE_PAGES="${PG_HUGE_PAGES:-try}"
+if [[ "$PG_HUGE_PAGES" != "try" && "$PG_HUGE_PAGES" != "on" && "$PG_HUGE_PAGES" != "off" ]]; then
+    echo "PG_HUGE_PAGES must be try, on or off (got '${PG_HUGE_PAGES}')." >&2
+    exit 1
+fi
 
 # Bulk-load settings, the same on both tiers. Every pipeline stage writes
 # far more WAL than Postgres's defaults are sized for (max_wal_size 1GB,
@@ -291,14 +423,6 @@ if [[ "$PG_BULK_LOAD" != "true" && "$PG_BULK_LOAD" != "false" ]]; then
     exit 1
 fi
 
-# Postgres's own factory default (100) is too low once carto runs multiple
-# concurrent script groups (see abt carto --carto-concurrency), each able to
-# open up to ~16 additional dblink worker connections for the water/land-cover
-# dissolves -- raised here unconditionally since headroom is cheap and a
-# too-low ceiling fails hard ("FATAL: sorry, too many clients already") deep
-# into a run rather than at startup.
-PG_MAX_CONNECTIONS="${PG_MAX_CONNECTIONS:-400}"
-
 # Set to "false" to skip the /etc/sysctl.d, /etc/security/limits.d, and
 # systemd LimitNOFILE tuning below entirely.
 KERNEL_TUNE="${KERNEL_TUNE:-true}"
@@ -323,10 +447,25 @@ VM_OVERCOMMIT_RATIO="${VM_OVERCOMMIT_RATIO:-80}"
 VM_DIRTY_BACKGROUND_RATIO="${VM_DIRTY_BACKGROUND_RATIO:-3}"
 VM_DIRTY_RATIO="${VM_DIRTY_RATIO:-10}"
 
+# vm.min_free_kbytes: the memory the kernel keeps free for allocations that
+# can't wait. Its own default grows with the square root of RAM, about 90 MB
+# at 512 GB, which an NVMe array filling the page cache at several GB/s runs
+# through before reclaim catches up; allocations then stall in direct
+# reclaim. Unset, section 2b uses RAM/256, at most 2 GB, and never less than
+# the kernel already has.
+VM_MIN_FREE_KBYTES="${VM_MIN_FREE_KBYTES:-}"
+
+# vm.watermark_scale_factor: how far apart the kernel's free-memory
+# watermarks sit, in ten-thousandths of RAM (default 10, 0.1%). At 50 kswapd
+# wakes with 0.5% of RAM still free and reclaims in the background, instead
+# of the processes doing the I/O reclaiming for themselves.
+VM_WATERMARK_SCALE_FACTOR="${VM_WATERMARK_SCALE_FACTOR:-50}"
+
 # System-wide ceilings: fs.file-max bounds total open file descriptors
-# across all processes, fs.aio-max-nr bounds in-flight async I/O requests
-# (relevant to PostgreSQL 18's io_uring support). Both need to comfortably
-# exceed the per-process NOFILE_LIMIT below.
+# across all processes. fs.aio-max-nr bounds the events the kernel's native
+# AIO (io_setup, libaio) may have reserved at once; io_uring, which
+# PostgreSQL 18's io_method=io_uring uses, is not counted against it. Both
+# need to comfortably exceed the per-process NOFILE_LIMIT below.
 FS_FILE_MAX="${FS_FILE_MAX:-2097152}"
 FS_AIO_MAX_NR="${FS_AIO_MAX_NR:-1048576}"
 
@@ -518,19 +657,28 @@ pg_service_ensure_running() {
     fi
 }
 
-pg_service_restart() {
-    pg_service_stop
-    # Always (re)start via systemctl, even if pg_service_stop's fallback is
-    # what actually stopped it, so a previously out-of-band postmaster gets
-    # adopted back under systemd from this point on.
-    sudo systemctl start "$PG_SERVICE_NAME"
-}
-
 # Everything below, down to section 1, reads its arguments or stdin and
 # prints its answer: no sudo, no network, nothing written. That is what lets
 # tests/test_setup_*.py lift each function out with sed and call it with a
 # made-up host. To stay liftable a function must not hold a line that is
 # only "}" before its last.
+
+# Prints vm.min_free_kbytes for a host with $1 kB of RAM: RAM/256, at most
+# 2 GB. See VM_MIN_FREE_KBYTES.
+vm_min_free_kbytes() {
+    local kb=$(( $1 / 256 ))
+    echo $(( kb > 2097152 ? 2097152 : kb ))
+}
+
+# Succeeds when huge pages should be reserved, for PG_HUGE_PAGES=$1 and a
+# shared_buffers of $2 kB. See PG_HUGE_PAGES.
+huge_pages_wanted() {
+    case "$1" in
+        on) return 0 ;;
+        try) (( $2 >= 32 * 1024 * 1024 )) ;;
+        *) return 1 ;;
+    esac
+}
 
 # Prints the page cache, in KiB, that the SQLite built for tippecanoe gets
 # on a host with $1 kB of RAM: RAM/512, within 128 MiB and 1 GiB. The cache
@@ -875,6 +1023,21 @@ if [[ "$KERNEL_TUNE" == "true" ]]; then
     # prior existence first, same idempotency approach as the ALTER SYSTEM
     # SET tuning below: safe to re-run, always reflects current settings.
     SYSCTL_CONF="/etc/sysctl.d/99-abt-postgres.conf"
+
+    # RAM/256 unless set, and never below what the kernel already has (its
+    # own default, or a larger value from another sysctl.d file).
+    if [[ -z "$VM_MIN_FREE_KBYTES" && -n "$MEM_TOTAL_KB" ]]; then
+        VM_MIN_FREE_KBYTES="$(vm_min_free_kbytes "$MEM_TOTAL_KB")"
+        CURRENT_MIN_FREE_KBYTES="$(cat /proc/sys/vm/min_free_kbytes 2>/dev/null || echo 0)"
+        if (( CURRENT_MIN_FREE_KBYTES > VM_MIN_FREE_KBYTES )); then
+            VM_MIN_FREE_KBYTES="$CURRENT_MIN_FREE_KBYTES"
+        fi
+    fi
+    MIN_FREE_LINE="# vm.min_free_kbytes: MemTotal could not be read, left at the kernel's default"
+    if [[ -n "$VM_MIN_FREE_KBYTES" ]]; then
+        MIN_FREE_LINE="vm.min_free_kbytes = ${VM_MIN_FREE_KBYTES}"
+    fi
+
     sudo tee "$SYSCTL_CONF" >/dev/null <<EOF
 # Managed by setup_ubuntu.sh -- tuning for PostgreSQL + high I/O ETL
 # workloads. Re-running the script regenerates this file from the current
@@ -888,9 +1051,27 @@ vm.overcommit_ratio = ${VM_OVERCOMMIT_RATIO}
 vm.dirty_background_ratio = ${VM_DIRTY_BACKGROUND_RATIO}
 vm.dirty_ratio = ${VM_DIRTY_RATIO}
 
+# Keep a reserve of free memory, and start background reclaim early, so a
+# burst of page-cache writes doesn't stall allocations in direct reclaim.
+${MIN_FREE_LINE}
+vm.watermark_scale_factor = ${VM_WATERMARK_SCALE_FACTOR}
+
 # NUMA: don't let per-zone reclaim throttle allocations just because the
 # local zone looks full of reclaimable cache.
 vm.zone_reclaim_mode = 0
+
+# NUMA: no automatic page migration. It unmaps pages to see who touches
+# them, and under a shared_buffers every backend touches that costs more
+# than it finds. No effect on a single-node host. The "-" lets sysctl carry
+# on when a kernel has no such key.
+-kernel.numa_balancing = 0
+
+# Don't group tasks by session for scheduling (autogroup, a desktop
+# feature). Each Postgres backend is its own session, while a whole pipeline
+# stage (dozens of ogr2ogr, tippecanoe and imposm processes) shares its
+# shell's, and is weighed as one task against each backend. It only applies
+# to tasks outside a cpu cgroup, so this costs nothing where it doesn't.
+-kernel.sched_autogroup_enabled = 0
 
 fs.file-max = ${FS_FILE_MAX}
 fs.aio-max-nr = ${FS_AIO_MAX_NR}
@@ -1318,8 +1499,13 @@ ALTER SYSTEM RESET synchronous_commit;"
 
     sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 -q <<SQL
 ALTER SYSTEM SET shared_buffers = '${PG_SHARED_BUFFERS}';
+ALTER SYSTEM SET huge_pages = '${PG_HUGE_PAGES}';
 ALTER SYSTEM SET effective_cache_size = '${PG_EFFECTIVE_CACHE_SIZE}';
 ALTER SYSTEM SET maintenance_work_mem = '${PG_MAINTENANCE_WORK_MEM}';
+-- Unset, work_mem is 4MB and each autovacuum worker may take all of
+-- maintenance_work_mem.
+ALTER SYSTEM SET work_mem = '${PG_WORK_MEM}';
+ALTER SYSTEM SET autovacuum_work_mem = '${PG_AUTOVACUUM_WORK_MEM}';
 ALTER SYSTEM SET max_worker_processes = ${PG_MAX_WORKER_PROCESSES};
 ALTER SYSTEM SET max_parallel_workers = ${PG_MAX_PARALLEL_WORKERS};
 ALTER SYSTEM SET max_parallel_workers_per_gather = ${PG_MAX_PARALLEL_WORKERS_PER_GATHER};
@@ -1331,6 +1517,7 @@ ALTER SYSTEM SET random_page_cost = 1.1;
 ALTER SYSTEM SET max_files_per_process = ${PG_MAX_FILES_PER_PROCESS};
 -- Bulk loading: fewer, larger checkpoints and compressed full-page writes.
 ALTER SYSTEM SET max_wal_size = '${PG_MAX_WAL_SIZE}';
+ALTER SYSTEM SET min_wal_size = '${PG_MIN_WAL_SIZE}';
 ALTER SYSTEM SET checkpoint_timeout = '${PG_CHECKPOINT_TIMEOUT}';
 ALTER SYSTEM SET wal_compression = '${PG_WAL_COMPRESSION}';
 ALTER SYSTEM SET wal_buffers = '${PG_WAL_BUFFERS}';
@@ -1343,7 +1530,74 @@ ${BULK_LOAD_SQL}
 SQL
 
     stage "Restarting PostgreSQL to apply tuning"
-    pg_service_restart
+    pg_service_stop
+
+    # Huge pages are reserved between the stop and the start. Postgres works
+    # out its whole shared memory segment (shared_buffers plus its own
+    # bookkeeping) from the settings just written, and prints it in huge
+    # pages, but only while it is not running. The count goes in a
+    # sysctl.d file of its own: section 2b rewrites its file before
+    # Postgres is even installed, when there is no count to write.
+    HUGE_PAGES_CONF="/etc/sysctl.d/99-abt-hugepages.conf"
+    HUGE_PAGES_PENDING=false
+    if ! huge_pages_wanted "$PG_HUGE_PAGES" "$SHARED_BUFFERS_KB"; then
+        # A reservation this script made earlier, for a larger shared_buffers
+        # or before PG_HUGE_PAGES=off, would pin that RAM for nothing.
+        if [[ -f "$HUGE_PAGES_CONF" ]]; then
+            sudo rm -f "$HUGE_PAGES_CONF"
+            sudo sysctl -w vm.nr_hugepages=0 >/dev/null || true
+            echo "Released the huge pages reserved by an earlier run (PG_HUGE_PAGES=${PG_HUGE_PAGES}, shared_buffers=${PG_SHARED_BUFFERS})"
+        fi
+    elif [[ "$KERNEL_TUNE" != "true" ]]; then
+        echo "KERNEL_TUNE=false: not reserving huge pages. Postgres uses them if vm.nr_hugepages already covers"
+        echo "\$(postgres -D ${PG_DATA_DIR} -C shared_memory_size_in_huge_pages)."
+    else
+        HUGE_PAGES_NEEDED="$(sudo -u postgres env "PATH=${PG_BIN_DIR}:/usr/bin:/bin" \
+            postgres -D "$PG_DATA_DIR" -C shared_memory_size_in_huge_pages 2>/dev/null || true)"
+        if [[ ! "$HUGE_PAGES_NEEDED" =~ ^[0-9]+$ ]] || (( HUGE_PAGES_NEEDED == 0 )); then
+            echo "Warning: Postgres did not report a huge page count (got '${HUGE_PAGES_NEEDED}'); none are reserved." >&2
+        else
+            sudo tee "$HUGE_PAGES_CONF" >/dev/null <<EOF
+# Managed by setup_ubuntu.sh -- huge pages for PostgreSQL's shared memory
+# (shared_buffers = ${PG_SHARED_BUFFERS}), the count Postgres itself reports
+# with: postgres -D ${PG_DATA_DIR} -C shared_memory_size_in_huge_pages
+vm.nr_hugepages = ${HUGE_PAGES_NEEDED}
+EOF
+            sudo sysctl -w "vm.nr_hugepages=${HUGE_PAGES_NEEDED}" >/dev/null || true
+            HUGE_PAGES_RESERVED="$(cat /proc/sys/vm/nr_hugepages 2>/dev/null || echo 0)"
+            if (( HUGE_PAGES_RESERVED < HUGE_PAGES_NEEDED )); then
+                # Each huge page is 2 MB of contiguous memory, which a host
+                # that has been up a while may not have until it compacts.
+                echo "The kernel reserved ${HUGE_PAGES_RESERVED} of ${HUGE_PAGES_NEEDED} huge pages; compacting memory and asking again"
+                echo 1 | sudo tee /proc/sys/vm/compact_memory >/dev/null 2>&1 || true
+                sudo sysctl -w "vm.nr_hugepages=${HUGE_PAGES_NEEDED}" >/dev/null || true
+                HUGE_PAGES_RESERVED="$(cat /proc/sys/vm/nr_hugepages 2>/dev/null || echo 0)"
+            fi
+            if (( HUGE_PAGES_RESERVED >= HUGE_PAGES_NEEDED )); then
+                echo "Reserved ${HUGE_PAGES_RESERVED} huge pages for shared_buffers=${PG_SHARED_BUFFERS} (${HUGE_PAGES_CONF})"
+            elif [[ "$PG_HUGE_PAGES" == "on" ]]; then
+                echo "The kernel could reserve only ${HUGE_PAGES_RESERVED} of the ${HUGE_PAGES_NEEDED} huge pages shared_buffers=${PG_SHARED_BUFFERS} needs, and" >&2
+                echo "with PG_HUGE_PAGES=on Postgres won't start without them. ${HUGE_PAGES_CONF} asks for them at" >&2
+                echo "boot, when memory is not yet fragmented: reboot, then rerun this script. Postgres is stopped." >&2
+                exit 1
+            else
+                # A partial reservation is the worst outcome: Postgres can't
+                # use it, falls back to ordinary pages, and the reserved RAM
+                # is lost to everything else as well. Give it back; the
+                # sysctl.d file asks again at boot.
+                sudo sysctl -w vm.nr_hugepages=0 >/dev/null || true
+                HUGE_PAGES_PENDING=true
+                echo "Warning: the kernel could reserve only ${HUGE_PAGES_RESERVED} of ${HUGE_PAGES_NEEDED} huge pages, so none are held and" >&2
+                echo "Postgres starts on ordinary pages. ${HUGE_PAGES_CONF} reserves them at the next boot: reboot" >&2
+                echo "before a planet build." >&2
+            fi
+        fi
+    fi
+
+    # Started through systemctl even when pg_service_stop's fallback is what
+    # stopped it, so a postmaster that was started by hand ends up under
+    # systemd again.
+    sudo systemctl start "$PG_SERVICE_NAME"
 else
     stage "Skipping PostgreSQL role/database/tuning configuration (CONFIGURE_POSTGRES=false)"
 fi
@@ -1969,10 +2223,16 @@ if [[ -n "${PG_DATA_DIR:-}" ]]; then
 fi
 if [[ "$KERNEL_TUNE" == "true" ]]; then
     echo "swappiness:  $(cat /proc/sys/vm/swappiness 2>&1 || echo 'not available')"
+    echo "min_free:    $(cat /proc/sys/vm/min_free_kbytes 2>&1 || echo 'not available') kB"
+    echo "huge pages:  $(cat /proc/sys/vm/nr_hugepages 2>&1 || echo 'not available') reserved"
     echo "nofile(pg):  $(systemctl show -p LimitNOFILE --value "$PG_SERVICE_NAME" 2>/dev/null || echo 'not available')"
 fi
 if [[ "$CONFIGURE_POSTGRES" == "true" ]]; then
     echo "postgis:     $(PGPASSWORD="$PG_PASSWORD" psql -h 127.0.0.1 -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -tAc 'SELECT postgis_version();' 2>&1 || echo 'connection failed')"
+    # What the server is running with after the restart, not what was asked
+    # for. huge_pages_status (PostgreSQL 17 and later) says whether the
+    # reservation above was actually used.
+    echo "pg tuning:   $(PGPASSWORD="$PG_PASSWORD" psql -h 127.0.0.1 -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -tAc "SELECT string_agg(name || '=' || current_setting(name), ', ' ORDER BY name) FROM pg_settings WHERE name IN ('shared_buffers', 'work_mem', 'max_worker_processes', 'huge_pages_status', 'io_method', 'io_workers', 'io_max_workers', 'io_combine_limit')" 2>&1 || echo 'connection failed')"
 fi
 echo "ogr2ogr:     $(run_in_env ogr2ogr --version 2>&1 || echo 'not available')"
 echo "aria2c:      $(aria2c --version 2>&1 | head -n1 || echo 'not available')"
@@ -2014,7 +2274,8 @@ cat <<SUMMARY
 
 Full log saved to: ${LOG_FILE}
 
-Postgres tuned for PG_TIER=${PG_TIER} (shared_buffers ${PG_SHARED_BUFFERS}), PG_BULK_LOAD=${PG_BULK_LOAD}.
+Postgres tuned for PG_TIER=${PG_TIER}: sized for ${SIZING_NPROC} cores and $((SIZING_MEM_KB / 1024 / 1024)) GiB of RAM
+(shared_buffers ${PG_SHARED_BUFFERS}, work_mem ${PG_WORK_MEM}, huge_pages ${PG_HUGE_PAGES}), PG_BULK_LOAD=${PG_BULK_LOAD}.
 ${REBOOT_NOTE}
 
 Next steps (see docs/walkthroughs/planet.md for the full planet walkthrough):
