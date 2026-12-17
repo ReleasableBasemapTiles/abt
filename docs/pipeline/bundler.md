@@ -15,7 +15,7 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
 |---|---|---|---|
 | `-w`, `--working-dir` | yes | — | Root directory; reads `mbtiles/*` from here, writes to `bundled/`. |
 | `-s`, `--schema-dir` | yes | — | Schema/config directory; reads `tile-metadata/metadata.py` from here (required — see below). |
-| `-p`, `--pg-config` | no | `env` | PostgreSQL connection — `env` or `<host>,<port>,<user>,<password>,<dbname>`. `bundler` reads the setting but never queries the database: see [Configuration](../install/configuration.md#postgresql-connection). |
+| `-p`, `--pg-config` | no | `env` | PostgreSQL connection — `env` or `<host>,<port>,<user>,<password>,<dbname>`. `bundler` runs no query of its own, but it reads the setting the way `export` does, and an explicit string is still test-connected: see [Configuration](../install/configuration.md#postgresql-connection). |
 | `-q`, `--additional-mbtiles` | no | none | Path to an externally-produced mbtiles file to fold into the bundle (e.g. contours, or [Overture buildings](overture.md)). Repeatable for more than one. |
 | `-o`, `--output-name` | no | `joined.mbtiles` | Overrides the output filename; used exactly as given. |
 | `-z`, `--max-zoom` | no | none (no cap) | Caps the bundle at a given zoom level by pre-trimming every input with SQLite before `tile-join` runs — e.g. for a smaller "RBT Small" package. |
