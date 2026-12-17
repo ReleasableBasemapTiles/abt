@@ -7,9 +7,9 @@
 # `abt-tools` CLI Reference
 
 `abt-tools.py` is the single CLI for the ABT pipeline -- every stage
-(download, import, carto, export, bundler, vundler) plus one debug command
-dispatches through it. This page is generated from the CLI's own help text
-at docs build time, so it is always in sync with the code.
+(download, import, carto, export, bundler, vundler, pmtiles, publish) plus one
+debug command dispatches through it. This page is generated from the CLI's own
+help text at docs build time, so it is always in sync with the code.
 
 !!! tip "Run it from abtv2-tools/"
     Every example in this documentation invokes it as
@@ -42,6 +42,8 @@ $ abt-tools [OPTIONS] COMMAND [ARGS]...
 * `export`: Export each export.* layer to FlatGeobuf,...
 * `bundler`: Join the per-layer MBTiles into one bundle...
 * `vundler`: Convert a bundled MBTiles file into Esri...
+* `pmtiles`: Convert a bundled MBTiles file into a...
+* `publish`: Publish a finished build to the release...
 * `debug_aux_import`: Debug: import one auxiliary source into...
 
 ## `abt-tools download`
@@ -185,6 +187,54 @@ $ abt-tools vundler [OPTIONS]
 * `-o, --output-dir <path>`: Output package directory. Defaults to &lt;working-dir&gt;/bundled/vundled/p12.
 * `-z, --max-zoom <int>`: Highest zoom level to produce. export caps each layer&#x27;s own maximum zoom (from its export/*.json) at this level; vundler converts every level up to it.  [default: 13]
 * `-n, --num-workers <int>`: Number of parallel workers: aux downloads (download), aux imports (import), layers (export) or conversion threads (vundler). Defaults to a value scaled to this host&#x27;s CPU count (minimum 4); pass explicitly to override.  [default: 48]
+* `--help`: Show this message and exit.
+
+## `abt-tools pmtiles`
+
+Convert a bundled MBTiles file into a PMTiles archive with the pmtiles CLI.
+
+Writes &lt;working-dir&gt;/bundled/joined.pmtiles (or --output-path), running
+pmtiles convert with --tmpdir set to the directory the archive is written
+to. That directory needs about twice the archive&#x27;s size free.
+
+**Usage**:
+
+```console
+$ abt-tools pmtiles [OPTIONS]
+```
+
+**Options**:
+
+* `-w, --working-dir <path>`: Specifies the path to the directory for downloading, extracting, and building datasets. If the directory does not exist, it will be created automatically.  [required]
+* `-i, --input-path <path>`: Path to the source .mbtiles file. Defaults to &lt;working-dir&gt;/bundled/joined.mbtiles.
+* `-o, --output-path <path>`: Path of the PMTiles archive to write. Its directory is also pmtiles&#x27; --tmpdir. Defaults to the input&#x27;s name with a .pmtiles extension, in &lt;working-dir&gt;/bundled.
+* `--help`: Show this message and exit.
+
+## `abt-tools publish`
+
+Publish a finished build to the release layout in S3. A dry run unless --execute is given.
+
+Moves the release in latest/ to releases/&lt;its version&gt;/, uploads the
+three projections&#x27; bundles (and the 3857 and 4087 PMTiles archives) to
+latest/, and writes latest/manifest.json last. TERRAIN files are carried
+forward, not uploaded. The bucket is Requester Pays.
+
+**Usage**:
+
+```console
+$ abt-tools publish [OPTIONS]
+```
+
+**Options**:
+
+* `-w, --working-dir <path>`: The 3857 build&#x27;s working directory. The other projections are read from &lt;working-dir&gt;-3395 and &lt;working-dir&gt;-4087, as init.sh names them.  [required]
+* `--destination <str>`: Where the release layout (latest/ and releases/) is rooted, as s3://bucket or s3://bucket/prefix.  [env var: ABT_S3_BUCKET_PREFIX; default: s3://releasable-basemap-tiles]
+* `--styles-version <str>`: Semver version of the styles this release goes with, recorded in the manifest. Required with --execute and --preflight.  [env var: ABT_STYLES_VERSION]
+* `--schema-version <str>`: Semver version of the schema the release was built from, recorded in the manifest. Defaults to this checkout&#x27;s git tag (git describe --tags).  [env var: ABT_SCHEMA_VERSION]
+* `--data-version <str>`: The release&#x27;s data version, as YYYY-MM-DD.N. Defaults to the version the bundles carry, which must match it when given. With --preflight, before any bundle exists, it defaults to today&#x27;s UTC date with .0.  [env var: ABT_DATA_VERSION]
+* `--sha256`: Record a SHA-256 in the manifest for each file uploaded. Reads every file once more before anything is written.
+* `--preflight`: Only check that the bucket can be reached and can take this data version, without reading the build. For running before a long build.
+* `--execute`: Publish for real. Without it the command prints what it would do and writes nothing.
 * `--help`: Show this message and exit.
 
 ## `abt-tools debug_aux_import`
