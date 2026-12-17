@@ -43,9 +43,19 @@ if [[ -s "$OUTDIR/RELEASE" ]]; then
 fi
 echo "$RELEASE" > "$OUTDIR/RELEASE"
 
-aws s3 sync --no-sign-request \
+# aws s3 sync makes 10 requests at once unless told otherwise, on any host:
+# $JOBS sized only the sharding below, so the download ran at the CLI's
+# default while the cores it was about to use sat idle. A throwaway config
+# file raises that for this one command without touching the operator's own
+# ~/.aws/config (same block as land_cover_extract.sh).
+SYNC_CONFIG="$(mktemp "${TMPDIR:-/tmp}/abt-overture-aws.XXXXXX")"
+trap 'rm -f "$SYNC_CONFIG"' EXIT
+printf '[default]\ns3 =\n  max_concurrent_requests = %s\n  multipart_chunksize = 64MB\n' "$JOBS" > "$SYNC_CONFIG"
+
+AWS_CONFIG_FILE="$SYNC_CONFIG" aws s3 sync --no-sign-request \
   s3://overturemaps-us-west-2/release/$RELEASE/theme=buildings/type=building/ \
   "$OUTDIR/overture-buildings/"
+rm -f "$SYNC_CONFIG"
 
 # One shard.sh pass per requested projection. "3857" means shard.sh's own
 # identity path (no reprojection, TARGET_SRS left at its 4326 default) into
