@@ -459,6 +459,23 @@ fn the_default_build_compresses_with_zlib_rs() {
 }
 
 #[test]
+fn join_warns_exactly_when_its_sqlite_has_the_shared_page_cache() {
+    // Which of the two this binary is depends on where cargo was run: it
+    // reads .cargo/config.toml from the working directory, not from the
+    // manifest's. Either way the warning and the report have to agree.
+    let dir = scratch_dir("sqlite_build");
+    let (a, b) = two_layers(&dir);
+
+    let output = join(&dir.join("out.mbtiles"), &[&a, &b], &[]);
+
+    assert_ok(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let shared = report["sqlite_shared_page_cache"].as_bool().expect("the report says how SQLite was built");
+    let warned = String::from_utf8_lossy(&output.stderr).contains("shared page cache");
+    assert_eq!(warned, shared);
+}
+
+#[test]
 fn version_flag_names_the_binary() {
     let output = Command::new(binary()).arg("--version").output().unwrap();
 

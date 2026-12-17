@@ -173,6 +173,31 @@ fn open_readonly(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// SQLite's compile-time options as `PRAGMA compile_options` gives them,
+/// without the SQLITE_ prefix.
+fn sqlite_compile_options() -> Result<Vec<String>> {
+    let conn = Connection::open_in_memory()?;
+    let mut stmt = conn.prepare("PRAGMA compile_options")?;
+    let options = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(options)
+}
+
+/// What to tell the user when this binary's SQLite was built with
+/// SQLITE_ENABLE_MEMORY_MANAGEMENT, as rusqlite's bundled build is unless
+/// LIBSQLITE3_FLAGS says otherwise. The option makes every connection in
+/// the process share one page cache behind one mutex, and `join` holds a
+/// connection per input on every thread. This crate's .cargo/config.toml
+/// undefines it, but cargo reads that file from the directory it is run in
+/// and its parents, not from the manifest's: `cargo build --manifest-path`
+/// from the repository root builds without it and says nothing.
+fn shared_page_cache_warning(compile_options: &[String]) -> Option<&'static str> {
+    compile_options.iter().any(|o| o == "ENABLE_MEMORY_MANAGEMENT").then_some(
+        "warning: this abt-tilejoin was built with SQLite's shared page cache (SQLITE_ENABLE_MEMORY_MANAGEMENT), \
+         so its threads wait on one lock: 25.1 s against 6.8 s at 16 threads on the test set. \
+         Run cargo build in the crate's own directory, where .cargo/config.toml turns that off.",
+    )
+}
+
 fn has_table(conn: &Connection, name: &str) -> Result<bool> {
     let n: i64 = conn.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?1",
@@ -459,6 +484,10 @@ fn join(args: &JoinArgs) -> Result<()> {
     if args.inputs.len() > 128 {
         bail!("which inputs hold a tile is tracked in a u128: at most 128 inputs");
     }
+    let shared_page_cache = shared_page_cache_warning(&sqlite_compile_options()?);
+    if let Some(warning) = shared_page_cache {
+        eprintln!("{warning}");
+    }
     if !args.no_check {
         check_declared_layers(&args.inputs)?;
     }
@@ -635,6 +664,7 @@ fn join(args: &JoinArgs) -> Result<()> {
         "threads": threads, "passthrough": args.passthrough, "level": args.level,
         "codec": format!("{:?}", args.codec), "flate2_backend": flate2_backend(), "mode": format!("{:?}", args.mode),
         "locking": format!("{:?}", args.locking), "mmap_mb": args.mmap_mb, "chunk": args.chunk, "reader_cache_kb": args.reader_cache_kb,
+        "sqlite_shared_page_cache": shared_page_cache.is_some(),
         "inputs": args.inputs.len(), "input_tiles_total": input_tiles.iter().sum::<usize>(),
         "tiles_out": work.len(), "tiles_passthrough": g(&stats.tiles_passthrough), "tiles_merged": g(&stats.tiles_merged),
         "blobs_read": g(&stats.blobs_read), "bytes_in_gz": g(&stats.bytes_in), "bytes_raw_merged": g(&stats.bytes_raw),
@@ -836,6 +866,19 @@ mod tests {
         assert!(varint(&[0x80], &mut 0).is_err());
         assert!(varint(&[], &mut 0).is_err());
         assert!(varint(&[0x80; 11], &mut 0).is_err());
+    }
+
+    #[test]
+    fn the_shared_page_cache_warning_is_for_a_build_with_memory_management_only() {
+        let options = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        // What rusqlite's bundled SQLite reports when built with its own flags.
+        let stock = options(&["ENABLE_MEMORY_MANAGEMENT", "THREADSAFE=1"]);
+        // What it reports under this crate's .cargo/config.toml.
+        let tuned = options(&["DEFAULT_MEMSTATUS=0", "THREADSAFE=1"]);
+
+        let warning = shared_page_cache_warning(&stock).expect("a stock build must be warned about");
+        assert!(warning.contains(".cargo/config.toml"), "{warning}");
+        assert_eq!(shared_page_cache_warning(&tuned), None);
     }
 
     #[test]
