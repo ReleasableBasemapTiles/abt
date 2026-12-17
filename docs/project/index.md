@@ -16,6 +16,7 @@ Each review page records what was found on its date, so parts of the older ones 
 
 | Review | Scope |
 |---|---|
+| [December 2026](code-review-2026-12.md) | Performance of the Python, SQL and shell; documentation accuracy and navigation |
 | [November 2026](code-review-2026-11.md) | The whole monorepo: onboarding, reliability and build speed |
 | [September 2026](code-review-2026-09.md) | The whole monorepo: bugs, onboarding and build speed |
 | [First review](code-review-findings.md) | `abtv2-tools` and `vundler-rs`: findings R1 to R10 |

@@ -196,6 +196,7 @@ nav:
     - Security: project/security.md
     - Known Issues: project/known-issues.md
     - Code reviews:
+      - December 2026: project/code-review-2026-12.md
       - November 2026: project/code-review-2026-11.md
       - September 2026: project/code-review-2026-09.md
       - First review (findings R1-R10): project/code-review-findings.md
