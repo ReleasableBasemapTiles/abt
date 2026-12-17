@@ -195,6 +195,7 @@ nav:
     - Upstream Mirrors: project/mirrors.md
     - Security: project/security.md
     - Known Issues: project/known-issues.md
+    - Rust Assessment: project/rust-assessment.md
     - Code reviews:
       - December 2026: project/code-review-2026-12.md
       - November 2026: project/code-review-2026-11.md

@@ -9,6 +9,7 @@ How the project is run: contributing, tests and CI, the mirror repositories, and
 | [Upstream Mirrors](mirrors.md) | How `abtv2-tools/` and `rbt-schema/` are published as standalone repositories, and what to do when one diverges |
 | [Security](security.md) | How to report a security issue |
 | [Known Issues](known-issues.md) | Every open finding from the code reviews, with its status. Kept current |
+| [Rust Assessment](rust-assessment.md) | Whether to rewrite the Python in Rust, and where Rust would help |
 
 ## Code reviews
 
