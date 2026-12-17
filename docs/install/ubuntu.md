@@ -225,15 +225,15 @@ abt-vundler --version
 
 ## 8. AWS CLI and duckdb (optional)
 
-Only [`init.sh`](../walkthroughs/init-sh.md)` --overture` needs these. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb_cli-linux-arm64.zip`:
+Only [`init.sh`](../walkthroughs/init-sh.md)` --overture` needs these. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb-cli-linux-arm64.tar.gz`. duckdb 2.0 renamed its archive; a 1.x release has `duckdb_cli-linux-<arch>.zip` instead:
 
 ```bash
 cd /tmp
 curl -sSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o awscliv2.zip
 unzip -q awscliv2.zip && sudo ./aws/install
 aws --version
-curl -sSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-amd64.zip -o duckdb_cli.zip
-unzip -q duckdb_cli.zip && sudo install -m 755 duckdb /usr/local/bin/duckdb
+curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb-cli-linux-amd64.tar.gz -o duckdb-cli.tar.gz
+tar -xzf duckdb-cli.tar.gz && sudo install -m 755 duckdb /usr/local/bin/duckdb
 duckdb --version
 ```
 
@@ -283,12 +283,13 @@ The role, database and extensions, Postgres authentication, the `postgresql.conf
 |---|---|---|
 | Postgres cluster | Ubuntu's packaged cluster and `postgresql` service, tuned in `postgresql.conf` | Its own `initdb` cluster in `PG_DATA_DIR`, run by a `postgresql-rbt` unit (`PG_SERVICE_NAME`), tuned with `ALTER SYSTEM`. Restart it with `sudo systemctl restart postgresql-rbt` |
 | Postgres tier | You pick one of the two blocks in step 2 | `PG_TIER=auto` picks it from the host's RAM |
-| imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`) |
-| tippecanoe | The 2.79.0 tag, built from source | `main` by default (`TIPPECANOE_REF`), built from source |
+| imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`), with the newest Go release (`GO_VERSION`) |
+| tippecanoe | The 2.79.0 tag, built from source against Ubuntu's SQLite | `main` by default (`TIPPECANOE_REF`), built from source against the newest SQLite, itself built with a larger page cache (`SQLITE_FROM_SOURCE`) |
 | Checkout | `~/abt` | The checkout the script sits in, else a clone at `$ABT_WORKSPACE_DIR/rbt` (`/rbt/rbt`) |
 | Python env | Miniforge, under `$HOME` | micromamba, under `/opt/micromamba` (`MAMBA_ROOT_PREFIX`); activate it with `micromamba activate abtv2` |
 | Rust | rustup's default, under `$HOME` | Under `/opt/rust` (`RUSTUP_HOME`, `CARGO_HOME`) |
 | Kernel and ulimit tuning | Not covered | `sysctl` settings, among them `vm.overcommit_memory=2`, and raised `nofile`/`nproc` limits (`KERNEL_TUNE`) |
+| Re-runs | Not applicable | Upgrade every tool to its newest release (`UPGRADE_TOOLS`) |
 | AWS CLI and duckdb | Optional (step 8) | Installed by default (`INSTALL_AWSCLI`, `INSTALL_DUCKDB`) |
 | pmtiles CLI | Optional (step 9) | Release 1.31.2 installed by default and checked against a pinned SHA-256 (`INSTALL_PMTILES`, `PMTILES_VERSION`) |
 

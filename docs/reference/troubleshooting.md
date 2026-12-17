@@ -159,6 +159,12 @@ The three bundlers each defaulted to the UTC date they started on, and the run c
 
 `init.sh` allows one run per run directory (`ABT_RUN_DIR`) and the lock is held, either by the run whose PID the message gives or, if that PID has gone, by a stage or Overture script it left running. The message includes the `pgrep` command that finds them. See [One run at a time](../walkthroughs/init-sh.md#one-run-at-a-time).
 
+## `setup_ubuntu.sh`
+
+**A tool the script built or downloaded is newer than the build was tested with.**
+
+By default every run moves each tool to its newest release. Pin what you need to hold back and rerun: `IMPOSM_REF` or `TIPPECANOE_REF` set to a tag or commit, `DUCKDB_VERSION` (`v1.5.6` is the last 1.x release), or `SQLITE_FROM_SOURCE=false` for Ubuntu's SQLite. `GO_VERSION` is read only when imposm is built, so pair it with `FORCE_REBUILD_IMPOSM=true`. PostgreSQL never changes major on its own: `PG_MAJOR=18` picks the major for a host's first run, and an existing cluster keeps the one it has. `UPGRADE_TOOLS=false` leaves everything that is already installed alone, apt packages included. See [Configuration](../install/configuration.md#setup_ubuntush-environment-variables).
+
 ## Memory and disk
 
 **A stage fails with `Cannot allocate memory`, `out of memory` or `std::bad_alloc` while `free` shows memory to spare.**

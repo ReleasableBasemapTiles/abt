@@ -477,13 +477,17 @@ The tests, from narrowest to widest scope:
 
 ## Hosts and sizing
 
-The target OS is Ubuntu 26.04. `setup_ubuntu.sh` provisions everything in numbered stages. Most
-stages check whether their work is already done before redoing it, but by default the Postgres
-tuning stage re-applies its settings and restarts Postgres on every run. The stages cover:
+The target OS is Ubuntu 26.04. `setup_ubuntu.sh` provisions everything in numbered stages. A
+re-run is an upgrade: a stage that can ask for the newest release compares it with what is
+installed and skips the work when they match (`UPGRADE_TOOLS=false` leaves what is installed
+at its version). By default the
+Postgres tuning stage re-applies its settings and restarts Postgres on every run. The stages
+cover:
 
 - kernel and ulimit tuning
 - PostgreSQL and PostGIS, run under a custom systemd unit (`postgresql-rbt`)
-- imposm and tippecanoe, built from source
+- imposm (with the newest Go) and tippecanoe (against a SQLite built from source), both from
+  source
 - the AWS CLI, duckdb, and the `pmtiles` CLI (a pinned, checksummed release)
 - the Rust toolchain and `abt-vundler`
 - a micromamba environment built from `env.yaml`

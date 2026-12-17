@@ -23,8 +23,8 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
   (`tile-metadata/metadata.py`). It has no pipeline code except the standalone
   `scripts/overture/`.
 - `tests/` at the root holds the checks that need both `abtv2-tools/` and `rbt-schema/`, and the
-  tests that run `init.sh`, `setup_ubuntu.sh`'s role SQL and the Overture `tile.sh` against stub
-  tools. It sits outside both mirrors.
+  tests that run `init.sh`, functions lifted out of `setup_ubuntu.sh`, and the Overture `tile.sh`
+  against stub tools. It sits outside both mirrors.
 - `docs/` is the MkDocs site. The scripts in `docs/_hooks/` regenerate several pages from code and
   schema at build time.
 - `init.sh` is the production orchestrator and `setup_ubuntu.sh` is the host bootstrap. See

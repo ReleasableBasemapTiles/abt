@@ -128,18 +128,25 @@ The script also always sets `random_page_cost = 1.1`, `jit = off`, and `wal_comp
 | `FS_FILE_MAX` / `FS_AIO_MAX_NR` | `2097152` / `1048576` | System-wide ceilings on open file descriptors and in-flight async I/O requests (relevant to PostgreSQL 18's `io_uring` support). |
 | `NOFILE_LIMIT` / `NPROC_LIMIT` | `1048576` / `65536` | Per-process/user open-file and process limits (`ulimit -n`/`ulimit -u`). |
 
-### Tool build refs
+### Tool versions and build refs
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `UPGRADE_TOOLS` | `true` | Makes a re-run an upgrade: `apt-get upgrade`, and every tool the script builds or downloads moves to its newest release (or its pinned one). A stage that can ask what the newest release is compares it with what is installed and skips the work when they match; the AWS CLI and micromamba publish only a "latest" download, which is fetched and installed again. `false` leaves every installed tool and apt package at the version it has. Either way the PostGIS extension is brought level with its library. |
+| `ABT_VERSIONS_DIR` | `/usr/local/share/abt/versions` | Where the script records what it built, to make that comparison: the commit for imposm and tippecanoe, the version for SQLite, a hash of the source for `abt-vundler`. |
 | `IMPOSM_REF` / `TIPPECANOE_REF` | `master` / `main` | Git ref each tool is built from. |
-| `FORCE_REBUILD_IMPOSM` / `FORCE_REBUILD_TIPPECANOE` | `false` | Rebuild even if a binary is already installed — useful since building from a moving branch has no fixed version to compare against for the usual "already installed, skip" check. |
+| `FORCE_REBUILD_IMPOSM` / `FORCE_REBUILD_TIPPECANOE` | `false` | Rebuild even when the installed build is already at the ref's current commit. |
+| `GO_VERSION` | `latest` | The Go toolchain imposm is built with: `latest`, or a version such as `1.27.5`. Downloaded from go.dev and checked against the SHA-256 its release list gives. Ubuntu's `golang-go` is too old for imposm's `master`. |
+| `GO_INSTALL_DIR` | `/opt/abt` | The toolchain goes in `go/` under this directory, and is on `PATH` only for the imposm build. |
+| `SQLITE_FROM_SOURCE` | `true` | Builds the newest SQLite release from sqlite.org, checked against its SHA3-256, and links tippecanoe and `tile-join` to it instead of Ubuntu's `libsqlite3`. Neither tool sets a cache size, so the build's compiled-in default is the only way to raise it from 2 MB. |
+| `SQLITE_PREFIX` | `/opt/abt/sqlite` | Where that SQLite is installed. Nothing else on the host uses it. |
+| `SQLITE_CACHE_KIB` | RAM/512, from `131072` (128 MiB) to `1048576` (1 GiB) | That build's default page cache per open database, in KiB. `tile-join` holds every layer's file open at once, about 62 of them, so together they can fill an eighth of RAM. |
 | `RUSTUP_HOME` / `CARGO_HOME` | `/opt/rust/rustup` / `/opt/rust/cargo` | Shared (not per-user) Rust toolchain location, so the build works regardless of which user runs the script. |
 | `FORCE_REBUILD_VUNDLER` | `false` | Rebuild `abt-vundler` (the Rust rewrite, see [vundler-rs](../reference/vundler-rs.md)) even if already built. |
-| `DUCKDB_VERSION` | `latest` | duckdb CLI release to install. |
-| `PMTILES_VERSION` | `1.31.2` | `pmtiles` CLI (go-pmtiles) release to install. Pinned, because the [`pmtiles`](../pipeline/pmtiles.md) stage relies on how `pmtiles convert` behaves. |
+| `DUCKDB_VERSION` | `latest` | duckdb CLI release to install: `latest`, or a tag such as `v1.5.6`. The script also pre-installs duckdb's `spatial` extension for `PIPELINE_USER`. |
+| `PMTILES_VERSION` | `1.31.2` | `pmtiles` CLI (go-pmtiles) release to install. Pinned, because the [`pmtiles`](../pipeline/pmtiles.md) stage relies on how `pmtiles convert` behaves. A re-run replaces an installed `pmtiles` of another release. |
 | `PMTILES_SHA256` | the 1.31.2 archive's, for this host's architecture | SHA-256 the downloaded archive must match. Set it when you change `PMTILES_VERSION`; another version without it is installed unverified, with a warning. |
-| `FORCE_REINSTALL_AWSCLI` / `FORCE_REINSTALL_DUCKDB` / `FORCE_REINSTALL_PMTILES` | `false` | Reinstall even if already present. |
+| `FORCE_REINSTALL_AWSCLI` / `FORCE_REINSTALL_DUCKDB` / `FORCE_REINSTALL_PMTILES` | `false` | Reinstall even if the installed version is already the wanted one. |
 
 !!! note "AWS CLI v2 and duckdb are for Overture, not `abt-tools.py`"
     Both are only needed by `init.sh --overture` (S3 access for Overture's own fetch) — not by `abt-tools.py` itself, whose [`publish`](../pipeline/publish.md) stage reaches S3 through boto3. See [Overture Buildings](../pipeline/overture.md).

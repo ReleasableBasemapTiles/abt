@@ -21,8 +21,11 @@
 #   ./setup_ubuntu.sh
 #
 # All configuration is via environment variables; every one has a default,
-# listed in docs/install/configuration.md. Re-running this script is safe:
-# each stage checks whether its work is already done before repeating it.
+# listed in docs/install/configuration.md. Re-running this script is safe,
+# and by default it upgrades: each stage moves its tool to the newest release
+# and skips the work when it is already there (UPGRADE_TOOLS=false skips
+# whatever is installed, at any version). A re-run restarts Postgres, so
+# never run it while a build is using the database.
 
 set -euo pipefail
 
@@ -295,6 +298,33 @@ FS_AIO_MAX_NR="${FS_AIO_MAX_NR:-1048576}"
 NOFILE_LIMIT="${NOFILE_LIMIT:-1048576}"
 NPROC_LIMIT="${NPROC_LIMIT:-65536}"
 
+# "true" (the default) makes a re-run an upgrade: apt packages, and every
+# tool below that is built or downloaded, move to the newest release (or to
+# the pinned one, for those with a pin). A stage that can ask what the
+# newest release is compares it with what is installed, and skips the work
+# when they match; the AWS CLI and micromamba publish only a "latest"
+# download, so theirs is fetched and installed over what is there. "false"
+# leaves every installed tool and apt package at the version it has. Either
+# way the PostGIS extension is brought level with its library (section 4).
+UPGRADE_TOOLS="${UPGRADE_TOOLS:-true}"
+if [[ "$UPGRADE_TOOLS" != "true" && "$UPGRADE_TOOLS" != "false" ]]; then
+    echo "UPGRADE_TOOLS must be true or false (got '${UPGRADE_TOOLS}')." >&2
+    exit 1
+fi
+# Where the script records what it built, one file per tool, to make that
+# comparison: the commit for imposm and tippecanoe, the version for SQLite,
+# a hash of the source tree for abt-vundler.
+ABT_VERSIONS_DIR="${ABT_VERSIONS_DIR:-/usr/local/share/abt/versions}"
+
+# The Go toolchain imposm3 is built with: "latest" (the newest stable
+# release) or a version such as 1.27.5, downloaded from go.dev and checked
+# against the sha256 its release list gives. Ubuntu's golang-go can't build
+# imposm3's master: go.mod there asks for a newer Go than 26.04 ships, and
+# Ubuntu's build sets GOTOOLCHAIN=local, so it won't fetch one. Installed
+# under GO_INSTALL_DIR and put on PATH for that build only.
+GO_VERSION="${GO_VERSION:-latest}"
+GO_INSTALL_DIR="${GO_INSTALL_DIR:-/opt/abt}"
+
 # imposm3 and tippecanoe are built from source at these git refs (branch,
 # tag, or commit) rather than installed from a pinned release, so "master"/
 # "main" always pull in the latest upstream code.
@@ -307,11 +337,28 @@ TIPPECANOE_REF="${TIPPECANOE_REF:-main}"
 FORCE_REBUILD_IMPOSM="${FORCE_REBUILD_IMPOSM:-false}"
 FORCE_REBUILD_TIPPECANOE="${FORCE_REBUILD_TIPPECANOE:-false}"
 
+# "true" (the default) builds the newest SQLite from sqlite.org's source
+# release into SQLITE_PREFIX and links tippecanoe and tile-join to it,
+# rather than to Ubuntu's libsqlite3 (3.46 on 26.04). Neither tool sets a
+# cache pragma, so they run with the page cache their SQLite was compiled
+# with: 2 MB, for .mbtiles files of tens of GB. Compile-time defaults are
+# the only way to change that from outside:
+#   SQLITE_DEFAULT_CACHE_SIZE      SQLITE_CACHE_KIB, per open database. Unset,
+#                                  RAM/512 within 128 MiB and 1 GiB: tile-join
+#                                  holds every layer's file open at once.
+#   SQLITE_DEFAULT_WORKER_THREADS  4, so the sort behind an index build uses
+#                                  more than one core.
+# The page size is left alone, so the .mbtiles files are unchanged. Nothing
+# else on the host uses this build: Python's sqlite3 and GDAL have conda's.
+SQLITE_FROM_SOURCE="${SQLITE_FROM_SOURCE:-true}"
+SQLITE_PREFIX="${SQLITE_PREFIX:-/opt/abt/sqlite}"
+SQLITE_CACHE_KIB="${SQLITE_CACHE_KIB:-}"
+
 # AWS CLI v2 and the duckdb CLI are only needed by init.sh's --overture path
 # (S3 access for Overture's own fetch; see init.sh's preflight checks) --
 # not by abt-tools.py itself, whose publish stage goes through boto3. Installed
 # as prebuilt binaries (an official installer script for AWS CLI, a release
-# zip for duckdb) rather than built from source, since -- unlike imposm/
+# archive for duckdb) rather than built from source, since -- unlike imposm/
 # tippecanoe above -- neither needs a newer toolchain than Ubuntu ships;
 # there's just no apt package for AWS CLI v2, and Ubuntu 26.04's packaged
 # duckdb lags well behind what the `spatial` extension used in
@@ -437,6 +484,74 @@ pg_service_restart() {
     sudo systemctl start "$PG_SERVICE_NAME"
 }
 
+# Everything below, down to section 1, reads its arguments or stdin and
+# prints its answer: no sudo, no network, nothing written. That is what lets
+# tests/test_setup_*.py lift each function out with sed and call it with a
+# made-up host. To stay liftable a function must not hold a line that is
+# only "}" before its last.
+
+# Prints the page cache, in KiB, that the SQLite built for tippecanoe gets
+# on a host with $1 kB of RAM: RAM/512, within 128 MiB and 1 GiB. The cache
+# is per open database, and tile-join holds every layer's file open at once
+# (about 62), so between them they can fill an eighth of RAM. A flat 1 GiB
+# each was half of a 128 GB host, under vm.overcommit_memory=2. See
+# SQLITE_FROM_SOURCE.
+sqlite_cache_kib() {
+    local kib=$(( $1 / 512 ))
+    echo $(( kib < 131072 ? 131072 : (kib > 1048576 ? 1048576 : kib) ))
+}
+
+# Reads go.dev's release list (https://go.dev/dl/?mode=json&include=all) on
+# stdin and prints "<version> <sha256>" for the Linux archive of Go $1
+# ("latest" for the newest stable release, else a version such as go1.27.5)
+# on architecture $2 (amd64 or arm64). Fails when the list has no such
+# archive, rather than leave the caller to install one unchecked.
+go_release() {
+    jq -r --arg want "$1" --arg arch "$2" '
+        [.[] | select(if $want == "latest" then .stable else .version == $want end)][0]
+        | select(. != null)
+        | .version as $version
+        | .files[]
+        | select(.os == "linux" and .arch == $arch and .kind == "archive")
+        | "\($version) \(.sha256)"' | grep .
+}
+
+# Reads sqlite.org's download page on stdin and prints "<version>
+# <relative-url> <sha3-256>" for the newest sqlite-autoconf source release.
+# The page carries a CSV comment for scripts: PRODUCT,VERSION,RELATIVE-URL,
+# SIZE-IN-BYTES,SHA3-HASH.
+sqlite_release() {
+    awk -F, '
+        $1 == "PRODUCT" && $3 ~ /sqlite-autoconf-[0-9]+\.tar\.gz$/ { print $2, $3, $5; found = 1; exit }
+        END { if (!found) exit 1 }'
+}
+
+# Prints the name of duckdb's Linux CLI archive for the release tag $1
+# (v2.0.1; empty when "latest" couldn't be resolved) on architecture $2
+# (amd64 or arm64). 2.0.0 renamed the archive and made it a tarball, and the
+# old name is a 404 on every release since. A 1.x release has only the zip.
+duckdb_asset() {
+    local major="${1#v}"
+    major="${major%%.*}"
+    if [[ "$major" =~ ^[0-9]+$ ]] && (( major < 2 )); then
+        echo "duckdb_cli-linux-$2.zip"
+    else
+        echo "duckdb-cli-linux-$2.tar.gz"
+    fi
+}
+
+# Reads what `pmtiles version` prints on stdin ("pmtiles 1.31.2, commit ...,
+# built at ...") and prints the release, to compare with PMTILES_VERSION.
+pmtiles_release() {
+    sed -n 's/^pmtiles \([^, ]*\).*/\1/p' | head -n1
+}
+
+# Reads a conda env file on stdin and prints the Python it pins, as
+# major.minor.
+env_python_minor() {
+    sed -n 's/^ *- *python=\([0-9]*\.[0-9]*\).*/\1/p' | head -n1
+}
+
 # --- 1. OS check --------------------------------------------------------------
 
 stage "Checking OS"
@@ -539,10 +654,28 @@ fi
 # --- 2. Base apt packages ------------------------------------------------------
 
 stage "Installing base apt packages"
-export DEBIAN_FRONTEND=noninteractive
-sudo apt-get update
-sudo apt-get install -y \
-    build-essential git curl wget unzip aria2 \
+# sudo resets the environment, so an exported DEBIAN_FRONTEND never reached
+# apt-get: the variables go on its command line instead. NEEDRESTART_MODE=l
+# makes needrestart list the services a library upgrade left on old code
+# instead of restarting them, so nothing restarts Postgres behind this
+# script's back; the summary at the end says when a reboot is due.
+APT_GET=(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get)
+"${APT_GET[@]}" update
+if [[ "$UPGRADE_TOOLS" == "true" ]]; then
+    # Keeps a changed config file as it is, rather than stop to ask.
+    "${APT_GET[@]}" upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+fi
+# With UPGRADE_TOOLS=false an install adds what is missing and leaves an
+# installed package at its version. A plain `apt-get install` moves every
+# package it names to the newest, PostgreSQL and PostGIS among them.
+APT_INSTALL=("${APT_GET[@]}" install -y)
+if [[ "$UPGRADE_TOOLS" != "true" ]]; then
+    APT_INSTALL+=(--no-upgrade)
+fi
+# jq reads go.dev's release list (section 6); openssl checks SQLite's
+# SHA3-256 (section 7), which coreutils has no tool for.
+"${APT_INSTALL[@]}" \
+    build-essential git curl wget unzip aria2 jq openssl ca-certificates \
     libsqlite3-dev zlib1g-dev sqlite3
 
 # --- 2b. Kernel tuning for PostgreSQL / high I/O workloads ----------------------
@@ -643,7 +776,7 @@ if [[ "$INSTALL_POSTGRES" == "true" ]]; then
     # postgresql-common alone doesn't create any cluster (that only happens
     # in the postinst of a specific postgresql-<version> package below), so
     # this is safe to install and configure before pulling that in.
-    sudo apt-get install -y postgresql-common
+    "${APT_INSTALL[@]}" postgresql-common
     sudo mkdir -p /etc/postgresql-common
     sudo tee /etc/postgresql-common/createcluster.conf >/dev/null <<'EOF'
 # Managed by setup_ubuntu.sh -- this pipeline initializes its own cluster
@@ -952,25 +1085,96 @@ fi
 
 # --- 6. imposm -------------------------------------------------------------------
 
+# imposm and tippecanoe are built from a branch, which has no version to
+# compare an installed binary against. So each build records the commit it
+# was made from in ABT_VERSIONS_DIR, and a re-run asks the remote where the
+# ref points now (one `git ls-remote`, no clone) and rebuilds only when that
+# moved. A binary with no record, from before this script kept one, is
+# rebuilt once. With no answer from the remote the installed binary stays.
+
 if [[ "$INSTALL_IMPOSM" == "true" ]]; then
     stage "Building imposm3 from ${IMPOSM_REF}"
-    if command -v imposm >/dev/null 2>&1 && [[ "$FORCE_REBUILD_IMPOSM" != "true" ]]; then
-        echo "imposm already installed at $(command -v imposm), skipping (set FORCE_REBUILD_IMPOSM=true to rebuild)"
+    IMPOSM_REPO="https://github.com/omniscale/imposm3.git"
+    IMPOSM_REMOTE_COMMIT="$(git ls-remote "$IMPOSM_REPO" "$IMPOSM_REF" 2>/dev/null | awk 'NR == 1 {print $1}' || true)"
+    # ls-remote lists branches and tags. A commit id is its own answer.
+    if [[ -z "$IMPOSM_REMOTE_COMMIT" && "$IMPOSM_REF" =~ ^[0-9a-f]{40}$ ]]; then
+        IMPOSM_REMOTE_COMMIT="$IMPOSM_REF"
+    fi
+    IMPOSM_BUILT_COMMIT="$(cat "$ABT_VERSIONS_DIR/imposm" 2>/dev/null || true)"
+    IMPOSM_BUILD_REASON=""
+    if ! command -v imposm >/dev/null 2>&1; then
+        IMPOSM_BUILD_REASON="not installed"
+    elif [[ "$FORCE_REBUILD_IMPOSM" == "true" ]]; then
+        IMPOSM_BUILD_REASON="FORCE_REBUILD_IMPOSM=true"
+    elif [[ "$UPGRADE_TOOLS" == "true" && -n "$IMPOSM_REMOTE_COMMIT" && "$IMPOSM_REMOTE_COMMIT" != "$IMPOSM_BUILT_COMMIT" ]]; then
+        IMPOSM_BUILT_SHORT="${IMPOSM_BUILT_COMMIT:0:12}"
+        IMPOSM_BUILD_REASON="${IMPOSM_REF} is at ${IMPOSM_REMOTE_COMMIT:0:12}, the installed build is from ${IMPOSM_BUILT_SHORT:-an unrecorded commit}"
+    fi
+
+    if [[ -z "$IMPOSM_BUILD_REASON" ]]; then
+        echo "imposm at $(command -v imposm) is up to date with ${IMPOSM_REF} (${IMPOSM_BUILT_COMMIT:0:12}), skipping (set FORCE_REBUILD_IMPOSM=true to rebuild)"
     else
-        # Build deps: Go toolchain (cgo) plus the C libraries imposm3 binds
-        # to (LevelDB for its node cache, GEOS for geometry processing).
-        sudo apt-get install -y golang-go libleveldb-dev libgeos-dev
+        echo "Building imposm: ${IMPOSM_BUILD_REASON}"
+        # The C libraries imposm3 binds to through cgo: LevelDB for its node
+        # cache, GEOS for geometry processing.
+        "${APT_INSTALL[@]}" libleveldb-dev libgeos-dev
+
+        # Go from go.dev, checked against the sha256 in its release list:
+        # see GO_VERSION.
+        case "$(uname -m)" in
+            x86_64) GO_ARCH="amd64" ;;
+            aarch64|arm64) GO_ARCH="arm64" ;;
+            *)
+                echo "Unsupported architecture for Go: $(uname -m)" >&2
+                exit 1
+                ;;
+        esac
+        GO_WANTED="$GO_VERSION"
+        if [[ "$GO_WANTED" != "latest" && "$GO_WANTED" != go* ]]; then
+            GO_WANTED="go${GO_WANTED}"
+        fi
+        if ! GO_RELEASE="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | go_release "$GO_WANTED" "$GO_ARCH")"; then
+            echo "go.dev's release list has no linux-${GO_ARCH} archive for GO_VERSION=${GO_VERSION} (or could not be fetched)." >&2
+            exit 1
+        fi
+        read -r GO_RELEASE_VERSION GO_RELEASE_SHA256 <<<"$GO_RELEASE"
+        GO_ROOT="${GO_INSTALL_DIR}/go"
+        if [[ "$(head -n1 "$GO_ROOT/VERSION" 2>/dev/null || true)" == "$GO_RELEASE_VERSION" ]]; then
+            echo "${GO_RELEASE_VERSION} already at ${GO_ROOT}"
+        else
+            GO_TMP_DIR="$(mktemp -d)"
+            (
+                cd "$GO_TMP_DIR"
+                curl -fsSL "https://go.dev/dl/${GO_RELEASE_VERSION}.linux-${GO_ARCH}.tar.gz" -o go.tar.gz
+                echo "${GO_RELEASE_SHA256}  go.tar.gz" | sha256sum -c -
+                # The archive unpacks to go/. Go's own instructions: remove
+                # the old tree first, never unpack over it.
+                sudo mkdir -p "$GO_INSTALL_DIR"
+                sudo rm -rf "${GO_ROOT:?}"
+                sudo tar -C "$GO_INSTALL_DIR" -xzf go.tar.gz
+            )
+            rm -rf "$GO_TMP_DIR"
+        fi
+        "$GO_ROOT/bin/go" version
 
         IMPOSM_TMP_DIR="$(mktemp -d)"
         (
             cd "$IMPOSM_TMP_DIR"
-            git clone --branch "${IMPOSM_REF}" --depth 1 https://github.com/omniscale/imposm3.git
+            # init + fetch rather than `clone --branch`, which takes a branch
+            # or a tag but refuses a commit id (finding L8).
+            git init -q imposm3
             cd imposm3
-            make build
+            git fetch -q --depth 1 "$IMPOSM_REPO" "$IMPOSM_REF"
+            git checkout -q FETCH_HEAD
+            PATH="${GO_ROOT}/bin:${PATH}" make build
             sudo install -m 755 imposm /usr/local/bin/imposm
         )
         rm -rf "$IMPOSM_TMP_DIR"
         imposm version
+        if [[ -n "$IMPOSM_REMOTE_COMMIT" ]]; then
+            sudo mkdir -p "$ABT_VERSIONS_DIR"
+            echo "$IMPOSM_REMOTE_COMMIT" | sudo tee "$ABT_VERSIONS_DIR/imposm" >/dev/null
+        fi
     fi
 else
     stage "Skipping imposm install (INSTALL_IMPOSM=false)"
@@ -979,17 +1183,105 @@ fi
 # --- 7. tippecanoe ---------------------------------------------------------------
 
 if [[ "$INSTALL_TIPPECANOE" == "true" ]]; then
+    # "system" when tippecanoe links Ubuntu's libsqlite3, else the prefix of
+    # the SQLite built here. It is part of tippecanoe's build record below,
+    # so changing SQLITE_FROM_SOURCE relinks it.
+    TIPPECANOE_SQLITE="system"
+    if [[ "$SQLITE_FROM_SOURCE" == "true" ]]; then
+        stage "Building SQLite for tippecanoe into ${SQLITE_PREFIX}"
+        if [[ -z "$SQLITE_CACHE_KIB" ]]; then
+            SQLITE_CACHE_KIB="$(sqlite_cache_kib "${MEM_TOTAL_KB:-0}")"
+        fi
+        SQLITE_BUILT="$(cat "$ABT_VERSIONS_DIR/sqlite" 2>/dev/null || true)"
+        SQLITE_RELEASE=""
+        if [[ -z "$SQLITE_BUILT" || "$UPGRADE_TOOLS" == "true" ]]; then
+            SQLITE_RELEASE="$(curl -fsSL https://www.sqlite.org/download.html 2>/dev/null | sqlite_release || true)"
+        fi
+        read -r SQLITE_RELEASE_VERSION SQLITE_RELEASE_PATH SQLITE_RELEASE_SHA3 <<<"$SQLITE_RELEASE" || true
+        # The record holds the cache size too: it is compiled in, so a new
+        # SQLITE_CACHE_KIB means a new build.
+        SQLITE_WANTED="${SQLITE_RELEASE_VERSION} cache=${SQLITE_CACHE_KIB}"
+
+        if [[ -z "$SQLITE_RELEASE_VERSION" && -n "$SQLITE_BUILT" && -x "$SQLITE_PREFIX/bin/sqlite3" ]]; then
+            # Not asked for, or sqlite.org didn't answer: keep the build
+            # there is.
+            echo "SQLite ${SQLITE_BUILT} already built at ${SQLITE_PREFIX}"
+            TIPPECANOE_SQLITE="$SQLITE_PREFIX"
+        elif [[ -z "$SQLITE_RELEASE_VERSION" ]]; then
+            echo "Warning: could not read the current SQLite release from sqlite.org/download.html, and there is no" >&2
+            echo "earlier build at ${SQLITE_PREFIX}. tippecanoe is linked to Ubuntu's libsqlite3 instead." >&2
+        elif [[ "$SQLITE_BUILT" == "$SQLITE_WANTED" && -x "$SQLITE_PREFIX/bin/sqlite3" ]]; then
+            echo "SQLite ${SQLITE_BUILT} at ${SQLITE_PREFIX} is the current release, skipping"
+            TIPPECANOE_SQLITE="$SQLITE_PREFIX"
+        else
+            echo "Building SQLite ${SQLITE_RELEASE_VERSION} with a ${SQLITE_CACHE_KIB} KiB default page cache"
+            SQLITE_TMP_DIR="$(mktemp -d)"
+            (
+                cd "$SQLITE_TMP_DIR"
+                curl -fsSL "https://www.sqlite.org/${SQLITE_RELEASE_PATH}" -o sqlite.tar.gz
+                # sqlite.org publishes a SHA3-256, which sha256sum can't check.
+                SQLITE_DOWNLOAD_SHA3="$(openssl dgst -sha3-256 -r sqlite.tar.gz | cut -d' ' -f1)"
+                if [[ "$SQLITE_DOWNLOAD_SHA3" != "$SQLITE_RELEASE_SHA3" ]]; then
+                    echo "SQLite download does not match the SHA3-256 on sqlite.org/download.html" >&2
+                    echo "  expected ${SQLITE_RELEASE_SHA3}" >&2
+                    echo "  got      ${SQLITE_DOWNLOAD_SHA3}" >&2
+                    exit 1
+                fi
+                tar -xzf sqlite.tar.gz --strip-components=1
+                # A negative SQLITE_DEFAULT_CACHE_SIZE is in KiB; a positive
+                # one would be a page count.
+                CFLAGS="-O2 -DSQLITE_DEFAULT_CACHE_SIZE=-${SQLITE_CACHE_KIB} -DSQLITE_DEFAULT_WORKER_THREADS=4" \
+                    ./configure --prefix="$SQLITE_PREFIX"
+                make -j"$(nproc)"
+                sudo make install
+            )
+            rm -rf "$SQLITE_TMP_DIR"
+            sudo mkdir -p "$ABT_VERSIONS_DIR"
+            echo "$SQLITE_WANTED" | sudo tee "$ABT_VERSIONS_DIR/sqlite" >/dev/null
+            "$SQLITE_PREFIX/bin/sqlite3" --version
+            TIPPECANOE_SQLITE="$SQLITE_PREFIX"
+        fi
+    fi
+
     stage "Building tippecanoe from ${TIPPECANOE_REF}"
     # Do NOT `apt install tippecanoe` -- Ubuntu 26.04 ships 2.53.0, below the
     # >=2.76 the pipeline requires. Build the requested branch from source.
-    if command -v tippecanoe >/dev/null 2>&1 && [[ "$FORCE_REBUILD_TIPPECANOE" != "true" ]]; then
-        echo "tippecanoe already installed at $(command -v tippecanoe), skipping (set FORCE_REBUILD_TIPPECANOE=true to rebuild)"
+    # Rebuilt when the branch moved, like imposm above.
+    TIPPECANOE_REPO="https://github.com/felt/tippecanoe.git"
+    TIPPECANOE_REMOTE_COMMIT="$(git ls-remote "$TIPPECANOE_REPO" "$TIPPECANOE_REF" 2>/dev/null | awk 'NR == 1 {print $1}' || true)"
+    if [[ -z "$TIPPECANOE_REMOTE_COMMIT" && "$TIPPECANOE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+        TIPPECANOE_REMOTE_COMMIT="$TIPPECANOE_REF"
+    fi
+    TIPPECANOE_BUILT="$(cat "$ABT_VERSIONS_DIR/tippecanoe" 2>/dev/null || true)"
+    TIPPECANOE_WANTED="${TIPPECANOE_REMOTE_COMMIT} sqlite=${TIPPECANOE_SQLITE}"
+    TIPPECANOE_BUILD_REASON=""
+    if ! command -v tippecanoe >/dev/null 2>&1; then
+        TIPPECANOE_BUILD_REASON="not installed"
+    elif [[ "$FORCE_REBUILD_TIPPECANOE" == "true" ]]; then
+        TIPPECANOE_BUILD_REASON="FORCE_REBUILD_TIPPECANOE=true"
+    elif [[ "$UPGRADE_TOOLS" == "true" && -n "$TIPPECANOE_REMOTE_COMMIT" && "$TIPPECANOE_WANTED" != "$TIPPECANOE_BUILT" ]]; then
+        TIPPECANOE_BUILD_REASON="wanted ${TIPPECANOE_REF} at ${TIPPECANOE_REMOTE_COMMIT:0:12} with sqlite=${TIPPECANOE_SQLITE}, the installed build is ${TIPPECANOE_BUILT:-unrecorded}"
+    fi
+
+    if [[ -z "$TIPPECANOE_BUILD_REASON" ]]; then
+        echo "tippecanoe at $(command -v tippecanoe) is up to date with ${TIPPECANOE_REF}, skipping (set FORCE_REBUILD_TIPPECANOE=true to rebuild)"
     else
+        echo "Building tippecanoe: ${TIPPECANOE_BUILD_REASON}"
         TIPPECANOE_TMP_DIR="$(mktemp -d)"
         (
             cd "$TIPPECANOE_TMP_DIR"
-            git clone --branch "${TIPPECANOE_REF}" --depth 1 https://github.com/felt/tippecanoe.git
+            git init -q tippecanoe
             cd tippecanoe
+            git fetch -q --depth 1 "$TIPPECANOE_REPO" "$TIPPECANOE_REF"
+            git checkout -q FETCH_HEAD
+            if [[ "$TIPPECANOE_SQLITE" != "system" ]]; then
+                # In the environment, not on make's command line: the
+                # Makefile appends its own flags to both, and a command-line
+                # value would replace them. The rpath is what makes the
+                # installed binaries find this libsqlite3 at run time.
+                export CXXFLAGS="-I${TIPPECANOE_SQLITE}/include"
+                export LDFLAGS="-L${TIPPECANOE_SQLITE}/lib -Wl,-rpath,${TIPPECANOE_SQLITE}/lib"
+            fi
             make -j"$(nproc)"
             sudo make install
         )
@@ -999,6 +1291,13 @@ if [[ "$INSTALL_TIPPECANOE" == "true" ]]; then
         # so just confirm the binary landed on PATH rather than probing it.
         command -v tile-join >/dev/null
         echo "tile-join installed at $(command -v tile-join)"
+        if [[ "$TIPPECANOE_SQLITE" != "system" && "$(ldd "$(command -v tippecanoe)" 2>/dev/null || true)" != *"${TIPPECANOE_SQLITE}/lib"* ]]; then
+            echo "Warning: tippecanoe did not link ${TIPPECANOE_SQLITE}/lib/libsqlite3; it is using the system's, with its 2 MB cache." >&2
+        fi
+        if [[ -n "$TIPPECANOE_REMOTE_COMMIT" ]]; then
+            sudo mkdir -p "$ABT_VERSIONS_DIR"
+            echo "$TIPPECANOE_WANTED" | sudo tee "$ABT_VERSIONS_DIR/tippecanoe" >/dev/null
+        fi
     fi
 else
     stage "Skipping tippecanoe install (INSTALL_TIPPECANOE=false)"
@@ -1015,8 +1314,10 @@ fi
 
 if [[ "$INSTALL_AWSCLI" == "true" ]]; then
     stage "Installing AWS CLI v2"
-    if command -v aws >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_AWSCLI" != "true" ]]; then
-        echo "aws CLI already installed at $(command -v aws), skipping (set FORCE_REINSTALL_AWSCLI=true to reinstall/update): $(aws --version 2>&1)"
+    # Amazon publishes one "latest" installer and no version to ask about
+    # first, so an upgrading re-run downloads it and lets its --update decide.
+    if command -v aws >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_AWSCLI" != "true" && "$UPGRADE_TOOLS" != "true" ]]; then
+        echo "aws CLI already installed at $(command -v aws), skipping (UPGRADE_TOOLS=false): $(aws --version 2>&1)"
     else
         # awscli.amazonaws.com only publishes x86_64/aarch64 builds -- same
         # two architectures micromamba's own installer below distinguishes,
@@ -1037,7 +1338,7 @@ if [[ "$INSTALL_AWSCLI" == "true" ]]; then
             curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-${AWSCLI_ARCH}.zip" -o awscliv2.zip
             unzip -q awscliv2.zip
             # --update is required (and otherwise rejected) when a previous
-            # install already exists, e.g. under FORCE_REINSTALL_AWSCLI=true.
+            # install already exists.
             install_args=(./aws/install)
             command -v aws >/dev/null 2>&1 && install_args+=(--update)
             sudo "${install_args[@]}"
@@ -1059,12 +1360,27 @@ fi
 # tippecanoe above are fetched from upstream rather than apt.
 if [[ "$INSTALL_DUCKDB" == "true" ]]; then
     stage "Installing duckdb CLI (${DUCKDB_VERSION})"
-    if command -v duckdb >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_DUCKDB" != "true" ]]; then
-        echo "duckdb already installed at $(command -v duckdb), skipping (set FORCE_REINSTALL_DUCKDB=true to reinstall): $(duckdb --version 2>&1)"
+    # The release to have: DUCKDB_VERSION, or for "latest" the tag GitHub's
+    # releases/latest redirects to. `duckdb --version` prints that tag first,
+    # so the two compare directly, and the tag is also what names the archive
+    # (see duckdb_asset). Empty when GitHub couldn't be asked.
+    DUCKDB_TAG="$DUCKDB_VERSION"
+    if [[ "$DUCKDB_VERSION" == "latest" ]]; then
+        DUCKDB_TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/duckdb/duckdb/releases/latest 2>/dev/null | sed -n 's|.*/releases/tag/||p' || true)"
+    fi
+    DUCKDB_INSTALLED_TAG="$(duckdb --version 2>/dev/null | awk '{print $1}' || true)"
+    if command -v duckdb >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_DUCKDB" != "true" ]] \
+        && [[ "$UPGRADE_TOOLS" != "true" || -z "$DUCKDB_TAG" || "$DUCKDB_TAG" == "$DUCKDB_INSTALLED_TAG" ]]; then
+        if [[ "$UPGRADE_TOOLS" != "true" ]]; then
+            echo "duckdb ${DUCKDB_INSTALLED_TAG} already installed at $(command -v duckdb), skipping (UPGRADE_TOOLS=false)"
+        elif [[ -z "$DUCKDB_TAG" ]]; then
+            echo "Warning: could not read duckdb's newest release from GitHub; keeping duckdb ${DUCKDB_INSTALLED_TAG}." >&2
+        else
+            echo "duckdb ${DUCKDB_INSTALLED_TAG} at $(command -v duckdb) is up to date, skipping (set FORCE_REINSTALL_DUCKDB=true to reinstall)"
+        fi
     else
         # duckdb publishes glibc release assets for these two architectures
-        # only, named duckdb_cli-linux-<arch>.zip -- same set micromamba's
-        # own installer below distinguishes.
+        # only -- same set micromamba's own installer below distinguishes.
         case "$(uname -m)" in
             x86_64) DUCKDB_ARCH="amd64" ;;
             aarch64|arm64) DUCKDB_ARCH="arm64" ;;
@@ -1074,24 +1390,42 @@ if [[ "$INSTALL_DUCKDB" == "true" ]]; then
                 ;;
         esac
 
-        # "latest" resolves via GitHub's own release-alias redirect rather
-        # than querying the API for a version string first; pin
-        # DUCKDB_VERSION (e.g. "v1.5.5") to fetch a specific release instead.
-        if [[ "$DUCKDB_VERSION" == "latest" ]]; then
-            DUCKDB_URL="https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-${DUCKDB_ARCH}.zip"
+        # The release's own URL when the tag is known, GitHub's
+        # release-alias redirect when it isn't. Pin DUCKDB_VERSION (e.g.
+        # "v1.5.6") to fetch a specific release instead.
+        DUCKDB_ASSET="$(duckdb_asset "$DUCKDB_TAG" "$DUCKDB_ARCH")"
+        if [[ -n "$DUCKDB_TAG" ]]; then
+            DUCKDB_URL="https://github.com/duckdb/duckdb/releases/download/${DUCKDB_TAG}/${DUCKDB_ASSET}"
         else
-            DUCKDB_URL="https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb_cli-linux-${DUCKDB_ARCH}.zip"
+            DUCKDB_URL="https://github.com/duckdb/duckdb/releases/latest/download/${DUCKDB_ASSET}"
         fi
 
         DUCKDB_TMP_DIR="$(mktemp -d)"
         (
             cd "$DUCKDB_TMP_DIR"
-            curl -sSL "$DUCKDB_URL" -o duckdb_cli.zip
-            unzip -q duckdb_cli.zip
+            # -f: a 404 must fail here and name the URL, not leave an error
+            # page for tar or unzip to choke on.
+            curl -fsSL "$DUCKDB_URL" -o "$DUCKDB_ASSET"
+            case "$DUCKDB_ASSET" in
+                *.tar.gz) tar -xzf "$DUCKDB_ASSET" ;;
+                *) unzip -q "$DUCKDB_ASSET" ;;
+            esac
             sudo install -m 755 duckdb /usr/local/bin/duckdb
         )
         rm -rf "$DUCKDB_TMP_DIR"
         duckdb --version
+    fi
+
+    # shard.sh runs `INSTALL spatial; LOAD spatial;` in each of its parallel
+    # duckdb processes. INSTALL downloads the extension into the user's
+    # ~/.duckdb on first use, so on a fresh host every shard worker would
+    # fetch and write the same file at once. Extensions are per duckdb
+    # version, so this runs after an upgrade too. It needs the network; a
+    # failure is only the loss of the head start.
+    if [[ "$(id -un)" == "$PIPELINE_USER" ]]; then
+        duckdb -c "INSTALL spatial;" >/dev/null 2>&1 || echo "Warning: could not pre-install duckdb's spatial extension; shard.sh installs it on first use." >&2
+    else
+        sudo -u "$PIPELINE_USER" -H duckdb -c "INSTALL spatial;" >/dev/null 2>&1 || echo "Warning: could not pre-install duckdb's spatial extension; shard.sh installs it on first use." >&2
     fi
 else
     stage "Skipping duckdb install (INSTALL_DUCKDB=false)"
@@ -1105,8 +1439,16 @@ fi
 # checksummed.
 if [[ "$INSTALL_PMTILES" == "true" ]]; then
     stage "Installing pmtiles CLI (${PMTILES_VERSION})"
-    if command -v pmtiles >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_PMTILES" != "true" ]]; then
-        echo "pmtiles already installed at $(command -v pmtiles), skipping (set FORCE_REINSTALL_PMTILES=true to reinstall): $(pmtiles version 2>&1 | head -n1)"
+    # An installed pmtiles of another release is replaced by the pinned one,
+    # unless UPGRADE_TOOLS=false keeps whatever is there.
+    PMTILES_INSTALLED="$(pmtiles version 2>/dev/null | pmtiles_release || true)"
+    if command -v pmtiles >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_PMTILES" != "true" ]] \
+        && [[ "$UPGRADE_TOOLS" != "true" || "$PMTILES_INSTALLED" == "$PMTILES_VERSION" ]]; then
+        if [[ "$PMTILES_INSTALLED" == "$PMTILES_VERSION" ]]; then
+            echo "pmtiles ${PMTILES_INSTALLED} at $(command -v pmtiles) is the pinned release, skipping (set FORCE_REINSTALL_PMTILES=true to reinstall)"
+        else
+            echo "pmtiles ${PMTILES_INSTALLED:-of an unknown version} already installed at $(command -v pmtiles), skipping (UPGRADE_TOOLS=false; the pin is ${PMTILES_VERSION})"
+        fi
     else
         # go-pmtiles publishes Linux archives for these two architectures,
         # named go-pmtiles_<version>_Linux_<arch>.tar.gz. The checksums are
@@ -1197,7 +1539,12 @@ EOF
     sudo chmod 644 /etc/profile.d/99-abt-rust-path.sh
 
     if command -v cargo >/dev/null 2>&1; then
-        echo "cargo already installed at $(command -v cargo), skipping rustup install"
+        if [[ "$UPGRADE_TOOLS" == "true" ]] && command -v rustup >/dev/null 2>&1; then
+            echo "cargo already installed at $(command -v cargo), updating the stable toolchain"
+            rustup update stable
+        else
+            echo "cargo already installed at $(command -v cargo), skipping rustup install"
+        fi
     else
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --default-toolchain stable --no-modify-path
@@ -1210,8 +1557,14 @@ EOF
         exit 1
     fi
 
-    if command -v abt-vundler >/dev/null 2>&1 && [[ "$FORCE_REBUILD_VUNDLER" != "true" ]]; then
-        echo "abt-vundler already installed at $(command -v abt-vundler), skipping (set FORCE_REBUILD_VUNDLER=true to rebuild)"
+    # The source is in this checkout, so "did it change" is a hash of the
+    # files cargo builds from, uncommitted edits included. An installed
+    # binary used to be kept whatever the checkout had moved to.
+    VUNDLER_SOURCE_HASH="$(cd "$VUNDLER_CRATE_DIR" && find Cargo.toml Cargo.lock src -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+    VUNDLER_BUILT_HASH="$(cat "$ABT_VERSIONS_DIR/abt-vundler" 2>/dev/null || true)"
+    if command -v abt-vundler >/dev/null 2>&1 && [[ "$FORCE_REBUILD_VUNDLER" != "true" ]] \
+        && [[ "$UPGRADE_TOOLS" != "true" || "$VUNDLER_SOURCE_HASH" == "$VUNDLER_BUILT_HASH" ]]; then
+        echo "abt-vundler at $(command -v abt-vundler) is up to date, skipping (set FORCE_REBUILD_VUNDLER=true to rebuild)"
     else
         # rusqlite's "bundled" feature compiles its own vendored SQLite from
         # source instead of linking the system library, so build-essential
@@ -1223,6 +1576,8 @@ EOF
             sudo install -m 755 target/release/abt-vundler /usr/local/bin/abt-vundler
         )
         abt-vundler --version
+        sudo mkdir -p "$ABT_VERSIONS_DIR"
+        echo "$VUNDLER_SOURCE_HASH" | sudo tee "$ABT_VERSIONS_DIR/abt-vundler" >/dev/null
     fi
 else
     stage "Skipping abt-vundler build (INSTALL_VUNDLER=false)"
@@ -1249,8 +1604,15 @@ export PATH="${MAMBA_ROOT_PREFIX}/bin:\$PATH"
 EOF
     sudo chmod 644 /etc/profile.d/99-abt-micromamba-path.sh
 
+    # micro.mamba.pm serves only "latest", so an upgrading re-run fetches it
+    # again: the binary is a few MB, and replacing it in place is all an
+    # upgrade is.
+    MICROMAMBA_PRESENT=false
     if [[ -x "$MICROMAMBA_BIN" ]]; then
-        echo "micromamba already installed at ${MICROMAMBA_BIN}, skipping installer"
+        MICROMAMBA_PRESENT=true
+    fi
+    if [[ "$MICROMAMBA_PRESENT" == "true" && "$UPGRADE_TOOLS" != "true" ]]; then
+        echo "micromamba already installed at ${MICROMAMBA_BIN}, skipping installer (UPGRADE_TOOLS=false)"
     else
         # micro.mamba.pm serves per-architecture builds under different path
         # segments (e.g. linux-64 for x86_64, linux-aarch64 for arm64) --
@@ -1277,9 +1639,14 @@ EOF
         )
         rm -rf "$MICROMAMBA_TMP_DIR"
 
+        "$MICROMAMBA_BIN" --version
+
         # Writes shell init into *this* user's ~/.bashrc (run without sudo,
-        # so $HOME resolves correctly); takes effect in new shells.
-        "$MICROMAMBA_BIN" shell init -s bash -r "$MAMBA_ROOT_PREFIX"
+        # so $HOME resolves correctly); takes effect in new shells. Once: an
+        # upgrade doesn't need it again.
+        if [[ "$MICROMAMBA_PRESENT" != "true" ]]; then
+            "$MICROMAMBA_BIN" shell init -s bash -r "$MAMBA_ROOT_PREFIX"
+        fi
     fi
 
     stage "Creating/updating environment '${CONDA_ENV_NAME}'"
@@ -1289,7 +1656,25 @@ EOF
     fi
 
     if [[ -d "$MAMBA_ROOT_PREFIX/envs/$CONDA_ENV_NAME" ]]; then
-        "$MICROMAMBA_BIN" install -y -n "$CONDA_ENV_NAME" -f "$ENV_YAML"
+        ENV_PYTHON_WANTED="$(env_python_minor < "$ENV_YAML")"
+        ENV_PYTHON_INSTALLED="$("$MICROMAMBA_BIN" run -n "$CONDA_ENV_NAME" python -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+        if [[ "$UPGRADE_TOOLS" == "true" && -n "$ENV_PYTHON_WANTED" && "$ENV_PYTHON_WANTED" != "$ENV_PYTHON_INSTALLED" ]]; then
+            # env.yaml moved to another Python minor. Every package in the env
+            # is built for one minor, so the whole env is replaced rather
+            # than solved across the change.
+            echo "env.yaml pins Python ${ENV_PYTHON_WANTED} and the env has ${ENV_PYTHON_INSTALLED:-none}: recreating '${CONDA_ENV_NAME}'"
+            "$MICROMAMBA_BIN" env remove -y -n "$CONDA_ENV_NAME"
+            "$MICROMAMBA_BIN" create -y -n "$CONDA_ENV_NAME" -f "$ENV_YAML"
+        else
+            # install only adds what env.yaml asks for and the env lacks: a
+            # package that is there stays at its version. update --all then
+            # moves the rest to the newest builds for the Python minor the
+            # env has, which micromamba holds unless told --no-py-pin.
+            "$MICROMAMBA_BIN" install -y -n "$CONDA_ENV_NAME" -f "$ENV_YAML"
+            if [[ "$UPGRADE_TOOLS" == "true" ]]; then
+                "$MICROMAMBA_BIN" update -y -n "$CONDA_ENV_NAME" --all
+            fi
+        fi
     else
         "$MICROMAMBA_BIN" create -y -n "$CONDA_ENV_NAME" -f "$ENV_YAML"
     fi
@@ -1329,6 +1714,7 @@ echo "aria2c:      $(aria2c --version 2>&1 | head -n1 || echo 'not available')"
 echo "imposm:      $(imposm version 2>&1 || echo 'not available')"
 echo "tippecanoe:  $(tippecanoe --version 2>&1 || echo 'not available')"
 echo "tile-join:   $(command -v tile-join 2>&1 || echo 'not available')"
+echo "  sqlite:    $(ldd "$(command -v tippecanoe 2>/dev/null || echo /nonexistent)" 2>/dev/null | awk '/libsqlite3/ {print $3}' || echo 'not available') ($(cat "$ABT_VERSIONS_DIR/sqlite" 2>/dev/null || echo 'system build'))"
 echo "aws:         $(aws --version 2>&1 || echo 'not available')"
 echo "duckdb:      $(duckdb --version 2>&1 || echo 'not available')"
 echo "pmtiles:     $(pmtiles version 2>&1 | head -n1 || echo 'not available')"
@@ -1345,11 +1731,26 @@ else
     SUMMARY_PGPASSWORD="<the PG_PASSWORD you ran this script with>"
 fi
 
+# A reboot is due when the huge pages could not be reserved on a running
+# host, or when the apt upgrade installed a kernel or a library that only a
+# reboot puts in use (Ubuntu leaves this marker file).
+REBOOT_NOTE=""
+if [[ "${HUGE_PAGES_PENDING:-false}" == "true" ]]; then
+    REBOOT_NOTE="
+REBOOT BEFORE A PLANET BUILD: the huge pages for shared_buffers could not be reserved on the
+running host, and Postgres is on ordinary pages until a reboot reserves them."
+elif [[ -e /var/run/reboot-required ]]; then
+    REBOOT_NOTE="
+A reboot is due (/var/run/reboot-required): the package upgrade installed a kernel or a library
+that is not in use yet."
+fi
+
 cat <<SUMMARY
 
 Full log saved to: ${LOG_FILE}
 
 Postgres tuned for PG_TIER=${PG_TIER} (shared_buffers ${PG_SHARED_BUFFERS}), PG_BULK_LOAD=${PG_BULK_LOAD}.
+${REBOOT_NOTE}
 
 Next steps (see docs/walkthroughs/planet.md for the full planet walkthrough):
 
