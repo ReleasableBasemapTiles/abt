@@ -57,6 +57,7 @@ data are under ODbL, which requires attribution and share-alike.
 | working dir | The output tree for a run, passed as `-w`. See [Working directory layout](#working-directory-layout). |
 | Geofabrik key | A region ID from Geofabrik's index, such as `norway`, passed as `-k`. The value `planet` means the full planet PBF, downloaded from several mirrors with `aria2c`. |
 | aux data | Any non-OSM source, with one `import/aux_data/*.json` config per source. `ogr2ogr` loads it into the `aux_data` schema. |
+| aux cache | Dated snapshots of the aux downloads in S3, `aux-cache/<data version>/<file>` beside the release layout. `download --aux-cache` takes a source that is down from the newest snapshot holding it; `--update-aux-cache` writes the run's snapshot. |
 | imposm (imposm3) | Loads the OSM PBF into the `osm` schema using the mappings in `import/osm/*.yml`, creating `osm.osm_<mapping>` tables. It's built from omniscale/imposm3. It drops every tag that nothing loads while it reads the PBF; see `import/imposm_base.yml`. |
 | carto | The SQL transform stage. It runs `carto_sql/*.sql` to build the `export.*` materialized views. It has nothing to do with CartoCSS. |
 | execution plan | `carto_sql/execution_plan.yml`, which splits the carto scripts into a prefix, groups that run concurrently, and a suffix. |
@@ -83,7 +84,7 @@ The pipeline is a strict sequence of CLI subcommands. There's no DAG engine or s
 
 | Stage | Does | External tools | Reads → writes | When re-run |
 |---|---|---|---|---|
-| `download` | Fetches the OSM PBF and every aux source | `requests`, `aria2c` (planet only, checksums compared across mirrors), `boto3` (anonymous S3 access) | Geofabrik index and source URLs → `osm/pbf/`, `aux_downloads/` | Skips files that are already present |
+| `download` | Fetches the OSM PBF and every aux source. With `--aux-cache`, takes an aux source that is down from the aux cache; with `--update-aux-cache`, uploads the aux downloads to it | `requests`, `aria2c` (planet only, checksums compared across mirrors), `boto3` (anonymous for an `overture` source, signed for the aux cache) | Geofabrik index and source URLs → `osm/pbf/`, `aux_downloads/` | Skips files that are already present, a cached copy included |
 | `import` | Loads everything into PostGIS | `imposm`, `ogr2ogr` | PBF and downloads → schemas `osm` and `aux_data` | Drops and rebuilds `aux_data`. Won't re-import into a populated `osm` schema without `-f`, because a planet import takes over 24 hours. `-c` clips the aux data to the extract's bounding box. |
 | `carto` | Builds the view for every layer | SQL through `psycopg2`, with `dblink` inside the SQL | `osm`, `aux_data` → `export` and the intermediate schemas | Always rebuilds everything; the scripts are idempotent |
 | `export` | For each layer, exports PostGIS → `.fgb` → `.mbtiles` | `ogr2ogr`, `tippecanoe` | `export.*` → `flatgeobuf/`, `mbtiles/` | Skips an existing `.fgb` and an `.mbtiles` that holds tiles. Each tool writes under `.partial/`, and its file moves into place only when the tool exits 0, so a crash leaves nothing at the final path. A tile-less `.mbtiles` from older code is deleted and rebuilt; a truncated `.fgb` from older code is still skipped, so delete it. |
@@ -107,7 +108,8 @@ except `vundler`'s. `docs/overview/working-directory.md` lists every file:
 <working_dir>/
   osm/                 PBF (osm/pbf/), imposm cache and mapping
   aux_downloads/       downloaded and extracted aux sources; <file>.part while downloading,
-                       <name>_extracted.partial/ while extracting, then .<name>_extracted.complete
+                       <name>_extracted.partial/ while extracting, then .<name>_extracted.complete;
+                       .<file>.source.json (with --aux-cache) says if <file> is a cached copy
   flatgeobuf/          <layer_id>.fgb       (export, step 1; written in flatgeobuf/.partial/ first)
   mbtiles/             <layer_id>.mbtiles   (export, step 2; written in mbtiles/.partial/ first)
   bundled/             joined.mbtiles and joined.pmtiles (each written in bundled/.partial/
@@ -168,7 +170,7 @@ abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFI
 | `schema.py` | `DataSchema` validates the schema dir and finds its files. `ProcessingDirectorySchema` builds the working-dir tree. |
 | `osm_data_model.py` | Reads the Geofabrik index, selects the OSM extract, handles imposm mapping files and setup, and computes the bounding box for `-c`. |
 | `aux_data_model.py` | Turns each `import/aux_data/*.json` into an `AuxDataLayer`, then builds its download and `ogr2ogr` import commands. |
-| `download/` | `downloader.py` handles HTTP and S3. `planet_mirrors.py` finds planet mirrors and requires them to agree on checksums. |
+| `download/` | `downloader.py` handles HTTP and S3. `planet_mirrors.py` finds planet mirrors and requires them to agree on checksums. `aux_cache.py` is the aux cache: it lists the snapshots, fetches from and uploads to them, and never deletes. |
 | `importer/importer.py` | `Importer` runs one `ogr2ogr` or `imposm` import. |
 | `carto_processing_model.py` | `CartoExecutionPlan`, `CartoGroup`, and `CartoProcessingModel`. |
 | `export/tile_layer_model.py` | `TileLayer` turns one `export/*.json` into the `ogr2ogr` SQL and flags and the `tippecanoe` flags. |
@@ -244,6 +246,10 @@ Some failures are quiet, or show up only a stage later:
   anyway, the gap shows up only when `carto` can't find that `aux_data.*` table. MIRTA is the
   likeliest: its host, `www.acq.osd.mil`, may be unreachable from some networks, and its config
   sets `"verify_tls": false` because that host omits an intermediate certificate.
+- With `--aux-cache`, an aux source that is down doesn't fail `download`: its file comes from the
+  aux cache, the task is `SUCCESS` with a `message`, and the stage exits 0 after a warning. The
+  build then holds older data for that source, and keeps it on every rerun until the file is
+  deleted, because `download` skips a file that's in place.
 
 `bundler` doesn't fail on missing inputs either, but it does report them. It leaves out any layer
 with no per-layer `.mbtiles` or `.btis` file, any `-q` path that doesn't exist, and any input with
@@ -323,7 +329,8 @@ DuckDB doesn't reproject.
 
 The script runs seven steps:
 
-1. `download`, for the planet.
+1. `download`, for the planet. It reads the aux cache when a source is down, and with
+   `--publish` also uploads the aux downloads to it.
 2. `import`, for the planet.
 3. `carto`, for the planet.
 4. `export` for every projection, in parallel.
@@ -340,7 +347,7 @@ The script runs seven steps:
 | `--overture-clean` | Like `--overture`, and also deletes each projection's `.fgb` shards once that projection is tiled. |
 | `--contours <dir>` | Adds contours from `<dir>`. |
 | `--from export` | Skips steps 1–3. A preflight first runs `ogrinfo` to confirm that every `.fgb` exists and is readable. |
-| `--publish` | Makes step 7 write to S3. Needs the projections to be exactly 3857, 3395 and 4087, and `ABT_STYLES_VERSION`. Runs `publish --preflight` against the bucket before any work starts. |
+| `--publish` | Makes step 7 write to S3, and step 1 save the aux downloads to the aux cache. Needs the projections to be exactly 3857, 3395 and 4087, and `ABT_STYLES_VERSION`. Runs `publish --preflight` against the bucket before any work starts. |
 | `--no-upload` | Stops after step 6, with no dry run either. Prints the paths of what it built. |
 | `-h`, `--help` | Prints the flags and environment variables, then exits. |
 
@@ -355,7 +362,8 @@ variables whose defaults match a `setup_ubuntu.sh` host, and `bash init.sh --hel
   (`s3://releasable-basemap-tiles`, a Requester Pays bucket). `ABT_DATA_VERSION` is the version
   every bundle is stamped with and the release is published as; the script fixes it at the start
   (the UTC date plus `.0`) so the three bundles agree. `ABT_STYLES_VERSION` and
-  `ABT_SCHEMA_VERSION` go into the manifest.
+  `ABT_SCHEMA_VERSION` go into the manifest. `ABT_AUX_CACHE` is the aux cache
+  (`$ABT_S3_BUCKET_PREFIX/aux-cache`); set empty, there is none.
 - **Postgres.** `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, and `PG_DB` default to
   `127.0.0.1`, `5432`, and `rbt` for the role and database. The script exports them as `PGHOST`
   and the rest, overwriting any already set, so a shell still pointed at another database can't
@@ -364,9 +372,11 @@ variables whose defaults match a `setup_ubuntu.sh` host, and `bash init.sh --hel
 
 The script checks no AWS variables. `publish` uses boto3's credential chain, and without
 credentials the dry run still checks the build and says it couldn't read the bucket. With
-`--publish`, the preflight proves the credentials by using them, before the build starts. A run
-that lists 3857 or 4087 stops immediately if `pmtiles` isn't on `PATH`. A run whose projections
-aren't the release set builds them and skips step 7.
+`--publish`, the preflight proves the credentials by using them, before the build starts. It
+doesn't prove they can write under `aux-cache/`: a refusal there stops the run at step 1.
+`download` needs credentials on a plain run only when an aux source is down and it turns to the
+cache. A run that lists 3857 or 4087 stops immediately if `pmtiles` isn't on `PATH`. A run whose
+projections aren't the release set builds them and skips step 7.
 
 Only one `init.sh` runs per run directory at a time. After its preflight checks it takes a
 `flock` on `.init.lock` in the run directory (`ABT_RUN_DIR`, by default

@@ -37,6 +37,10 @@ else moves and is written back last, so a reader never finds a manifest that des
 being replaced. Read the manifest first, and treat a `latest/` without one as a publish in
 progress.
 
+The same bucket also holds `aux-cache/<data version>/`, the [aux cache](download.md#aux-cache)
+that `download` keeps. It isn't part of the release layout: `publish` neither reads nor writes
+it, and `init.sh --publish` fills it at `[1/7]`.
+
 !!! note "The bucket is Requester Pays"
     `s3://releasable-basemap-tiles` charges requests and transfer to the caller, so anonymous
     requests are refused. `publish` sends `RequestPayer=requester` on every call. To read the

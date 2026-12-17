@@ -11,7 +11,7 @@
 
 | Stage | What runs | Notes |
 |---|---|---|
-| `[1/7] download` | `abt-tools.py download` | Skipped entirely if `--from export` |
+| `[1/7] download` | `abt-tools.py download` | Skipped entirely if `--from export`. An aux source that is down is taken from the [aux cache](../pipeline/download.md#aux-cache); with `--publish` the downloads are also saved to it |
 | `[2/7] import` | `abt-tools.py import` | Skipped entirely if `--from export` |
 | `[3/7] carto` | `abt-tools.py carto` | Skipped entirely if `--from export` |
 | `[4/7] export` | `abt-tools.py export`, once per projection | Runs every listed projection **in parallel** |
@@ -38,6 +38,7 @@ The values at the top of the script come from the environment where there's a va
 | `OVERTURE_DIR` | `ABT_OVERTURE_DIR` | `$ABT_WORKSPACE_DIR/overture` (only read when `--overture` is passed) |
 | `JOBS` | `ABT_JOBS` | `12` |
 | `S3_BUCKET_PREFIX` | `ABT_S3_BUCKET_PREFIX` | `s3://releasable-basemap-tiles`, the root of the release layout |
+| `AUX_CACHE` | `ABT_AUX_CACHE` | `$ABT_S3_BUCKET_PREFIX/aux-cache`, the [aux cache](../pipeline/download.md#aux-cache). Set it empty to run without one |
 | `ABT_DATA_VERSION` | `ABT_DATA_VERSION` | the UTC date `init.sh` starts on, plus `.0` (e.g. `2026-12-16.0`) |
 | — | `ABT_STYLES_VERSION` | none; `--publish` needs it, for the manifest |
 | — | `ABT_SCHEMA_VERSION` | the checkout's `git describe --tags`, for the manifest |
@@ -64,7 +65,7 @@ The published names don't depend on what the bundler names its output on disk (`
 | `--projections "<space-separated EPSG codes>"` | Overrides which EPSG codes `[4/7]`–`[6/7]` run for. Default: `3857 3395 4087`. |
 | `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle. |
 | `--from {download\|export}` | Where to start the pipeline. Default: `download`. |
-| `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and `ABT_STYLES_VERSION`. |
+| `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and `ABT_STYLES_VERSION`. Also makes `[1/7]` save the aux downloads to the aux cache (`download --update-aux-cache`). |
 | `--no-upload` | Stops after `[6/7]`: no publish step, not even the dry run. Prints where each bundle and archive is instead. Can't be combined with `--publish`. |
 | `-h`, `--help` | Prints the flags and environment variables. |
 
@@ -110,6 +111,12 @@ python abtv2-tools/abt-tools.py publish -w /rbt/run-planet --styles-version 1.4.
 ```
 
 `./init.sh --publish` does the same at `[7/7]`, and checks the bucket before it starts so that a multi-day build doesn't end in a refusal. With `--publish`, a failed publish fails the run. The build stays on disk, so fix the cause and run the command above.
+
+### The aux cache
+
+`[1/7]` gives `download` the [aux cache](../pipeline/download.md#aux-cache), `$ABT_S3_BUCKET_PREFIX/aux-cache` unless `ABT_AUX_CACHE` says otherwise. On any run, an aux source whose own host is down is taken from the newest snapshot of it there, and the step ends with a warning naming every such file, so a planet build doesn't stop because one host is out for the day. That read needs AWS credentials, and only when a source actually fails; without them the source fails the run as it did before there was a cache.
+
+With `--publish`, `[1/7]` also uploads the aux downloads to `aux-cache/<ABT_DATA_VERSION>/`, the release they go into. This is the one thing a `--publish` run writes to S3 before `[7/7]`, and it stays in the bucket if the build fails later. The credentials therefore need to write under `aux-cache/` as well as `latest/` and `releases/`; the preflight below doesn't check that, and a refusal stops the run at `[1/7]`. `ABT_AUX_CACHE=` (empty) turns the cache off, for reading and writing.
 
 ## Fail-fast preflight checks
 

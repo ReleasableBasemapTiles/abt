@@ -287,6 +287,11 @@ EOF
   Never pass `--execute` to try a change: the tests use an in-memory S3 client
   (`abtv2-tools/tests/publish_fakes.py`), and a real trial needs `--destination` pointed at a
   scratch prefix.
+- **`download --update-aux-cache`** uploads the aux downloads to `--aux-cache`, which `init.sh`
+  points at `aux-cache/` in that same bucket and passes only under `--publish`. Without the flag
+  `download` only reads the cache, and only when a source is down. Never pass it to try a change:
+  the tests use the same in-memory client, and a real trial needs `--aux-cache` pointed at a
+  scratch prefix. Nothing deletes from the cache.
 - **`setup_ubuntu.sh`** rewrites sysctl and ulimit settings, installs a systemd unit, and can run
   `initdb` on a cluster. By default every run re-tunes and restarts Postgres, with
   `wal_level=minimal` and `synchronous_commit=off`, which rule out replication and archiving

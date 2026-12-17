@@ -8,7 +8,8 @@ PostgreSQL. It's one of only two `abt-tools.py` commands (the other is
 disk is left alone rather than re-downloaded.
 
 ```bash
-python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n workers] [-k osm_key]
+python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n workers] [-k osm_key] \
+  [--aux-cache s3://bucket/prefix] [--update-aux-cache] [--data-version YYYY-MM-DD.N]
 ```
 
 ## Flags
@@ -20,6 +21,9 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
 | `-d`, `--data-type` | yes | — | `osm`, `aux`, or `all`. `osm` downloads the Geofabrik/planet PBF; `aux` downloads (and extracts, if zipped) every source under `import/aux_data/`, in parallel across `-n` workers; `all` downloads both at once: the OSM extract on a thread of its own, alongside the aux sources on all `-n` workers. |
 | `-n`, `--num-workers` | no | scaled to host CPU count, minimum 4 | Parallel workers for the aux sources; each worker downloads a source and then extracts it if it's zipped. Has no effect on the OSM download, which is always a single stream (or, for `-k planet`, a single coordinated `aria2c` invocation — see below). |
 | `-k`, `--osm-key` | no | **`planet`** | Geofabrik extract key (e.g. `norway`) or `planet` for a full-planet PBF. |
+| `--aux-cache` | no | none (or `ABT_AUX_CACHE`) | Where the [aux cache](#aux-cache) is, as `s3://bucket/prefix`. An aux source whose own download fails is taken from the newest snapshot there that holds it. |
+| `--update-aux-cache` | no | off | Uploads each aux download to `<aux-cache>/<data version>/`. Needs `--aux-cache`. The only thing `download` writes to S3. |
+| `--data-version` | no | today's UTC date plus `.0` (or `ABT_DATA_VERSION`) | The snapshot `--update-aux-cache` uploads to, as `YYYY-MM-DD.N`. |
 
 !!! warning "`-k`/`--osm-key` defaults to `planet`"
     Omitting `-k` downloads the entire planet PBF, not a small extract. Always pass an
@@ -57,6 +61,86 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
     `https://download.geofabrik.de/index-v1.json` (each entry's `id` field is a
     valid key); the corresponding PBF is published at
     `https://download.geofabrik.de/<id>-latest.osm.pbf`.
+
+## Aux cache
+
+The aux sources are other people's servers. When one is down this stage fails, and
+nothing after it can run. `--aux-cache` names a place in S3 where earlier runs left
+what they downloaded, as dated snapshots:
+
+```text
+s3://releasable-basemap-tiles/aux-cache/
+└── <data version>/    one snapshot per run that passed --update-aux-cache
+    └── <file>         each remote source's file as downloaded, never its extraction
+```
+
+### Reading it
+
+With `--aux-cache`, a source whose own download fails after its retries is taken from
+the newest snapshot that holds it. Its task is still `SUCCESS`, with a `message` in
+`summary.json`, and the stage ends by listing every file that is such a copy:
+
+```text
+--- WARNING: 1 aux source is a cached copy, because its own host failed ---
+  Populated_Places.zip: taken from the S3 cache: snapshot 2026-11-16.0, fetched from its source 2026-11-16T03:10:22Z (source failed: ...)
+```
+
+The exit code stays 0, so the build carries on with an older file for that source.
+
+- A source that no snapshot holds, or a cache that can't be read (no AWS credentials,
+  say), fails as it does without a cache. Its error gives both reasons.
+- A source that answers is never looked up, so a run in which every source answers
+  needs no credentials.
+- Only a download that fails falls back. A source that answers `200` with the wrong
+  content isn't detected here: a zip that won't extract fails the stage, and anything
+  subtler shows up at `import` or later.
+
+`download` skips a file that's already in place, so a cached copy stays until you
+delete it. With a cache, each file it fetches gets a `.<file>.source.json` beside it
+that says whether it came from the source or the cache, and when. A rerun reads that
+record and repeats the warning: the source may be back, but the file on disk is still
+the copy. See [Troubleshooting](../reference/troubleshooting.md#download-and-import)
+for how to replace it.
+
+### Writing it
+
+With `--update-aux-cache` as well, each remote source's file is uploaded to
+`<aux-cache>/<data version>/` once it has downloaded and, if zipped, extracted.
+Unpacking is the first proof that a `200` response was the file and not an error page.
+
+- A file the snapshot already holds at the same size isn't sent again, so a rerun
+  uploads nothing.
+- A cached copy is uploaded too, so every snapshot holds every source, and a release's
+  aux inputs are all under its data version.
+- A failed upload fails the stage. A cache that quietly stops being refreshed is found
+  out on the day it's needed.
+- Nothing is ever deleted. The stage ends by naming the snapshots older than the
+  newest three, for someone to delete by hand.
+
+Each object's S3 metadata says where its bytes are from:
+
+| Metadata | Holds |
+|---|---|
+| `source-url` | The source's `url`. |
+| `fetched-at` | When the bytes left that URL, in UTC. For a file downloaded before the cache was in use, the file's own timestamp. |
+| `carried-from` | Only on a cached copy: the snapshot whose run fetched the bytes. |
+
+### What isn't cached
+
+- A `local_path` source, which is in the schema already.
+- The OSM extract.
+- A source whose config sets [`"cache": false`](../schema/aux-data.md).
+
+### Credentials and `init.sh`
+
+The cache uses the AWS credentials `boto3` finds and marks every request Requester
+Pays, as the [release bucket](publish.md#the-release-layout) needs.
+[`init.sh`](../walkthroughs/init-sh.md) passes `--aux-cache` on every run, by default
+`$ABT_S3_BUCKET_PREFIX/aux-cache`, and `--update-aux-cache` only with `--publish`.
+
+!!! warning "`--update-aux-cache` writes to the bucket you name"
+    To try it, point `--aux-cache` at a scratch prefix. The default location is in the
+    bucket every consumer of the release reads.
 
 ## See also
 

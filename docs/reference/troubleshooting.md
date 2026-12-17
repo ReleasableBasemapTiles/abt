@@ -82,6 +82,23 @@ Check the `download` stage's log for `planet` under `logs/<run_id>/download/` â€
 
 Downloads verify TLS certificates. A host that sends an incomplete certificate chain fails that check even though a browser, which fetches the missing intermediate itself, loads the page fine: `www.acq.osd.mil`, the MIRTA host, is one. If the chain is broken on the server's side, set `"verify_tls": false` in that source's `import/aux_data/*.json`, as `disdi_mirta.json` does (see [Auxiliary Data](../schema/aux-data.md)); `download` then logs a warning for that source on every run. `ABT_INSECURE_DOWNLOADS=1` turns verification off for every source, so keep it to a one-off run.
 
+**`download` ends with `WARNING: N aux sources are cached copies, because their own host failed`.**
+
+Those sources were down, so `download` took each file from the newest snapshot of it in the [aux cache](../pipeline/download.md#aux-cache). The build can carry on: each line of the warning names the snapshot and, where the cache recorded it, when the file was fetched from its source, which is how old that source's data is. The file stays the cached copy on every rerun, because `download` skips a file that's in place. Once the source is back, delete `<working_dir>/aux_downloads/<file>` and, for a zip, `<name>_extracted/` and `.<name>_extracted.complete` beside it, then rerun `download -d aux`, `import -d aux` and `carto`.
+
+**`download` fails for one source with `...; and no snapshot in s3://... holds <file>` or `...; and the S3 cache could not be read: ...`.**
+
+The source's own download failed (the first half of the error) and the aux cache couldn't stand in (the second half). `no snapshot ... holds` means no run has saved that file yet: only a run with `--update-aux-cache`, which `init.sh` passes under `--publish`, writes to the cache, and a source added since the last one isn't in it. `could not be read` is about access: `Unable to locate credentials` means the run has no AWS credentials, and `AccessDenied` that they lack `s3:ListBucket` or `s3:GetObject` on the cache's prefix. Either way, wait for the source or put the file in `aux_downloads/` by hand and rerun; `download` skips a file that's in place. To take it from a snapshot yourself:
+
+```bash
+aws s3 cp --request-payer requester \
+  s3://releasable-basemap-tiles/aux-cache/<data version>/<file> <working_dir>/aux_downloads/
+```
+
+**`download` fails at `aux_cache` with `AccessDenied`.**
+
+`--update-aux-cache` (from `init.sh --publish`) uploads each aux download to the cache, and the credentials in use can't write there. A role that may write `latest/` and `releases/` also needs `s3:PutObject` under `aux-cache/`. The downloads themselves are in place, so the rerun only uploads.
+
 **`import` aborts with "OSM schema already contains data".**
 
 This is a safety check â€” a full re-import can take a long time, especially for the planet. Pass `-f`/`--force` to proceed anyway. `init.sh` never passes `--force`, so running it a second time from the start stops here, at [2/7]. After a complete run, use `init.sh --from export`; otherwise run the remaining stages with `abt-tools.py` yourself (see the [Planet walkthrough](../walkthroughs/planet.md)).
