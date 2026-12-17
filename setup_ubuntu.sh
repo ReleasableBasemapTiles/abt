@@ -103,9 +103,12 @@ else
     ABT_MONOREPO_DIR="${ABT_MONOREPO_DIR:-$ABT_WORKSPACE_DIR/rbt}"
 fi
 
-# This is a private repo, cloned over SSH using a deploy key rather than
-# HTTPS. The hostname below ("abt") is not github.com itself -- it's expected
-# to be a Host alias in ~/.ssh/config that points at ssh.github.com with its
+# Only read when this script has to clone: run from a checkout, it uses
+# that checkout. The repository is public, so
+# https://github.com/ReleasableBasemapTiles/abt.git clones with no
+# credentials. The default below is older than that: an SSH URL for a deploy
+# key, whose hostname ("abt") is not github.com itself -- it's expected to
+# be a Host alias in ~/.ssh/config that points at ssh.github.com with its
 # own IdentityFile, e.g.:
 #
 #   Host abt
@@ -117,8 +120,8 @@ fi
 #
 # Cloning via git@github.com:... directly would skip that alias and fall
 # back to your default SSH identity, which a deploy key can't authenticate
-# as. Override to a plain https://github.com/... URL instead if this becomes
-# public, or if you're not using a deploy key.
+# as. On a host with no such alias the default can't clone: set ABT_REPO to
+# the HTTPS URL there.
 ABT_REPO="${ABT_REPO:-git@abt:ReleasableBasemapTiles/abt.git}"
 CLONE_REPO="${CLONE_REPO:-true}"
 
@@ -2297,12 +2300,13 @@ fi
 
 # --- 7b. AWS CLI v2 ----------------------------------------------------------------
 #
-# Only needed for init.sh's --overture (Overture's own anonymous S3 sync
-# still works without it via boto3, but init.sh's --overture preflight and
-# its final upload step both shell out to `aws`) and --overture/plain S3
-# upload paths -- see init.sh's own AWS_ACCESS_KEY_ID/etc. checks. Installed
-# via the official installer rather than `apt install awscli`, which ships
-# the older v1 line on Ubuntu 26.04.
+# Only needed for the Overture scripts: fetch.sh, which init.sh's --overture
+# runs (and checks for `aws` before it starts), and land_cover_extract.sh.
+# Both sync from Overture's public bucket with it, unsigned. Nothing
+# else shells out to `aws`: download's aux cache and Overture aux sources,
+# and publish at init.sh's last step, all go through boto3. Installed via
+# the official installer rather than `apt install awscli`, which ships the
+# older v1 line on Ubuntu 26.04.
 
 if [[ "$INSTALL_AWSCLI" == "true" ]]; then
     stage "Installing AWS CLI v2"
