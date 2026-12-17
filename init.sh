@@ -12,34 +12,38 @@ set -euo pipefail
 # as that projection is tiled, trading re-shard work on a later re-run for a
 # much smaller disk footprint. Accepts the same optional projection-list
 # argument as --overture.
-# --projections overrides which EPSG codes [4/6]-[6/6] run for (space-
+# --projections overrides which EPSG codes [4/7]-[7/7] run for (space-
 # separated, default "3857 3395 4087"). 3857 is the one case every derived
 # path below special-cases (see workspace_for and friends); any other value
 # is assumed metres-based and run through --projection-override, same as
 # 3395/4087 always were.
 # --contours folds contours_<srs>.mbtiles from the given directory into each
 # projection's bundle via -q, alongside Overture buildings if also enabled.
-# --from export skips [1/6]-[3/6] (download/import/carto) and jumps straight
-# to [4/6], after a preflight verifies with ogrinfo that every projection's
+# --from export skips [1/7]-[3/7] (download/import/carto) and jumps straight
+# to [4/7], after a preflight verifies with ogrinfo that every projection's
 # workspace already holds a complete, readable .fgb for each export layer --
 # see the preflight below. Aborts up front, before touching Postgres or
 # launching --overture's background pipeline, if any .fgb is missing or
 # unreadable. Defaults to "download", i.e. the full pipeline from the top.
-# --no-upload stops after [5/6]: no S3 upload, and none of the AWS checks
-# it needs.
+# --publish makes [7/7] write to S3. Without it [7/7] is a dry run: it checks
+# the build and prints what publishing would do. A release is 3857, 3395 and
+# 4087 together, so --publish needs all three listed.
+# --no-upload stops after [6/7]: no publish step at all, not even the dry
+# run, so nothing reads the bucket.
 # -h/--help prints the flags and the environment variables (see config).
 usage() {
     cat <<'USAGE'
 Usage: init.sh [options]
 
-Runs download, import and carto once, then export, bundler and an S3 upload
-for each projection, the projections in parallel. Only one init.sh can run
-per run directory (ABT_RUN_DIR) at a time; a second exits before starting
-any work.
+Runs download, import and carto once, then export and bundler for each
+projection, the projections in parallel, then converts the 3857 and 4087
+bundles to PMTiles and plans a publish to the S3 release layout. Nothing is
+written to S3 without --publish. Only one init.sh can run per run directory
+(ABT_RUN_DIR) at a time; a second exits before starting any work.
 See docs/walkthroughs/init-sh.md.
 
 Options:
-  --projections "<codes>"       EPSG codes to export, bundle and upload
+  --projections "<codes>"       EPSG codes to export and bundle
                                 (default "3857 3395 4087")
   --from download|export        download (the default) runs every stage;
                                 export reuses each projection's .fgb files
@@ -50,8 +54,11 @@ Options:
   --overture-clean ["<codes>"]  As --overture, deleting each projection's
                                 shards once it's tiled
   --contours <dir>              Bundle <dir>/contours_<srs>.mbtiles in too
-  --no-upload                   Stop after the bundler: no S3 upload, no AWS
-                                checks
+  --publish                     Publish the build to S3: move the release in
+                                latest/ to releases/, upload this one. Needs
+                                all of 3857 3395 4087 and ABT_STYLES_VERSION.
+                                Without it the last step is a dry run
+  --no-upload                   Skip the publish step, dry run included
   -h, --help                    Show this help
 
 Environment variables (default in brackets):
@@ -63,8 +70,14 @@ Environment variables (default in brackets):
   ABT_SCHEMA_DIR        Schema directory [rbt-schema next to init.sh]
   ABT_TOOLS             The CLI [abtv2-tools/abt-tools.py next to init.sh]
   ABT_JOBS              Workers per stage, and per projection [12]
-  ABT_S3_BUCKET_PREFIX  Upload prefix; projection <srs> goes to
-                        <prefix>/<srs>/ [s3://data-478728046499-us-east-1-an]
+  ABT_S3_BUCKET_PREFIX  Root of the release layout (latest/, releases/)
+                        [s3://releasable-basemap-tiles]
+  ABT_DATA_VERSION      Version stamped on every bundle and published,
+                        YYYY-MM-DD.N [today's UTC date, with .0]
+  ABT_STYLES_VERSION    Styles version for the manifest; needed by --publish
+  ABT_SCHEMA_VERSION    Schema version for the manifest [this checkout's
+                        git tag]
+  AWS_DEFAULT_REGION    Region for the AWS calls [us-east-1]
   PYTHON                Python interpreter [python]
   PG_HOST PG_PORT PG_USER PG_PASSWORD PG_DB
                         Postgres connection, named as in setup_ubuntu.sh
@@ -87,6 +100,7 @@ PROJECTIONS=(3857 3395 4087)
 CONTOURS_DIR=""
 START_STAGE="download"
 UPLOAD=true
+PUBLISH=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --overture)
@@ -134,6 +148,10 @@ while [[ $# -gt 0 ]]; do
             UPLOAD=false
             shift
             ;;
+        --publish)
+            PUBLISH=true
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -162,6 +180,32 @@ case "$START_STAGE" in
         exit 1
         ;;
 esac
+if [[ "$PUBLISH" == true && "$UPLOAD" != true ]]; then
+    echo "ERROR: --publish and --no-upload contradict each other" >&2
+    exit 1
+fi
+
+# A release is these three projections together (abt/publish.py's
+# RELEASE_FILES), so only a run that builds exactly this set can be
+# published; any other list still builds, and [7/7] says why it stops there.
+RELEASE_PROJECTIONS="3395 3857 4087"
+# sort, not sort -u: a code listed twice runs twice in one working directory,
+# and that isn't a build to publish.
+listed_projections="$(printf '%s\n' "${PROJECTIONS[@]}" | sort | tr '\n' ' ')"
+if [[ "${listed_projections% }" == "$RELEASE_PROJECTIONS" ]]; then
+    IS_RELEASE_SET=true
+else
+    IS_RELEASE_SET=false
+fi
+if [[ "$PUBLISH" == true && "$IS_RELEASE_SET" != true ]]; then
+    echo "ERROR: --publish needs --projections to be 3857 3395 4087, the three a release is made of (got '${PROJECTIONS[*]}')" >&2
+    exit 1
+fi
+# The projections that also ship a PMTiles archive, converted at [6/7].
+PMTILES_PROJECTIONS=()
+for srs in "${PROJECTIONS[@]}"; do
+    [[ "$srs" != 3857 && "$srs" != 4087 ]] || PMTILES_PROJECTIONS+=("$srs")
+done
 
 # --- config ---
 # Everything but PROVIDER, KIND and ZOOM can be overridden from the
@@ -174,6 +218,13 @@ INIT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ABT_WORKSPACE_DIR="${ABT_WORKSPACE_DIR:-/rbt}"
 ABT_TOOLS="${ABT_TOOLS:-$INIT_DIR/abtv2-tools/abt-tools.py}"
 WORKSPACE="${ABT_RUN_DIR:-$ABT_WORKSPACE_DIR/run-planet}"
+# No trailing slash. Every other projection's directory is "$WORKSPACE-<srs>",
+# and publish works the same names out from the path, where /data/run/ and
+# /data/run are one directory: left on, this script would build 3395 in
+# /data/run/-3395 and publish would look for it in /data/run-3395.
+while [[ "$WORKSPACE" == */ && "$WORKSPACE" != / ]]; do
+    WORKSPACE="${WORKSPACE%/}"
+done
 SCHEMA="${ABT_SCHEMA_DIR:-$INIT_DIR/rbt-schema}"
 JOBS="${ABT_JOBS:-12}"
 # Exported because the Overture scripts read it too.
@@ -181,15 +232,26 @@ export PYTHON="${PYTHON:-python}"
 PROVIDER="env"
 KIND="planet"
 ZOOM=13
-# Destination prefix for [6/6] -- each projection uploads to
-# $S3_BUCKET_PREFIX/<srs>/, e.g. .../3857/RBT.mbtiles.
-S3_BUCKET_PREFIX="${ABT_S3_BUCKET_PREFIX:-s3://data-478728046499-us-east-1-an}"
+# Root of the release layout [7/7] publishes to: latest/<srs>/RBT.* and
+# releases/<data version>/ (see abt/publish.py). A Requester Pays bucket.
+S3_BUCKET_PREFIX="${ABT_S3_BUCKET_PREFIX:-s3://releasable-basemap-tiles}"
+# One data version for the whole run, fixed here rather than left to each
+# bundler's own default (the UTC date it starts on): the three bundlers start
+# together but can straddle midnight UTC, and publish refuses bundles that
+# disagree. Fixing it up front is also what lets --publish's preflight check,
+# before any work, that this version isn't already in the bucket. Exported
+# because bundler and publish both read it.
+export ABT_DATA_VERSION="${ABT_DATA_VERSION:-$(date -u +%Y-%m-%d).0}"
 # Only read when --overture is passed.
 OVERTURE_DIR="${ABT_OVERTURE_DIR:-$ABT_WORKSPACE_DIR/overture}"
 OVERTURE_SCRIPTS="$SCHEMA/scripts/overture"
 
 if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: ABT_JOBS must be a positive whole number, got '$JOBS'" >&2
+    exit 1
+fi
+if [[ ! "$ABT_DATA_VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+$ ]]; then
+    echo "ERROR: ABT_DATA_VERSION must look like YYYY-MM-DD.N, e.g. 2026-10-08.0 (got '$ABT_DATA_VERSION')" >&2
     exit 1
 fi
 command -v "$PYTHON" >/dev/null 2>&1 || { echo "ERROR: $PYTHON is not on PATH (activate the abtv2 env, or set PYTHON)" >&2; exit 1; }
@@ -212,7 +274,7 @@ overture_for() {
 # True when every listed projection's Overture buildings output already
 # exists (e.g. from an earlier --overture run) -- used below to skip
 # re-launching the multi-hour fetch+tile pipeline while still folding the
-# existing file into [5/6] via -q, exactly as a fresh run would. tile.sh
+# existing file into [5/7] via -q, exactly as a fresh run would. tile.sh
 # itself always runs tippecanoe with --force and has no such check, so
 # without this a re-run of --overture (e.g. alongside --from export) would
 # re-tile buildings from scratch every time. Existence is enough to go on:
@@ -230,10 +292,6 @@ contours_for() {
     echo "$CONTOURS_DIR/contours_$1.mbtiles"
 }
 
-upload_name_for() {
-    if [[ "$1" == 3857 ]]; then echo "RBT.mbtiles"; else echo "RBT.btis"; fi
-}
-
 # The connection every stage uses (-p env). Set from PG_* rather than taken
 # from any PG* already exported, so a shell still pointed at another
 # database (the Norway walkthrough's, say) can't send this build into it.
@@ -243,30 +301,31 @@ export PGUSER="${PG_USER:-rbt}"
 export PGPASSWORD="${PG_PASSWORD:-rbt}"
 export PGDATABASE="${PG_DB:-rbt}"
 
-# Region for the S3_BUCKET_PREFIX bucket above.
-export AWS_DEFAULT_REGION="us-east-1"
+# Region for the AWS calls ([7/7], and --overture's aws CLI): the one
+# already exported, else us-east-1. Both follow S3's redirect to a bucket in
+# another region.
+export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 
-# Fail fast on missing AWS credentials now, before hours of download/import/
-# export work, rather than discovering it only at the [6/6] upload step.
-# The AWS CLI picks up AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/
-# AWS_SESSION_TOKEN from the environment automatically (these look like STS
-# temporary credentials, given the session token) -- this script only
-# checks they're present, it doesn't fetch or refresh them, so export
-# current ones before running. --no-upload skips these checks along with
-# the upload.
-if [[ "$UPLOAD" == true ]]; then
-    command -v aws >/dev/null 2>&1 || { echo "aws CLI is required for the [6/6] upload but was not found on PATH (or pass --no-upload)" >&2; exit 1; }
-    : "${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID must be exported for the aws s3 cp step (or pass --no-upload)}"
-    : "${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY must be exported for the aws s3 cp step (or pass --no-upload)}"
-    : "${AWS_SESSION_TOKEN:?AWS_SESSION_TOKEN must be exported for the aws s3 cp step (or pass --no-upload)}"
+# No AWS credential variables are checked here. [7/7] goes through boto3's
+# own credential chain (environment, profile, instance role), so long-lived
+# keys with no AWS_SESSION_TOKEN work, and a run without --publish needs no
+# credentials at all: its dry run says it could not read the bucket and
+# carries on. With --publish, credentials are proved by using them, in the
+# publish preflight further down.
+
+# Same fail-fast rationale as the other tool checks, for [6/7]: without this
+# a host that was set up before setup_ubuntu.sh installed pmtiles would only
+# find out after the bundler, a day or more in.
+if [[ "${#PMTILES_PROJECTIONS[@]}" -gt 0 ]]; then
+    command -v pmtiles >/dev/null 2>&1 || { echo "pmtiles is required to convert the ${PMTILES_PROJECTIONS[*]} bundle(s) at [6/7] but was not found on PATH (setup_ubuntu.sh installs it)" >&2; exit 1; }
 fi
 
-# Same fail-fast rationale as the AWS credential checks above, for the
-# Overture pipeline's own dependencies. Only this pipeline needs duckdb:
+# Same fail-fast rationale again, for the Overture pipeline's own
+# dependencies. Only this pipeline needs duckdb:
 # setup_ubuntu.sh installs it unless INSTALL_DUCKDB=false, and a host set up
 # by hand may not have it. The pipeline runs in the background (see below),
 # so a missing binary would otherwise only surface in
-# $OVERTURE_DIR/overture.log at the [5/6] wait_jobs join instead of here.
+# $OVERTURE_DIR/overture.log at the [5/7] wait_jobs join instead of here.
 # ogr2ogr (from the same GDAL install --from export's own ogrinfo check
 # below already relies on) is what shard.sh now uses to reproject non-3857
 # targets -- see rbt-schema/scripts/overture/README.md's "Other projections"
@@ -283,7 +342,7 @@ fi
 # NOTE rather than erroring, so a missing/misnamed contours file would
 # otherwise ship a bundle with no contours instead of failing loudly; and an
 # untagged reprojected contours file would otherwise only surface as a
-# bundler ValueError at [5/6], hours in. 3857 contours must carry no crs row,
+# bundler ValueError at [5/7], hours in. 3857 contours must carry no crs row,
 # matching the convention Overture/export output already follow for the
 # default projection; non-3857 contours get tagged in place if bare, or
 # rejected if already tagged with some other EPSG code than requested.
@@ -314,7 +373,7 @@ fi
 # Same fail-fast rationale again, for --from export: verified here, before
 # the Overture launch below, so a missing or truncated .fgb aborts before a
 # multi-hour background fetch+tile pipeline ever starts, rather than only
-# once [4/6] is reached.
+# once [4/7] is reached.
 if [[ "$START_STAGE" == export ]]; then
     command -v ogrinfo >/dev/null 2>&1 || { echo "ogrinfo is required for --from export but was not found on PATH" >&2; exit 1; }
 fi
@@ -388,11 +447,11 @@ fi
 # Same fail-fast rationale again: verifies every non-3857 projection's PROJ
 # transform agrees between pyproj and whichever reprojecting engines are
 # reachable (the GDAL behind shard.sh's ogr2ogr, and PostGIS; DuckDB is only
-# reported) before either the background Overture pipeline or [4/6] export
+# reported) before either the background Overture pipeline or [4/7] export
 # spends hours producing coordinates that later turn out to disagree by
 # tens of kilometers -- see check_proj_agreement.py and this pipeline's
 # README.md for the PROJ 9.8.0 ellipsoidal-eqc background that motivates
-# this. Runs regardless of --overture/--from: [4/6] export's own PostGIS
+# this. Runs regardless of --overture/--from: [4/7] export's own PostGIS
 # ST_Transform is just as exposed to a stale PROJ as the Overture pipeline
 # is, so this isn't specific to either one. A mismatch aborts here via
 # check_proj_agreement.py's own nonzero exit plus this script's set -e,
@@ -406,6 +465,17 @@ if [[ "${#NON_3857_PROJECTIONS[@]}" -gt 0 ]]; then
     "$PYTHON" "$OVERTURE_SCRIPTS/check_proj_agreement.py" "${NON_3857_PROJECTIONS[@]}"
 fi
 
+# Same fail-fast rationale again, for --publish: everything [7/7] would
+# refuse on that can be known before the build exists -- no credentials, no
+# access to the bucket, a data version that is already published, latest/
+# left without a manifest by an interrupted publish, no styles version.
+# Read-only. Credentials that expire during the run still fail at [7/7], with
+# the build finished and `abt-tools.py publish` there to run again.
+if [[ "$PUBLISH" == true ]]; then
+    echo "[preflight] checking $S3_BUCKET_PREFIX can take release $ABT_DATA_VERSION"
+    "$PYTHON" "$ABT_TOOLS" publish -w "$WORKSPACE" --destination "$S3_BUCKET_PREFIX" --preflight
+fi
+
 # One init.sh at a time per run directory. Two runs sharing $WORKSPACE
 # download to the same files and write the same flatgeobuf/, mbtiles/ and
 # bundled/ (and each other projection's <dir>-<srs>, which is named after
@@ -416,17 +486,18 @@ fi
 # a run is certain to write. With ABT_RUN_DIR set, nothing has to exist at
 # $ABT_WORKSPACE_DIR, and two runs given one ABT_RUN_DIR collide whatever
 # their data roots are. It does not cover the database: two runs with
-# different run directories and the same PG_DB still collide.
+# different run directories and the same PG_DB still collide. Nor the
+# bucket: two runs with --publish race at [7/7].
 #
 # Same shape as rbt-schema/scripts/overture/lock.sh: fail at once rather than
 # wait, name the holder, and let the kernel release the lock however this
 # process ends. Descriptor 8, since the Overture scripts take their own lock
 # on 9. Every command init.sh starts below inherits the descriptor,
-# deliberately: if init.sh is killed outright, a stage (abt-tools.py), an
-# Overture script or an upload it left running still holds the lock. The
+# deliberately: if init.sh is killed outright, a stage (abt-tools.py,
+# publish included) or an Overture script it left running still holds the lock. The
 # tools a stage starts do not, because Python closes inherited descriptors
-# in its children: an imposm or tippecanoe orphaned by a killed stage keeps
-# writing with the lock released.
+# in its children: an imposm, tippecanoe or pmtiles orphaned by a killed
+# stage keeps writing with the lock released.
 command -v flock >/dev/null 2>&1 || { echo "ERROR: flock (util-linux) is required to lock $WORKSPACE but was not found on PATH" >&2; exit 1; }
 INIT_LOCK="$WORKSPACE/.init.lock"
 mkdir -p "$WORKSPACE" || { echo "ERROR: cannot create the run directory $WORKSPACE (set ABT_RUN_DIR, or ABT_WORKSPACE_DIR for the default)" >&2; exit 1; }
@@ -437,7 +508,7 @@ if ! flock -n 8; then
     lock_holder="$(cat "$INIT_LOCK" 2>/dev/null || true)"
     echo "ERROR: another init.sh run is using $WORKSPACE (PID ${lock_holder:-unknown} holds $INIT_LOCK)." >&2
     echo "       Wait for it to finish, or stop it. If that PID has gone, something it started is still running:" >&2
-    echo "       pgrep -af 'abt-tools.py|fetch.sh|shard.sh|tile.sh|duckdb|tippecanoe|aws s3'" >&2
+    echo "       pgrep -af 'abt-tools.py|fetch.sh|shard.sh|tile.sh|duckdb|tippecanoe|pmtiles|aws s3'" >&2
     exit 1
 fi
 truncate -s 0 "$INIT_LOCK"
@@ -482,7 +553,7 @@ resolve_bundled() {
 
 # Cleans up the background Overture job (if one was started) on any exit --
 # normal, Ctrl-C, or an aborting `set -e` elsewhere in this script. Without
-# this, a failure at [4/6]-[6/6] would leave fetch.sh/tile.sh (and their own
+# this, a failure at [4/7]-[7/7] would leave fetch.sh/tile.sh (and their own
 # xargs/duckdb/tippecanoe children) running unattended, and a second init.sh
 # run started afterward would then race that orphan for the same data dir --
 # exactly the corruption rbt-schema/scripts/overture/lock.sh's flock exists
@@ -508,11 +579,11 @@ trap cleanup_overture EXIT INT TERM
 # independent of the Postgres-based stages below -- DuckDB reads Overture's
 # GeoParquet straight from S3 and tippecanoe tiles it, no import/carto
 # involved. Started here, in the background, so its multi-hour fetch+shard
-# time overlaps with [1/6]-[4/6] instead of adding to the critical path.
+# time overlaps with [1/7]-[4/7] instead of adding to the critical path.
 # Output is redirected to a log file rather than the console: shard.sh emits
 # one done/skip line per input file (there are thousands), which would
-# otherwise bury the [n/6] progress markers below. Joined via wait_jobs just
-# before [5/6] -- the first stage that actually needs its output -- so a
+# otherwise bury the [n/7] progress markers below. Joined via wait_jobs just
+# before [5/7] -- the first stage that actually needs its output -- so a
 # failed Overture run aborts the script there instead of silently bundling
 # without buildings.
 if [[ "$RUN_OVERTURE" == true ]]; then
@@ -522,8 +593,8 @@ if [[ "$RUN_OVERTURE" == true ]]; then
         echo "[overture] starting in background (log: $OVERTURE_DIR/overture.log)"
         mkdir -p "$OVERTURE_DIR"
         # With --overture-clean, each tile.sh drops its own parts dir as it finishes,
-        # so every shard set is gone well before [5/6]/[6/6] need room for the
-        # bundles. Note it does not lower the *peak*: fetch.sh shards every listed
+        # so every shard set is gone well before [5/7]/[6/7] need room for the
+        # bundles and archives. Note it does not lower the *peak*: fetch.sh shards every listed
         # projection before any tiling starts, so all of them still coexist during
         # that phase. Interleaving fetch and tile per projection would be the fix
         # if peak, not tail, is what's tight.
@@ -540,16 +611,16 @@ if [[ "$RUN_OVERTURE" == true ]]; then
 fi
 
 if [[ "$START_STAGE" == download ]]; then
-    echo "[1/6] download"
+    echo "[1/7] download"
     "$PYTHON" "$ABT_TOOLS" download -w "$WORKSPACE" -s "$SCHEMA" -d all -k "$KIND" -n "$JOBS"
 
-    echo "[2/6] import"
+    echo "[2/7] import"
     "$PYTHON" "$ABT_TOOLS" import -w "$WORKSPACE" -s "$SCHEMA" -d all -n "$JOBS" -p "$PROVIDER" -k "$KIND"
 
-    echo "[3/6] carto"
+    echo "[3/7] carto"
     "$PYTHON" "$ABT_TOOLS" carto -w "$WORKSPACE" -s "$SCHEMA" -p "$PROVIDER"
 else
-    echo "[1-3/6] skipped (--from export): reusing verified .fgb files"
+    echo "[1-3/7] skipped (--from export): reusing verified .fgb files"
 fi
 
 # Every listed projection -- 3857 (Web Mercator, no override) plus any others
@@ -563,7 +634,7 @@ fi
 # pool, so this briefly runs up to len(PROJECTIONS)x $JOBS worker processes
 # at once -- lower $JOBS if that would oversubscribe this host's CPU/IO/
 # Postgres connections.
-echo "[4/6] export (${PROJECTIONS[*]}, in parallel)"
+echo "[4/7] export (${PROJECTIONS[*]}, in parallel)"
 pids=()
 for srs in "${PROJECTIONS[@]}"; do
     proj_flag=()
@@ -588,7 +659,7 @@ fi
 # above. Bundler.tile_list *drops* any -q path that doesn't exist, printing
 # only a NOTE rather than erroring, so a wrong path here would produce a
 # bundle missing a layer instead of failing loudly.
-echo "[5/6] bundler (${PROJECTIONS[*]}, in parallel)"
+echo "[5/7] bundler (${PROJECTIONS[*]}, in parallel)"
 pids=()
 for srs in "${PROJECTIONS[@]}"; do
     q=()
@@ -603,28 +674,61 @@ for srs in "${PROJECTIONS[@]}"; do
 done
 wait_jobs "${pids[@]}"
 
-if [[ "$UPLOAD" == true ]]; then
-    echo "[6/6] upload bundles to S3 (${PROJECTIONS[*]}, in parallel)"
-else
-    echo "[6/6] upload skipped (--no-upload); bundles:"
-fi
-# Resolved for every projection up front, before any upload starts (rather
-# than interleaved with the background aws s3 cp loop below), so one
-# workspace's bundle being missing/misnamed aborts here -- before any partial
-# set of uploads begins -- same fail-fast intent as the checks earlier in
-# this script.
-declare -A bundled_paths
-for srs in "${PROJECTIONS[@]}"; do
-    bundled_paths["$srs"]="$(resolve_bundled "$(workspace_for "$srs")")"
-    [[ "$UPLOAD" == true ]] || echo "  $srs: ${bundled_paths[$srs]}"
-done
-if [[ "$UPLOAD" == true ]]; then
+# 3857 and 4087 also ship as a PMTiles archive, converted from the bundle
+# the bundler just finished (3395 ships as .btis only). The stage runs
+# `pmtiles convert` with --tmpdir set to bundled/, where the archive is
+# written, so its temp file -- about the size of the archive -- lands on the
+# build volume rather than in /tmp; each conversion needs about twice its
+# archive's size free there. Both run at once, each in its own workspace.
+if [[ "${#PMTILES_PROJECTIONS[@]}" -gt 0 ]]; then
+    echo "[6/7] pmtiles (${PMTILES_PROJECTIONS[*]}, in parallel)"
     pids=()
-    for srs in "${PROJECTIONS[@]}"; do
-        aws s3 cp "${bundled_paths[$srs]}" "$S3_BUCKET_PREFIX/$srs/$(upload_name_for "$srs")" &
+    for srs in "${PMTILES_PROJECTIONS[@]}"; do
+        "$PYTHON" "$ABT_TOOLS" pmtiles -w "$(workspace_for "$srs")" &
         pids+=("$srs:$!")
     done
     wait_jobs "${pids[@]}"
+else
+    echo "[6/7] pmtiles skipped: only 3857 and 4087 get a PMTiles archive, and neither is listed"
+fi
+
+# Prints what the run built, for the cases below that stop short of the
+# publish step. resolve_bundled exits non-zero (aborting, via set -e) on a
+# workspace with no bundle.
+print_built() {
+    local srs bundle
+    for srs in "${PROJECTIONS[@]}"; do
+        bundle="$(resolve_bundled "$(workspace_for "$srs")")"
+        echo "  $srs: $bundle"
+        if [[ "$srs" == 3857 || "$srs" == 4087 ]]; then
+            echo "  $srs: $(workspace_for "$srs")/bundled/joined.pmtiles"
+        fi
+    done
+}
+
+# The publish step is abt-tools.py publish, which also runs on its own
+# against these same directories. It names the files (RBT.btis for 3395,
+# RBT.mbtiles and RBT.pmtiles for 3857 and 4087), checks every bundle carries
+# $ABT_DATA_VERSION and its projection's crs, moves the release in latest/ to
+# releases/, uploads, and writes latest/manifest.json last. It only writes
+# with --execute, which it gets here only from --publish.
+if [[ "$UPLOAD" != true ]]; then
+    echo "[7/7] publish skipped (--no-upload); built:"
+    print_built
+elif [[ "$IS_RELEASE_SET" != true ]]; then
+    echo "[7/7] publish skipped: a release is 3857 3395 4087 together, and this run built ${PROJECTIONS[*]}; built:"
+    print_built
+elif [[ "$PUBLISH" == true ]]; then
+    echo "[7/7] publish release $ABT_DATA_VERSION to $S3_BUCKET_PREFIX"
+    "$PYTHON" "$ABT_TOOLS" publish -w "$WORKSPACE" --destination "$S3_BUCKET_PREFIX" --execute
+else
+    echo "[7/7] publish (dry run: nothing is written to $S3_BUCKET_PREFIX without --publish)"
+    # Every stage has finished and nothing was going to be written, so a
+    # refusal here is reported, not fatal. It can be about the bucket (this
+    # data version is already published) or about the build (the bundles
+    # disagree), so the message doesn't say the build is fine.
+    "$PYTHON" "$ABT_TOOLS" publish -w "$WORKSPACE" --destination "$S3_BUCKET_PREFIX" \
+        || echo "  the publish dry run failed (above): this build can't be published as it stands; its files are in place" >&2
 fi
 
 echo "done."

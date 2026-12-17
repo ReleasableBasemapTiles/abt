@@ -8,91 +8,24 @@ directory ($ABT_RUN_DIR, by default $ABT_WORKSPACE_DIR/run-planet) because
 that is where a run writes: the data root need not exist when ABT_RUN_DIR
 points elsewhere.
 
-Runs the real script with a stand-in for $PYTHON that records each stage it
-is asked to run instead of running it. Where the host has no flock(1)
-(macOS), a stand-in makes the same flock(2) call on the inherited descriptor.
+Runs the real script through init_harness, which replaces $PYTHON with a
+stand-in that records each stage it is asked to run instead of running it.
 """
 
 import fcntl
-import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-INIT_SH = Path(__file__).resolve().parents[1] / "init.sh"
-
-# Stands in for `$PYTHON $ABT_TOOLS <stage> ...`: logs the stage, and leaves
-# the bundle init.sh looks for after the bundler.
-STUB_PYTHON = """#!/usr/bin/env bash
-echo "$2" >> "$STUB_LOG"
-if [[ "$2" == bundler ]]; then
-  while (( $# )); do
-    if [[ "$1" == "-w" ]]; then mkdir -p "$2/bundled"; : > "$2/bundled/joined.mbtiles"; fi
-    shift
-  done
-fi
-"""
-
-STUB_FLOCK = f"""#!{sys.executable}
-import fcntl, sys
-operation, descriptor = fcntl.LOCK_EX, None
-for arg in sys.argv[1:]:
-    if arg == "-n":
-        operation |= fcntl.LOCK_NB
-    elif arg == "-s":
-        operation = (operation & fcntl.LOCK_NB) | fcntl.LOCK_SH
-    elif arg != "-x":
-        descriptor = int(arg)
-try:
-    fcntl.flock(descriptor, operation)
-except OSError:
-    sys.exit(1)
-"""
+from init_harness import run_init as _run_init, stages_run as _stages_run
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
 
-def _run_init(tmp_path: Path, **overrides: str) -> subprocess.CompletedProcess:
-    """Runs init.sh with the data root at tmp_path/rbt; `overrides` are
-    environment variables set on top, such as ABT_RUN_DIR."""
-    stub_dir = tmp_path / "bin"
-    stub_dir.mkdir(exist_ok=True)
-    stubs = {"python-stub": STUB_PYTHON}
-    if shutil.which("flock") is None:
-        stubs["flock"] = STUB_FLOCK
-    for name, body in stubs.items():
-        (stub_dir / name).write_text(body)
-        (stub_dir / name).chmod(0o755)
-    (tmp_path / "schema" / "export").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "abt-tools.py").touch()
-
-    env = dict(
-        os.environ,
-        PATH=f"{stub_dir}{os.pathsep}{os.environ['PATH']}",
-        PYTHON=str(stub_dir / "python-stub"),
-        ABT_TOOLS=str(tmp_path / "abt-tools.py"),
-        ABT_SCHEMA_DIR=str(tmp_path / "schema"),
-        ABT_WORKSPACE_DIR=str(tmp_path / "rbt"),
-        STUB_LOG=str(tmp_path / "stages.log"),
-    )
-    for name in ("ABT_RUN_DIR", "ABT_OVERTURE_DIR", "ABT_JOBS"):
-        env.pop(name, None)
-    env.update(overrides)
-    return subprocess.run(
-        ["bash", str(INIT_SH), "--no-upload", "--projections", "3857"],
-        env=env, capture_output=True, text=True, timeout=60,
-    )
-
-
-def _stages_run(tmp_path: Path) -> list:
-    log = tmp_path / "stages.log"
-    return log.read_text().split() if log.exists() else []
-
-
-ALL_STAGES = ["download", "import", "carto", "export", "bundler"]
+# With --no-upload and 3857 alone (init_harness's default arguments): every
+# stage but publish, pmtiles included since 3857 ships an archive.
+ALL_STAGES = ["download", "import", "carto", "export", "bundler", "pmtiles"]
 
 
 def _hold_lock(run_dir: Path):

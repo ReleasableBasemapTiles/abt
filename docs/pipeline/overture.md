@@ -107,7 +107,7 @@ engine that disagrees with `pyproj` by more than 1mm
 check, with a report naming both PROJ versions and the size of the
 disagreement. [`init.sh`](../walkthroughs/init-sh.md) runs this automatically
 for every non-`3857` entry in `--projections`, before either the background
-Overture pipeline or `[4/6] export` starts.
+Overture pipeline or `[4/7] export` starts.
 
 ## Pinning the Overture release
 
