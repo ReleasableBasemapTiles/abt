@@ -476,6 +476,29 @@ fn join_warns_exactly_when_its_sqlite_has_the_shared_page_cache() {
 }
 
 #[test]
+fn a_build_that_read_the_crates_cargo_config_has_private_page_caches() {
+    // cargo gives .cargo/config.toml's [env] to rustc as well as to
+    // libsqlite3-sys's build script, so this is the flag exactly when the
+    // build read that file: one made in the crate's directory, as CI and
+    // setup_ubuntu.sh make it. Then SQLite must report the option gone. If
+    // libsqlite3-sys stopped honouring the variable, the join would be 3.7
+    // times slower at 16 threads and nothing else here would notice.
+    let flags = option_env!("LIBSQLITE3_FLAGS").unwrap_or("");
+    if !flags.split_whitespace().any(|flag| flag == "-USQLITE_ENABLE_MEMORY_MANAGEMENT") {
+        return;
+    }
+    let dir = scratch_dir("sqlite_private_cache");
+    let (a, b) = two_layers(&dir);
+
+    let output = join(&dir.join("out.mbtiles"), &[&a, &b], &[]);
+
+    assert_ok(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["sqlite_shared_page_cache"], false);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("shared page cache"));
+}
+
+#[test]
 fn version_flag_names_the_binary() {
     let output = Command::new(binary()).arg("--version").output().unwrap();
 
