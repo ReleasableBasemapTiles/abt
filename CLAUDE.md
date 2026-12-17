@@ -78,6 +78,7 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
   it runs only if the PR touches one of these:
   - `docs/`, `mkdocs.yml`, `requirements-docs.txt`, or the workflow file itself
   - `CONTRIBUTING.md`, whose commit rules `docs/project/contributing.md` includes by snippet
+  - `CLAUDE.md`, whose offline schema check `docs/schema/adding-a-layer.md` includes the same way
   - `abtv2-tools/`
   - one of `rbt-schema/{export,import/aux_data,tile-metadata,carto_sql}/`
 
@@ -130,6 +131,11 @@ Both directories are git subtrees. Every merge to `main` publishes each one, wit
 
 ## Changing `rbt-schema/`
 
+The step-by-step procedure for adding, changing, or disabling a layer, and for verifying the
+result, is `docs/schema/adding-a-layer.md`
+(<https://ReleasableBasemapTiles.github.io/abt/schema/adding-a-layer/>). The rules below are what
+it rests on.
+
 Schema files refer to each other only by name. `pytest tests`, from the repo root, checks most of
 those references offline, and CI runs it on every PR that touches `rbt-schema/`. `mkdocs build
 --strict` checks the headers and `THEMES`. Anything else surfaces only in a real run, so keep the
@@ -174,6 +180,9 @@ files consistent yourself:
 This offline check covers all three naming rules and doesn't need Postgres. Run it from
 `abtv2-tools/`:
 
+<!-- docs/schema/adding-a-layer.md includes the block between these two markers, so the check
+     exists in one place. Keep the markers outside the code fence. -->
+<!-- --8<-- [start:schema-check] -->
 ```bash
 python - <<'EOF'
 import importlib.util, json, re
@@ -197,6 +206,7 @@ hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); hoo
 print("schema OK")
 EOF
 ```
+<!-- --8<-- [end:schema-check] -->
 
 ## Python conventions (`abtv2-tools/abt/`)
 

@@ -2,7 +2,7 @@
 header comments and rbt-schema/export/*.json.
 
 Every layer-building script in rbt-schema/carto_sql/ carries a structured
-header (see docs/schema/carto-sql.md):
+header (see "Script headers" on docs/schema/adding-a-layer.md):
 
     -- LAYER: Water — Polygons
     -- Schema:        export
@@ -11,9 +11,9 @@ header (see docs/schema/carto-sql.md):
     -- Sources:       osm.osm_water_polygon
     --                aux_data.osm_ocean
 
-This hook parses that header (31 of the 34 scripts have one; the exceptions
-are the sequential prefix/suffix scripts 000_/001_/099_, which build no
-layer of their own) plus each script's own `CREATE MATERIALIZED VIEW
+This hook parses that header (every script has one except those listed in
+NON_LAYER_SCRIPTS: the sequential prefix/suffix scripts 000_/001_/099_,
+which build no layer of their own) plus each script's own `CREATE MATERIALIZED VIEW
 export.*` statements, cross-references them against rbt-schema/export/*.json
 (for geometry type, zoom range, and whether a view is actually tiled), and
 renders one Mermaid flowchart + table per theme -- mirroring
