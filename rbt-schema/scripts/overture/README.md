@@ -109,7 +109,7 @@ python check_proj_agreement.py 4087 [3395 ...]
 ```
 
 [`init.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/init.sh) runs this for every non-3857 entry in
-`--projections`, before either the background Overture pipeline or `[4/6]
+`--projections`, before either the background Overture pipeline or `[4/7]
 export` starts -- see [init.sh Orchestrator](https://ReleasableBasemapTiles.github.io/abt/walkthroughs/init-sh/#command-line-flags).
 
 ## Concurrency
@@ -139,7 +139,7 @@ pgrep -af 'fetch.sh|shard.sh|tile.sh|duckdb|tippecanoe'
 [`init.sh --overture`](https://github.com/ReleasableBasemapTiles/abt/blob/main/init.sh) starts this pipeline in the
 background and kills it (and its whole process tree, not just the
 immediate subshell) if `init.sh` itself exits early for any other reason --
-including a failure hours later at `[4/6] export` -- so that no longer
+including a failure hours later at `[4/7] export` -- so that no longer
 leaves an orphaned `fetch.sh` running behind it to collide with a
 subsequent re-run. That protection only covers `init.sh` exiting normally
 enough to run its own trap (including Ctrl-C), though; a `kill -9` on

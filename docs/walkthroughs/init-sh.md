@@ -1,26 +1,27 @@
 # init.sh Orchestrator
 
-`init.sh`, at the root of the monorepo (`/rbt/init.sh` on a host laid out by `setup_ubuntu.sh`), is the production orchestrator. It runs `download`, `import` and `carto` once, then `export`, `bundler` and an S3 upload for each projection in `--projections` (default `3857 3395 4087`), with the projections in parallel. Its defaults are planet-scale, with data under `/rbt`. Environment variables override the paths, the worker count, the upload destination and the Postgres connection (see [Configuration](#configuration)), and `./init.sh --help` lists them with the flags.
+`init.sh`, at the root of the monorepo (`/rbt/init.sh` on a host laid out by `setup_ubuntu.sh`), is the production orchestrator. It runs `download`, `import` and `carto` once, then `export` and `bundler` for each projection in `--projections` (default `3857 3395 4087`), with the projections in parallel. It then converts the 3857 and 4087 bundles to PMTiles and plans a publish to the S3 release layout, which it carries out only with `--publish`. Its defaults are planet-scale, with data under `/rbt`. Environment variables override the paths, the worker count, the release destination and versions, and the Postgres connection (see [Configuration](#configuration)), and `./init.sh --help` lists them with the flags.
 
 !!! tip "When to use this vs. the manual walkthroughs"
-    `init.sh` is the all-in-one production path: multi-projection, uploads to S3, and optionally folds in Overture buildings and/or contours. The [Norway](norway.md) and [Planet](planet.md) walkthroughs are the manual, single-projection, stage-by-stage path — reach for those when you're iterating on schema/SQL changes or debugging one stage in isolation, and reach for `init.sh` when you want the whole production build in one command.
+    `init.sh` is the all-in-one production path: multi-projection, publishes to S3 when asked, and optionally folds in Overture buildings and/or contours. The [Norway](norway.md) and [Planet](planet.md) walkthroughs are the manual, single-projection, stage-by-stage path — reach for those when you're iterating on schema/SQL changes or debugging one stage in isolation, and reach for `init.sh` when you want the whole production build in one command.
 
 ## What it does
 
-`init.sh` chains five `abt-tools.py` stages, documented under [Pipeline Stages](../pipeline/download.md), and an S3 upload into `[1/6]`–`[6/6]`:
+`init.sh` chains seven `abt-tools.py` stages, documented under [Pipeline Stages](../pipeline/download.md), as `[1/7]`–`[7/7]`:
 
 | Stage | What runs | Notes |
 |---|---|---|
-| `[1/6] download` | `abt-tools.py download` | Skipped entirely if `--from export` |
-| `[2/6] import` | `abt-tools.py import` | Skipped entirely if `--from export` |
-| `[3/6] carto` | `abt-tools.py carto` | Skipped entirely if `--from export` |
-| `[4/6] export` | `abt-tools.py export`, once per projection | Runs every listed projection **in parallel** |
-| `[5/6] bundler` | `abt-tools.py bundler`, once per projection | Runs in parallel; folds in Overture buildings and/or contours via `-q` when enabled |
-| `[6/6] upload` | `aws s3 cp`, once per projection | Runs in parallel, after every projection's bundle is resolved up front. With `--no-upload`, prints each bundle's path instead |
+| `[1/7] download` | `abt-tools.py download` | Skipped entirely if `--from export` |
+| `[2/7] import` | `abt-tools.py import` | Skipped entirely if `--from export` |
+| `[3/7] carto` | `abt-tools.py carto` | Skipped entirely if `--from export` |
+| `[4/7] export` | `abt-tools.py export`, once per projection | Runs every listed projection **in parallel** |
+| `[5/7] bundler` | `abt-tools.py bundler`, once per projection | Runs in parallel; folds in Overture buildings and/or contours via `-q` when enabled |
+| `[6/7] pmtiles` | [`abt-tools.py pmtiles`](../pipeline/pmtiles.md), for 3857 and 4087 | Runs in parallel once every bundler has finished. Skipped when neither projection is listed |
+| `[7/7] publish` | [`abt-tools.py publish`](../pipeline/publish.md), once | A dry run: it checks the build and prints what publishing would do. Writes to S3 only with `--publish`. Skipped with `--no-upload`, and when the projections aren't `3857 3395 4087` |
 
-`3857` (Web Mercator, the default) is the one case every derived path special-cases: it uses the unsuffixed `$WORKSPACE`, while every other listed projection gets its own `$WORKSPACE-<srs>` tree (via the script's `workspace_for()` helper) and is run through `--projection-override EPSG:<srs>` at `[4/6]`.
+`3857` (Web Mercator, the default) is the one case every derived path special-cases: it uses the unsuffixed `$WORKSPACE`, while every other listed projection gets its own `$WORKSPACE-<srs>` tree (via the script's `workspace_for()` helper) and is run through `--projection-override EPSG:<srs>` at `[4/7]`.
 
-Each projection's `[4/6]`/`[5/6]` work runs as a background job; a `wait_jobs` helper waits for every one of them even after an earlier failure (so a fast failure never leaves a still-running sibling unreported or orphaned) and reports `ok`/`FAILED` per projection before the script aborts on any failure.
+Each projection's `[4/7]`–`[6/7]` work runs as a background job; a `wait_jobs` helper waits for every one of them even after an earlier failure (so a fast failure never leaves a still-running sibling unreported or orphaned) and reports `ok`/`FAILED` per projection before the script aborts on any failure.
 
 !!! note "Postgres connection"
     `init.sh` connects as `PG_USER`/`PG_PASSWORD` to `PG_DB` on `PG_HOST`:`PG_PORT`: the names, and the defaults (`rbt`/`rbt`/`rbt` on `127.0.0.1:5432`), that [`setup_ubuntu.sh`](../install/configuration.md) uses, so a host set up with other values runs `init.sh` with the same ones. It sets `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` from them and ignores any already exported, so a shell still pointed at another database can't redirect the build into it. The [Planet walkthrough](planet.md) uses the same role and database; the [Norway walkthrough](norway.md) uses its own `rbt_norway` database, which `init.sh` never touches.
@@ -36,7 +37,11 @@ The values at the top of the script come from the environment where there's a va
 | `WORKSPACE` | `ABT_RUN_DIR` | `$ABT_WORKSPACE_DIR/run-planet`, with `ABT_WORKSPACE_DIR` defaulting to `/rbt` |
 | `OVERTURE_DIR` | `ABT_OVERTURE_DIR` | `$ABT_WORKSPACE_DIR/overture` (only read when `--overture` is passed) |
 | `JOBS` | `ABT_JOBS` | `12` |
-| `S3_BUCKET_PREFIX` | `ABT_S3_BUCKET_PREFIX` | `s3://data-478728046499-us-east-1-an` |
+| `S3_BUCKET_PREFIX` | `ABT_S3_BUCKET_PREFIX` | `s3://releasable-basemap-tiles`, the root of the release layout |
+| `ABT_DATA_VERSION` | `ABT_DATA_VERSION` | the UTC date `init.sh` starts on, plus `.0` (e.g. `2026-12-16.0`) |
+| — | `ABT_STYLES_VERSION` | none; `--publish` needs it, for the manifest |
+| — | `ABT_SCHEMA_VERSION` | the checkout's `git describe --tags`, for the manifest |
+| `AWS_DEFAULT_REGION` | `AWS_DEFAULT_REGION` | `us-east-1` |
 | `PYTHON` | `PYTHON` | `python`, the interpreter every stage (and the Overture scripts) runs with |
 | `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` | `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, `PG_DB` | `127.0.0.1`, `5432`, `rbt`, `rbt`, `rbt` |
 | `PROVIDER` | — | `env` (`--pg-config`) |
@@ -46,7 +51,9 @@ The values at the top of the script come from the environment where there's a va
 
 With the monorepo cloned to `/rbt` (`git clone ... /rbt && /rbt/setup_ubuntu.sh`), the defaults come to the values `init.sh` always had; from a clone anywhere else, the code paths follow the clone. A host set up with, say, `ABT_WORKSPACE_DIR=/data PG_DB=planet ./setup_ubuntu.sh` runs `ABT_WORKSPACE_DIR=/data PG_DB=planet ./init.sh`.
 
-Each projection uploads to `$S3_BUCKET_PREFIX/<srs>/<name>` at `[6/6]` — e.g. `.../3857/RBT.mbtiles`. The uploaded filename itself is projection-dependent (`RBT.mbtiles` for `3857`, `RBT.btis` for every other projection), independent of what the bundler actually names its output on disk (`bundled/joined.mbtiles`, with a `bundled/joined.btis` fallback kept only for a bundle produced before that was the standard name).
+`init.sh` fixes one `ABT_DATA_VERSION` before any stage and exports it, so the three bundlers stamp the same version on their bundles even when they straddle midnight UTC, and `publish` finds one release. Set it yourself to rebuild on the same day (`2026-12-16.1`).
+
+The published names don't depend on what the bundler names its output on disk (`bundled/joined.mbtiles`, with a `bundled/joined.btis` fallback kept only for a bundle produced before that was the standard name): `publish` uploads it as `latest/<srs>/RBT.mbtiles` for 3857 and 4087 and as `latest/3395/RBT.btis`, and `bundled/joined.pmtiles` as `latest/<srs>/RBT.pmtiles`. See [Publish](../pipeline/publish.md) for the layout, the manifest and the checks.
 
 ## Command-line flags
 
@@ -54,17 +61,18 @@ Each projection uploads to `$S3_BUCKET_PREFIX/<srs>/<name>` at `[6/6]` — e.g. 
 |---|---|
 | `--overture [EPSG list]` | Also fetches and tiles Overture buildings in the background; folds the result into each projection's bundle. |
 | `--overture-clean [EPSG list]` | Same as `--overture`, and additionally deletes each projection's FlatGeobuf shards as soon as it's tiled. |
-| `--projections "<space-separated EPSG codes>"` | Overrides which EPSG codes `[4/6]`–`[6/6]` run for. Default: `3857 3395 4087`. |
+| `--projections "<space-separated EPSG codes>"` | Overrides which EPSG codes `[4/7]`–`[6/7]` run for. Default: `3857 3395 4087`. |
 | `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle. |
 | `--from {download\|export}` | Where to start the pipeline. Default: `download`. |
-| `--no-upload` | Stops after `[5/6]`: no S3 upload and none of its AWS checks. Prints where each projection's bundle is instead. |
+| `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and `ABT_STYLES_VERSION`. |
+| `--no-upload` | Stops after `[6/7]`: no publish step, not even the dry run. Prints where each bundle and archive is instead. Can't be combined with `--publish`. |
 | `-h`, `--help` | Prints the flags and environment variables. |
 
 Every `--projections` entry must be a numeric EPSG code, and at least one must be given; `init.sh` validates both up front and exits before doing any work otherwise. `--projections`, `--contours` and `--from` exit with an error when their value is missing.
 
 ### `--overture` and `--overture-clean`
 
-`--overture` fetches and tiles [Overture Buildings](../pipeline/overture.md) in the background, folding the result into each `[5/6]` bundler run via `-q`/`--additional-mbtiles`. Its optional list argument (e.g. `--overture "3857 4087"`) is shorthand for also passing that list to `--projections` — it's only consumed when the next argument doesn't look like a flag, so a bare `--overture --contours ...` (no list) still parses correctly.
+`--overture` fetches and tiles [Overture Buildings](../pipeline/overture.md) in the background, folding the result into each `[5/7]` bundler run via `-q`/`--additional-mbtiles`. Its optional list argument (e.g. `--overture "3857 4087"`) is shorthand for also passing that list to `--projections` — it's only consumed when the next argument doesn't look like a flag, so a bare `--overture --contours ...` (no list) still parses correctly.
 
 It skips re-launching the multi-hour fetch+tile pipeline if every listed projection's `building_polygon_<srs>.mbtiles` already exists (the `overture_already_tiled` check) — useful when combined with `--from export` to reuse Overture output from an earlier run.
 
@@ -72,7 +80,7 @@ It skips re-launching the multi-hour fetch+tile pipeline if every listed project
 
 ### `--projections`
 
-Overrides which EPSG codes `[4/6]`–`[6/6]` run for (default `3857 3395 4087`). Any code other than `3857` is assumed metres-based and run through `--projection-override`, exactly like `3395`/`4087` always were.
+Overrides which EPSG codes `[4/7]`–`[6/7]` run for (default `3857 3395 4087`). Any code other than `3857` is assumed metres-based and run through `--projection-override`, exactly like `3395`/`4087` always were. `[6/7]` converts only 3857 and 4087, and `[7/7]` runs only for the default three together, since that's what a release is; any other list builds its bundles and prints where they are.
 
 ### `--contours`
 
@@ -80,23 +88,37 @@ Folds `contours_<srs>.mbtiles` from the given directory into each projection's b
 
 ### `--from {download|export}`
 
-`--from export` skips `[1/6]`–`[3/6]` and jumps straight to `[4/6]`, after a preflight that:
+`--from export` skips `[1/7]`–`[3/7]` and jumps straight to `[4/7]`, after a preflight that:
 
 1. Reads every export layer's `layer_id` from `rbt-schema/export/*.json` (globbing `*.json`, so a disabled layer's `*.json.skip` is correctly excluded).
 2. Verifies with `ogrinfo -so -al` that every listed projection's workspace already has a *readable* `.fgb` for each layer. That catches a missing or unreadable file, but not a truncated one: `ogrinfo` reads only the header, and it (and `tippecanoe`) exit 0 on a cut-off FlatGeobuf. `export` doesn't leave those behind, though: it writes each `.fgb` under `flatgeobuf/.partial/` and moves it into place only once `ogr2ogr` succeeds.
 
-The whole preflight runs, and can abort, **before** touching Postgres or launching `--overture`'s background pipeline, so a missing/unreadable `.fgb` fails immediately rather than hours into `[4/6]`.
+The whole preflight runs, and can abort, **before** touching Postgres or launching `--overture`'s background pipeline, so a missing/unreadable `.fgb` fails immediately rather than hours into `[4/7]`.
 
-`[4/6]` then skips every `.fgb`, and every finished `.mbtiles`, already in place (see [Export](../pipeline/export.md)), so `--from export` after a complete run only re-bundles and re-uploads, for example to fold in Overture buildings or contours.
+`[4/7]` then skips every `.fgb`, and every finished `.mbtiles`, already in place (see [Export](../pipeline/export.md)), so `--from export` after a complete run only re-bundles, reconverts and plans the publish again, for example to fold in Overture buildings or contours.
 
 The default, `download`, runs the full pipeline from the top.
+
+## Publishing
+
+A plain run never writes to S3. Its last step, `[7/7]`, is a dry run of [`publish`](../pipeline/publish.md): it checks that the three bundles and two archives are one release, reads the bucket if it has credentials, and prints what publishing would move and upload. A dry run that fails is reported and `init.sh` still exits 0, because every stage has run and the files are in place. The failure can be about the bucket (this data version is already published) or about the build (the bundles disagree), so read it before you publish. Without credentials the dry run says it couldn't read the bucket.
+
+To publish that build afterwards, without rebuilding anything:
+
+```bash
+python abtv2-tools/abt-tools.py publish -w /rbt/run-planet --styles-version 1.4.0 --execute
+```
+
+`./init.sh --publish` does the same at `[7/7]`, and checks the bucket before it starts so that a multi-day build doesn't end in a refusal. With `--publish`, a failed publish fails the run. The build stays on disk, so fix the cause and run the command above.
 
 ## Fail-fast preflight checks
 
 Before any multi-hour work starts, `init.sh` checks (and exits immediately on failure):
 
-- `$PYTHON` is on `PATH`, `$ABT_TOOLS` exists, `$SCHEMA` has an `export/` directory, and `ABT_JOBS` is a positive whole number.
-- Unless `--no-upload` was passed: the `aws` CLI is on `PATH`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` are exported (required for the `[6/6]` upload). Only their presence is checked. STS session credentials exported at the start can expire before a planet run reaches `[6/6]`, so check their lifetime first, or run with `--no-upload` and copy the listed bundles up with `aws s3 cp` afterwards.
+- `$PYTHON` is on `PATH`, `$ABT_TOOLS` exists, `$SCHEMA` has an `export/` directory, `ABT_JOBS` is a positive whole number, and `ABT_DATA_VERSION` looks like `YYYY-MM-DD.N`.
+- `--publish` isn't combined with `--no-upload`, or with a projection list other than `3857 3395 4087`.
+- If 3857 or 4087 is listed: `pmtiles` is on `PATH`.
+- If `--publish` was passed: `publish --preflight` passes. It reads the bucket with the credentials in use and fails if they're missing or lack access, if `ABT_STYLES_VERSION` isn't set, if this data version is already published, or if `latest/` holds files and no manifest. Credentials that expire during the build still fail at `[7/7]`; the build is finished by then, so run `abt-tools.py publish --execute` by hand with fresh ones.
 - If `--overture` was passed: `duckdb`, `aws`, and `ogr2ogr` are on `PATH` (`ogr2ogr` is what `shard.sh` now uses to reproject non-3857 targets -- see [Overture Buildings](../pipeline/overture.md)).
 - If `--contours` was passed: `sqlite3` is on `PATH`, plus the per-file CRS-tag checks described above.
 - If `--from export` was passed: `ogrinfo` is on `PATH`, plus the `.fgb` existence/readability checks described above.
@@ -110,26 +132,27 @@ Two `init.sh` runs sharing a run directory would download to the same files and 
 ```text
 ERROR: another init.sh run is using /rbt/run-planet (PID 12345 holds /rbt/run-planet/.init.lock).
        Wait for it to finish, or stop it. If that PID has gone, something it started is still running:
-       pgrep -af 'abt-tools.py|fetch.sh|shard.sh|tile.sh|duckdb|tippecanoe|aws s3'
+       pgrep -af 'abt-tools.py|fetch.sh|shard.sh|tile.sh|duckdb|tippecanoe|pmtiles|aws s3'
 ```
 
-The kernel releases the lock when the last process holding it exits, however that happens, so there's no stale lock file to clear. The stage commands, the Overture scripts and the uploads that `init.sh` starts hold the lock too. If `init.sh` itself is killed with `kill -9`, whichever of those it left running keeps the run directory locked until it finishes or you stop it.
+The kernel releases the lock when the last process holding it exits, however that happens, so there's no stale lock file to clear. The stage commands, `publish` included, and the Overture scripts that `init.sh` starts hold the lock too. If `init.sh` itself is killed with `kill -9`, whichever of those it left running keeps the run directory locked until it finishes or you stop it.
 
-The lock has three limits:
+The lock has four limits:
 
 - **It covers `init.sh` only.** Nothing stops an `abt-tools.py` command you run by hand against the same working directory or database.
 - **It doesn't cover the database.** Two runs with different run directories and the same `PG_DB` aren't stopped, and would import over each other. To run two builds on one host at once, give each its own `ABT_WORKSPACE_DIR`, which gives it its own run and Overture directories, and its own `PG_DB`.
-- **The tools a stage starts don't hold it.** If a stage is killed and leaves imposm, `ogr2ogr`, tippecanoe, `tile-join` or `aria2c` running, the lock is released while that tool is still writing. Check with `pgrep -af 'imposm|ogr2ogr|tippecanoe|tile-join|aria2c'` before you start again.
+- **The tools a stage starts don't hold it.** If a stage is killed and leaves imposm, `ogr2ogr`, tippecanoe, `tile-join`, `aria2c` or `pmtiles` running, the lock is released while that tool is still writing. Check with `pgrep -af 'imposm|ogr2ogr|tippecanoe|tile-join|aria2c|pmtiles'` before you start again.
+- **It doesn't cover the bucket.** Two hosts running `init.sh --publish` against one destination race at `[7/7]`.
 
 It needs `flock` from util-linux, which Ubuntu always has.
 
 ## Re-running
 
-A second full run (`--from download`) against a database that already holds an OSM import stops at `[2/6]`: `import` won't overwrite one without `--force`, which `init.sh` doesn't pass, since a planet import takes 24+ hours. `init.sh` has no start between `download` and `export`, so to redo `carto` on an existing import, run it by hand, delete each projection's `flatgeobuf/` and `mbtiles/` directories, and run `export` and `bundler` by hand too (see the [Planet walkthrough](planet.md)).
+A second full run (`--from download`) against a database that already holds an OSM import stops at `[2/7]`: `import` won't overwrite one without `--force`, which `init.sh` doesn't pass, since a planet import takes 24+ hours. `init.sh` has no start between `download` and `export`, so to redo `carto` on an existing import, run it by hand, delete each projection's `flatgeobuf/` and `mbtiles/` directories, and run `export` and `bundler` by hand too (see the [Planet walkthrough](planet.md)).
 
 ## Cleanup on exit
 
-`init.sh` installs `trap cleanup_overture EXIT INT TERM`. If `--overture` started a background fetch+tile pipeline and `init.sh` itself exits early for any reason — a normal Ctrl-C, or a `set -e` abort from a failure hours later at `[4/6]`–`[6/6]` — this trap kills that background pipeline's whole process group (not just the immediate subshell), so a failure doesn't leave an orphaned `fetch.sh` running to collide with a later re-run.
+`init.sh` installs `trap cleanup_overture EXIT INT TERM`. If `--overture` started a background fetch+tile pipeline and `init.sh` itself exits early for any reason — a normal Ctrl-C, or a `set -e` abort from a failure hours later at `[4/7]`–`[7/7]` — this trap kills that background pipeline's whole process group (not just the immediate subshell), so a failure doesn't leave an orphaned `fetch.sh` running to collide with a later re-run.
 
 This trap only covers `init.sh` exiting normally enough to run it — a `kill -9` on `init.sh` itself still bypasses it. The orphaned pipeline then still holds the [run directory's lock](#one-run-at-a-time), so the next `init.sh` stops at once and tells you how to find it. The Overture scripts also take their own `flock` on the Overture directory: see the "Concurrency" section of [Overture Buildings](../pipeline/overture.md).
 
@@ -137,9 +160,10 @@ This trap only covers `init.sh` exiting normally enough to run it — a `kill -9
 
 ```bash
 ./init.sh --help                             # flags and environment variables
-./init.sh                                    # full planet, 3857/3395/4087, from download
+./init.sh                                    # full planet, 3857/3395/4087, from download; ends with a publish dry run
+ABT_STYLES_VERSION=1.4.0 ./init.sh --publish # same, and publishes the release to S3
 ./init.sh --overture --overture-clean        # same, plus Overture buildings, cleaning shards as it goes
-./init.sh --from export                      # reuse existing .fgb files, skip straight to export/bundle/upload
+./init.sh --from export                      # reuse existing .fgb files, skip straight to export/bundle/pmtiles
 ./init.sh --projections "3857" --contours /rbt/contours
-ABT_WORKSPACE_DIR=/data ./init.sh --no-upload  # data under /data, no S3 upload
+ABT_WORKSPACE_DIR=/data ./init.sh --no-upload  # data under /data, no publish step at all
 ```

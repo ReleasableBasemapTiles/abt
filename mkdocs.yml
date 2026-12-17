@@ -144,6 +144,8 @@ nav:
     - Export: pipeline/export.md
     - Bundler: pipeline/bundler.md
     - Vundler: pipeline/vundler.md
+    - PMTiles: pipeline/pmtiles.md
+    - Publish: pipeline/publish.md
     - Overture Buildings: pipeline/overture.md
   - Schema Reference:
     - Overview: schema/index.md

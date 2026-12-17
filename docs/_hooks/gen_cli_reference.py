@@ -76,9 +76,9 @@ HEADER = """\
 # `abt-tools` CLI Reference
 
 `abt-tools.py` is the single CLI for the ABT pipeline -- every stage
-(download, import, carto, export, bundler, vundler) plus one debug command
-dispatches through it. This page is generated from the CLI's own help text
-at docs build time, so it is always in sync with the code.
+(download, import, carto, export, bundler, vundler, pmtiles, publish) plus one
+debug command dispatches through it. This page is generated from the CLI's own
+help text at docs build time, so it is always in sync with the code.
 
 !!! tip "Run it from abtv2-tools/"
     Every example in this documentation invokes it as

@@ -1,0 +1,137 @@
+"""Runs the real init.sh with stand-ins for everything it starts.
+
+`$PYTHON` is replaced by a script that records each abt-tools.py stage it is
+asked to run instead of running it, and leaves behind the files a later step
+looks for. `pmtiles` gets a stand-in so the preflight that looks for it
+passes, and where the host has no flock(1) (macOS) a stand-in makes the same
+flock(2) call on the inherited descriptor.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Sequence
+
+INIT_SH = Path(__file__).resolve().parents[1] / "init.sh"
+
+# Stands in for `$PYTHON $ABT_TOOLS <stage> ...`. One line per stage goes to
+# $STUB_LOG, and "<stage> <ABT_DATA_VERSION> <arguments>" to $STUB_LOG.args.
+# Anything else init.sh runs through $PYTHON (check_proj_agreement.py, the
+# inline layer-id script) is not a stage and is not logged. A stage named in
+# $STUB_FAIL exits 1, as "<stage>" or "<stage>:<flag>" for one invocation.
+STUB_PYTHON = """#!/usr/bin/env bash
+[[ "${1-}" == "$ABT_TOOLS" ]] || exit 0
+stage="$2"
+shift 2
+echo "$stage" >> "$STUB_LOG"
+echo "$stage ${ABT_DATA_VERSION-} $*" >> "$STUB_LOG.args"
+for failing in ${STUB_FAIL-}; do
+  if [[ "$failing" == "$stage" || ( "$failing" == "$stage":* && " $* " == *" ${failing#*:} "* ) ]]; then
+    echo "stub: $stage failed" >&2
+    exit 1
+  fi
+done
+args=("$@")
+for (( i = 0; i < ${#args[@]}; i++ )); do
+  if [[ "${args[$i]}" == "-w" ]]; then
+    case "$stage" in
+      bundler) mkdir -p "${args[$i+1]}/bundled"; : > "${args[$i+1]}/bundled/joined.mbtiles" ;;
+      pmtiles) : > "${args[$i+1]}/bundled/joined.pmtiles" ;;
+    esac
+  fi
+done
+exit 0
+"""
+
+STUB_PMTILES = """#!/usr/bin/env bash
+exit 0
+"""
+
+STUB_FLOCK = f"""#!{sys.executable}
+import fcntl, sys
+operation, descriptor = fcntl.LOCK_EX, None
+for arg in sys.argv[1:]:
+    if arg == "-n":
+        operation |= fcntl.LOCK_NB
+    elif arg == "-s":
+        operation = (operation & fcntl.LOCK_NB) | fcntl.LOCK_SH
+    elif arg != "-x":
+        descriptor = int(arg)
+try:
+    fcntl.flock(descriptor, operation)
+except OSError:
+    sys.exit(1)
+"""
+
+# Variables a developer's shell may carry that would steer init.sh.
+_INHERITED = (
+    "ABT_RUN_DIR", "ABT_OVERTURE_DIR", "ABT_JOBS", "ABT_S3_BUCKET_PREFIX", "ABT_DATA_VERSION",
+    "ABT_STYLES_VERSION", "ABT_SCHEMA_VERSION",
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION", "AWS_PROFILE",
+)
+
+
+def run_init(
+    tmp_path: Path,
+    args: Sequence[str] = ("--no-upload", "--projections", "3857"),
+    with_pmtiles: bool = True,
+    **overrides: str,
+) -> subprocess.CompletedProcess:
+    """Runs init.sh with the data root at tmp_path/rbt. `overrides` are
+    environment variables set on top, such as ABT_RUN_DIR. With
+    `with_pmtiles` false there is no pmtiles on PATH at all."""
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir(exist_ok=True)
+    stubs = {"python-stub": STUB_PYTHON}
+    if with_pmtiles:
+        stubs["pmtiles"] = STUB_PMTILES
+    if shutil.which("flock") is None:
+        stubs["flock"] = STUB_FLOCK
+    for name, body in stubs.items():
+        (stub_dir / name).write_text(body)
+        (stub_dir / name).chmod(0o755)
+    (tmp_path / "schema" / "export").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "abt-tools.py").touch()
+
+    # Without pmtiles, also drop every directory that isn't the system's
+    # own, so one installed on this host (Homebrew, /usr/local) can't stand in.
+    path = os.environ["PATH"] if with_pmtiles else "/usr/bin:/bin"
+    env = dict(
+        os.environ,
+        PATH=f"{stub_dir}{os.pathsep}{path}",
+        PYTHON=str(stub_dir / "python-stub"),
+        ABT_TOOLS=str(tmp_path / "abt-tools.py"),
+        ABT_SCHEMA_DIR=str(tmp_path / "schema"),
+        ABT_WORKSPACE_DIR=str(tmp_path / "rbt"),
+        STUB_LOG=str(tmp_path / "stages.log"),
+    )
+    for name in _INHERITED:
+        env.pop(name, None)
+    env.update(overrides)
+    # bash by its full path, found on the caller's PATH: the PATH given to
+    # init.sh may be cut down to the system directories, where macOS keeps a
+    # bash too old for the script.
+    return subprocess.run(
+        [shutil.which("bash"), str(INIT_SH), *args],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+
+
+def stages_run(tmp_path: Path) -> List[str]:
+    """The stages init.sh ran, in the order they started."""
+    log = tmp_path / "stages.log"
+    return log.read_text().split() if log.exists() else []
+
+
+def stage_calls(tmp_path: Path, stage: str) -> List[Dict[str, object]]:
+    """Each invocation of `stage`: its arguments and the ABT_DATA_VERSION it
+    was started with."""
+    log = tmp_path / "stages.log.args"
+    calls = []
+    for line in log.read_text().splitlines() if log.exists() else []:
+        name, data_version, *arguments = line.split(" ")
+        if name == stage:
+            calls.append({"data_version": data_version, "args": [a for a in arguments if a]})
+    return calls

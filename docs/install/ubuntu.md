@@ -225,7 +225,7 @@ abt-vundler --version
 
 ## 8. AWS CLI and duckdb (optional)
 
-Only [`init.sh`](../walkthroughs/init-sh.md) needs these: the AWS CLI for its S3 upload and for `--overture`, and duckdb for `--overture`. `abt-tools.py` needs neither. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb_cli-linux-arm64.zip`:
+Only [`init.sh`](../walkthroughs/init-sh.md)` --overture` needs these. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb_cli-linux-arm64.zip`:
 
 ```bash
 cd /tmp
@@ -237,7 +237,18 @@ unzip -q duckdb_cli.zip && sudo install -m 755 duckdb /usr/local/bin/duckdb
 duckdb --version
 ```
 
-## 9. Verify everything
+## 9. pmtiles CLI (optional)
+
+The [`pmtiles`](../pipeline/pmtiles.md) stage runs the `pmtiles` CLI from `PATH`, and [`init.sh`](../walkthroughs/init-sh.md) won't start without it when 3857 or 4087 is listed. Skip this step if you'll never build a PMTiles archive. On an arm64 host, use `go-pmtiles_1.31.2_Linux_arm64.tar.gz`:
+
+```bash
+cd /tmp
+curl -fsSL https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/go-pmtiles_1.31.2_Linux_x86_64.tar.gz -o pmtiles.tar.gz
+tar -xzf pmtiles.tar.gz pmtiles && sudo install -m 755 pmtiles /usr/local/bin/pmtiles
+pmtiles version
+```
+
+## 10. Verify everything
 
 ```bash
 echo "python:      $(python --version)"
@@ -254,7 +265,7 @@ You'll be prompted for the `rbt` role's password by the `psql` line above unless
 
 ## Automated setup: `setup_ubuntu.sh`
 
-[`setup_ubuntu.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/setup_ubuntu.sh) is an idempotent bootstrap for a fresh Ubuntu 26.04 host that installs everything above end to end: base build tooling, PostgreSQL 18 + PostGIS 3.6 (initialized directly via `initdb`/`pg_ctl` under a custom systemd unit rather than Debian's `postgresql-common` cluster tooling), the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database, `imposm3` and `tippecanoe` built from source (`master`/`main` by default), the AWS CLI and duckdb, Rust and `abt-vundler`, a `micromamba`-managed Python env from `env.yaml`, kernel/ulimit tuning for high-throughput I/O, and optionally clones the monorepo.
+[`setup_ubuntu.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/setup_ubuntu.sh) is an idempotent bootstrap for a fresh Ubuntu 26.04 host that installs everything above end to end: base build tooling, PostgreSQL 18 + PostGIS 3.6 (initialized directly via `initdb`/`pg_ctl` under a custom systemd unit rather than Debian's `postgresql-common` cluster tooling), the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database, `imposm3` and `tippecanoe` built from source (`master`/`main` by default), the AWS CLI, duckdb and the `pmtiles` CLI, Rust and `abt-vundler`, a `micromamba`-managed Python env from `env.yaml`, kernel/ulimit tuning for high-throughput I/O, and optionally clones the monorepo.
 
 ```bash
 ./setup_ubuntu.sh
@@ -279,6 +290,7 @@ The role, database and extensions, Postgres authentication, the `postgresql.conf
 | Rust | rustup's default, under `$HOME` | Under `/opt/rust` (`RUSTUP_HOME`, `CARGO_HOME`) |
 | Kernel and ulimit tuning | Not covered | `sysctl` settings, among them `vm.overcommit_memory=2`, and raised `nofile`/`nproc` limits (`KERNEL_TUNE`) |
 | AWS CLI and duckdb | Optional (step 8) | Installed by default (`INSTALL_AWSCLI`, `INSTALL_DUCKDB`) |
+| pmtiles CLI | Optional (step 9) | Release 1.31.2 installed by default and checked against a pinned SHA-256 (`INSTALL_PMTILES`, `PMTILES_VERSION`) |
 
 ### Postgres authentication
 

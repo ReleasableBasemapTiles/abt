@@ -18,7 +18,7 @@ Findings are numbered L (reliability), P (performance) and O (onboarding). Each 
 - **The README quick start couldn't finish.** It set the host up with `setup_ubuntu.sh` and then sent the reader to a walkthrough written for the manual install, which used a database nothing had created (O1). It now runs through to a tileset.
 - **Eleven findings are fixed here, two of them in part** (L5, L16). Each fix is small and changes no tile content. The tables below name the commit.
 - **32 findings are left as recommendations.** The six with the highest scores are L2 (`export` reuses stale output), L4 (the upload default), L6 (the import backup schema), L7 (sequential `carto` oversubscribes a small host), L8 (unpinned tool builds) and O2 (`init.sh` can only build the planet).
-- **Three need a decision before any code changes:** L4, L6 and L13. See [Report only](#report-only).
+- **Three needed a decision before any code changes:** L4, L6 and L13. See [Report only](#report-only). L4 has since been decided.
 - **No performance finding is implemented.** September took the cheap ones, and the ten here need a build host to measure.
 
 ## Before the next build
@@ -103,7 +103,7 @@ Every gain here is an *(estimate)* until a planet run's timings exist.
 
 ### Decisions needed first
 
-- **L4, the upload default.** Whoever owns the bucket named in `init.sh` should confirm it before the default changes, and say whether a first-time user should upload at all.
+- **L4, the upload default.** Whoever owns the bucket named in `init.sh` should confirm it before the default changes, and say whether a first-time user should upload at all. *Decided since:* `init.sh` writes to S3 only with `--publish`, to the release layout in `s3://releasable-basemap-tiles`, and the [`publish`](../pipeline/publish.md) stage keeps the previous release, checks every object's size and honours `AWS_DEFAULT_REGION`.
 - **L6, the import backup.** Keeping the previous import is a rollback path. Dropping it by default halves the OSM footprint and removes that path.
 - **L13, licence wording.** The four entries need each source's terms checked by someone who can speak for them.
 

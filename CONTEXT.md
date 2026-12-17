@@ -24,12 +24,14 @@ The repo and tooling are called **ABT**. Older docstrings expand that as "Army B
 so does the fallback bundle name used by `tile-join`. The tileset's own
 `tile-metadata/metadata.py` names it "Releasable Basemap Tiles (RBT)".
 
-The pipeline can produce three outputs per projection. A production run of `init.sh` builds and
-uploads only the first. The other two take a separate `bundler -z` or `vundler` run:
+The pipeline can produce four outputs per projection. A production run of `init.sh` builds the
+first two, and publishes them when given `--publish`. The other two take a separate `bundler -z`
+or `vundler` run:
 
 | Output | Location | Notes |
 |---|---|---|
-| Bundled vector tileset | `<working_dir>/bundled/joined.mbtiles` | Vector tiles (`format: pbf`), zooms 0–13 by default. Uploaded to S3 as `RBT.mbtiles` for EPSG:3857 and as `RBT.btis` for any other projection. |
+| Bundled vector tileset | `<working_dir>/bundled/joined.mbtiles` | Vector tiles (`format: pbf`), zooms 0–13 by default. Published as `RBT.mbtiles` for EPSG:3857 and EPSG:4087, and as `RBT.btis` for EPSG:3395. |
+| PMTiles archive | `<working_dir>/bundled/joined.pmtiles` | The bundle's tiles as one PMTiles file, written by the `pmtiles` stage. `init.sh` builds it for EPSG:3857 and EPSG:4087, and it's published as `RBT.pmtiles`. |
 | "RBT Small" | Same file, built with `bundler -z <N>` | A copy of the bundle capped at a lower zoom. |
 | Esri Compact Cache V2 | `<working_dir>/bundled/vundled/p12/` | `tile/L##/R####C####.bundle` files plus `metadata.json`. This isn't a complete `.vtpk`; there's no `conf.xml` or `root.json`. |
 
@@ -62,10 +64,14 @@ data are under ODbL, which requires attribution and share-alike.
 | FlatGeobuf (`.fgb`) | The intermediate format between PostGIS and tippecanoe, stored in `<working_dir>/flatgeobuf/`. |
 | tippecanoe / `tile-join` | tippecanoe builds each per-layer `.mbtiles` from its `.fgb`; `tile-join` merges them into one file. Both come from the felt/tippecanoe fork, built from source. |
 | MBTiles | A SQLite container for tiles (tables `tiles` or `map` plus `images`, and `metadata`). |
-| BTIS | The Basemap Tile Package convention (NGA.IS.0081-1). Here it means the `crs`, `btp_schema_version`, and `changelog_url` metadata rows added to non-3857 output, and the `.btis` object name used on S3. |
+| BTIS | The Basemap Tile Package convention (NGA.IS.0081-1). Here it means the `crs`, `btp_schema_version`, and `changelog_url` metadata rows added to non-3857 output, and the `.btis` name EPSG:3395 is published under. |
 | projection override | `export --projection-override EPSG:<code>`. PostGIS reprojects the data, and tippecanoe is told the result is already in EPSG:3857. |
 | bundler | The `tile-join` stage, which writes `bundled/joined.mbtiles`. |
 | vundler | Converts the bundle to Esri Compact Cache V2, where each `.bundle` file holds a 128×128 block of tiles. The Rust binary `abt-vundler` does the work. |
+| PMTiles | A single-file tile archive that can be read over HTTP range requests. The `pmtiles` stage converts a bundle to one with the `pmtiles` CLI (protomaps/go-pmtiles). |
+| release layout | What `publish` writes to S3: `latest/<srs>/` holds the newest release and `latest/manifest.json` describes it; `releases/<data version>/` holds each earlier one. |
+| data version | `YYYY-MM-DD.N`, the bundle's `version` metadata row (`bundler --data-version`, `ABT_DATA_VERSION`). It names a release. |
+| TERRAIN | The terrain tilesets a release ships beside RBT. Nothing here builds or uploads them; `publish` carries them from one release to the next. |
 | Overture pipeline | The scripts in `rbt-schema/scripts/overture/`. They build `building_polygon_<srs>.mbtiles` without Postgres, and `bundler -q` adds it to the bundle. |
 | run summary | `<working_dir>/logs/<run_id>/summary.json`, written by `RunReporter`. It records `SUCCESS` or `FAILED` for each task in each stage, plus an overall status of `SUCCESS`, `FAILED`, or `PARTIAL_FAILURE`. |
 | mirrors | Standalone copies of `abtv2-tools/` and `rbt-schema/`, published from abt's `main`. |
@@ -83,6 +89,11 @@ The pipeline is a strict sequence of CLI subcommands. There's no DAG engine or s
 | `export` | For each layer, exports PostGIS → `.fgb` → `.mbtiles` | `ogr2ogr`, `tippecanoe` | `export.*` → `flatgeobuf/`, `mbtiles/` | Skips an existing `.fgb` and an `.mbtiles` that holds tiles. Each tool writes under `.partial/`, and its file moves into place only when the tool exits 0, so a crash leaves nothing at the final path. A tile-less `.mbtiles` from older code is deleted and rebuilt; a truncated `.fgb` from older code is still skipped, so delete it. |
 | `bundler` | Joins the layer files and any `-q` extras | `tile-join`, SQLite | `mbtiles/` → `bundled/joined.mbtiles` | Always rebuilds everything |
 | `vundler` | Converts the bundle to Esri format | `abt-vundler` | `bundled/joined.mbtiles` → `bundled/vundled/p12/` | Always rebuilds everything |
+| `pmtiles` | Converts the bundle to a PMTiles archive | `pmtiles` (go-pmtiles) | `bundled/joined.mbtiles` → `bundled/joined.pmtiles` | Always rebuilds. The previous archive stays in place until the new one is complete. |
+| `publish` | Publishes a three-projection build to the release layout | `boto3` | each projection's `bundled/` → `latest/` and `releases/<data version>/` in S3 | A dry run unless `--execute`. Refuses a data version that's already published. |
+
+`vundler`, `pmtiles` and `publish` all read the bundle and none feeds another. `init.sh` runs
+`pmtiles` and `publish`, in that order, and never `vundler`.
 
 For debugging, `debug_aux_import -a <name>` imports a single aux config,
 `import/aux_data/<name>.json`. Pass the basename without the extension.
@@ -99,8 +110,8 @@ except `vundler`'s. `docs/overview/working-directory.md` lists every file:
                        <name>_extracted.partial/ while extracting, then .<name>_extracted.complete
   flatgeobuf/          <layer_id>.fgb       (export, step 1; written in flatgeobuf/.partial/ first)
   mbtiles/             <layer_id>.mbtiles   (export, step 2; written in mbtiles/.partial/ first)
-  bundled/             joined.mbtiles (written in bundled/.partial/ first), vundled/p12/,
-                       and _tmp/ (bundler -z only)
+  bundled/             joined.mbtiles and joined.pmtiles (each written in bundled/.partial/
+                       first), vundled/p12/, and _tmp/ (bundler -z only)
   tmp/                 ogr_tmp/, tippecanoe_tmp/, per-layer temp dirs
   logs/<run_id>/       one per invocation (YYYY-MM-DD_HHMMSS): download/ import/ carto/ fgb/
                        mbtiles/, a *.log per task, and summary.json
@@ -145,11 +156,11 @@ except `vundler`'s. `docs/overview/working-directory.md` lists every file:
 
 ```text
 abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFILE, then it
-                             mounts one sub-app per command (7 in all)
+                             mounts one sub-app per command (9 in all)
   abt/cli_funcs/<stage>.py   parses flags (from utils/fields.py), calls init_*(), sets the exit code
     engine module            builds command lines or SQL from the schema config
-      run_subprocess()       runs ogr2ogr, tippecanoe, tile-join, imposm, or abt-vundler, with a
-                             log per task
+      run_subprocess()       runs ogr2ogr, tippecanoe, tile-join, imposm, abt-vundler, or
+                             pmtiles, with a log per task
 ```
 
 | Module | Role |
@@ -165,6 +176,8 @@ abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFI
 | `export/bundler_model.py`, `export/bundler.py` | Build the `tile-join` command, trim zooms, and rewrite the metadata. |
 | `export/mbtiles_metadata.py` | Reads and writes the metadata table. It also holds the BTIS constants, looks up a CRS's area of use, and checks whether a tileset is complete. |
 | `vundler.py`, `vundler_model.py` | A thin wrapper that shells out to `abt-vundler`. |
+| `pmtiles.py` | Runs `pmtiles convert` with `--tmpdir` set to the archive's own directory, and moves the archive into place when it's complete. |
+| `publish.py` | Checks a build and the bucket, plans a publish, and carries it out. Only `execute_plan` writes to S3; `boto3` is called directly, not through `run_subprocess`. |
 | `parallel.py` | `ParallelExecutor`: a thread pool with per-task logging that reports into `RunReporter`. |
 | `utils/` | `fields.py` defines every CLI option and `default_num_workers`. Also `pg_config.py`, `subprocess_tools.py`, `logger.py`, `run_reporter.py`, `rlimit.py`, and `zip_tools.py`. |
 
@@ -308,7 +321,7 @@ DuckDB doesn't reproject.
 
 ## `init.sh`, the production orchestrator
 
-The script runs six steps:
+The script runs seven steps:
 
 1. `download`, for the planet.
 2. `import`, for the planet.
@@ -316,7 +329,9 @@ The script runs six steps:
 4. `export` for every projection, in parallel.
 5. `bundler` for every projection, in parallel. This step adds the Overture buildings and contours
    with `-q`.
-6. `aws s3 cp` for each bundle, unless `--no-upload`, which prints the bundle paths instead.
+6. `pmtiles` for EPSG:3857 and EPSG:4087, in parallel, where they're listed.
+7. `publish`, as a dry run: it checks the build and prints what publishing would do. It writes
+   to S3 only with `--publish`.
 
 | Flag | Effect |
 |---|---|
@@ -325,7 +340,8 @@ The script runs six steps:
 | `--overture-clean` | Like `--overture`, and also deletes each projection's `.fgb` shards once that projection is tiled. |
 | `--contours <dir>` | Adds contours from `<dir>`. |
 | `--from export` | Skips steps 1–3. A preflight first runs `ogrinfo` to confirm that every `.fgb` exists and is readable. |
-| `--no-upload` | Stops after step 5. Skips the `aws` and AWS STS checks. |
+| `--publish` | Makes step 7 write to S3. Needs the projections to be exactly 3857, 3395 and 4087, and `ABT_STYLES_VERSION`. Runs `publish --preflight` against the bucket before any work starts. |
+| `--no-upload` | Stops after step 6, with no dry run either. Prints the paths of what it built. |
 | `-h`, `--help` | Prints the flags and environment variables, then exits. |
 
 Only `-p env`, the planet, and `ZOOM=13` are fixed. Everything else comes from environment
@@ -334,21 +350,28 @@ variables whose defaults match a `setup_ubuntu.sh` host, and `bash init.sh --hel
 - **Paths.** Data goes under `ABT_WORKSPACE_DIR` (`/rbt`), and `ABT_RUN_DIR` and
   `ABT_OVERTURE_DIR` override the working directories under it. `ABT_TOOLS` and `ABT_SCHEMA_DIR`
   default to the checkout next to `init.sh`.
-- **Run.** `ABT_JOBS` (12) sets the workers per stage, `ABT_S3_BUCKET_PREFIX` the upload
-  destination, and `PYTHON` the interpreter.
+- **Run.** `ABT_JOBS` (12) sets the workers per stage and `PYTHON` the interpreter.
+- **Release.** `ABT_S3_BUCKET_PREFIX` is the root of the release layout
+  (`s3://releasable-basemap-tiles`, a Requester Pays bucket). `ABT_DATA_VERSION` is the version
+  every bundle is stamped with and the release is published as; the script fixes it at the start
+  (the UTC date plus `.0`) so the three bundles agree. `ABT_STYLES_VERSION` and
+  `ABT_SCHEMA_VERSION` go into the manifest.
 - **Postgres.** `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, and `PG_DB` default to
   `127.0.0.1`, `5432`, and `rbt` for the role and database. The script exports them as `PGHOST`
   and the rest, overwriting any already set, so a shell still pointed at another database can't
   send the build there. A `setup_ubuntu.sh` cluster checks the password on TCP connections
   (`scram-sha-256`), so `PG_PASSWORD` has to be the role's.
 
-Unless `--no-upload` is passed, the script stops immediately if `aws` or the AWS STS variables
-are missing.
+The script checks no AWS variables. `publish` uses boto3's credential chain, and without
+credentials the dry run still checks the build and says it couldn't read the bucket. With
+`--publish`, the preflight proves the credentials by using them, before the build starts. A run
+that lists 3857 or 4087 stops immediately if `pmtiles` isn't on `PATH`. A run whose projections
+aren't the release set builds them and skips step 7.
 
 Only one `init.sh` runs per run directory at a time. After its preflight checks it takes a
 `flock` on `.init.lock` in the run directory (`ABT_RUN_DIR`, by default
 `$ABT_WORKSPACE_DIR/run-planet`), on descriptor 8 (the Overture scripts use 9), and a second run
-exits naming the first. The stage commands, the Overture scripts and the uploads inherit the
+exits naming the first. The stage commands, `publish` included, and the Overture scripts inherit the
 descriptor, so the lock outlives a killed `init.sh` while any of them runs. The tools a stage
 starts don't inherit it (Python closes descriptors in its children), and the lock knows nothing
 about the database: two runs with different run directories and one `PG_DB` still collide.
@@ -451,7 +474,7 @@ tuning stage re-applies its settings and restarts Postgres on every run. The sta
 - kernel and ulimit tuning
 - PostgreSQL and PostGIS, run under a custom systemd unit (`postgresql-rbt`)
 - imposm and tippecanoe, built from source
-- the AWS CLI and duckdb
+- the AWS CLI, duckdb, and the `pmtiles` CLI (a pinned, checksummed release)
 - the Rust toolchain and `abt-vundler`
 - a micromamba environment built from `env.yaml`
 
@@ -489,14 +512,14 @@ still marks them Open. The rest wait on a decision.
 The "Report only" section of `docs/project/code-review-2026-09.md` holds newer open decisions.
 Among them: sequential `carto` never creates the plan's extensions (`004` and `014` need
 `pg_trgm`); the `dblink` connection strings name no user; `init.sh --from` can't restart between
-download and export; `init.sh` requires `AWS_SESSION_TOKEN` and only checks that it's set; the
-Overture scripts have shellcheck findings, so CI skips them; and several SQL behaviors change the
-output.
+download and export; the Overture scripts have shellcheck findings, so CI skips them; and several
+SQL behaviors change the output.
 
-`docs/project/code-review-2026-11.md` lists 32 more recommendations (L, P and O numbers). Three
-of them wait on a decision and shouldn't be changed in passing: `init.sh`'s default upload bucket
-(L4), whether `import -f` should drop the `backup` schema imposm leaves (L6), and the licence
-entries missing from the tile metadata (L13).
+`docs/project/code-review-2026-11.md` lists 32 more recommendations (L, P and O numbers). Two of
+them wait on a decision and shouldn't be changed in passing: whether `import -f` should drop the
+`backup` schema imposm leaves (L6), and the licence entries missing from the tile metadata (L13).
+L4, the upload default, was settled by the `publish` stage: nothing is written to S3 without
+`--publish`.
 
 ### Known doc drift
 

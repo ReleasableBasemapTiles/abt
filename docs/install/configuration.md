@@ -137,10 +137,12 @@ The script also always sets `random_page_cost = 1.1`, `jit = off`, and `wal_comp
 | `RUSTUP_HOME` / `CARGO_HOME` | `/opt/rust/rustup` / `/opt/rust/cargo` | Shared (not per-user) Rust toolchain location, so the build works regardless of which user runs the script. |
 | `FORCE_REBUILD_VUNDLER` | `false` | Rebuild `abt-vundler` (the Rust rewrite, see [vundler-rs](../reference/vundler-rs.md)) even if already built. |
 | `DUCKDB_VERSION` | `latest` | duckdb CLI release to install. |
-| `FORCE_REINSTALL_AWSCLI` / `FORCE_REINSTALL_DUCKDB` | `false` | Reinstall even if already present. |
+| `PMTILES_VERSION` | `1.31.2` | `pmtiles` CLI (go-pmtiles) release to install. Pinned, because the [`pmtiles`](../pipeline/pmtiles.md) stage relies on how `pmtiles convert` behaves. |
+| `PMTILES_SHA256` | the 1.31.2 archive's, for this host's architecture | SHA-256 the downloaded archive must match. Set it when you change `PMTILES_VERSION`; another version without it is installed unverified, with a warning. |
+| `FORCE_REINSTALL_AWSCLI` / `FORCE_REINSTALL_DUCKDB` / `FORCE_REINSTALL_PMTILES` | `false` | Reinstall even if already present. |
 
 !!! note "AWS CLI v2 and duckdb are for Overture, not `abt-tools.py`"
-    Both are only needed by `init.sh --overture` (S3 access for Overture's own fetch, plus `init.sh`'s own upload step) — not by `abt-tools.py` itself. See [Overture Buildings](../pipeline/overture.md).
+    Both are only needed by `init.sh --overture` (S3 access for Overture's own fetch) — not by `abt-tools.py` itself, whose [`publish`](../pipeline/publish.md) stage reaches S3 through boto3. See [Overture Buildings](../pipeline/overture.md).
 
 ### Conda/Python environment
 
@@ -162,6 +164,7 @@ Set any of these to `false` to skip that stage entirely:
 | `INSTALL_VUNDLER` | `true` |
 | `INSTALL_AWSCLI` | `true` |
 | `INSTALL_DUCKDB` | `true` |
+| `INSTALL_PMTILES` | `true` |
 | `INSTALL_CONDA` | `true` |
 
 For the exact reasoning behind any default, read the "Configuration" block at the top of `setup_ubuntu.sh` itself — every variable there has an inline comment explaining why its default is what it is.

@@ -46,17 +46,22 @@ point, and `test_overture_check_proj_agreement.py` tests
 `rbt-schema/scripts/overture/check_proj_agreement.py`:
 
 ```text
-test_aux_data_model.py          test_download_planet_mirrors.py  test_overture_check_proj_agreement.py
-test_carto_processing_model.py  test_export_bundler_metadata.py  test_parallel.py
-test_cli_entry_point.py         test_export_bundler_model.py     test_schema.py
-test_cli_funcs_bundler.py       test_export_bundler_staging.py   test_utils_fields.py
-test_cli_funcs_download.py      test_export_bundler_trim.py      test_utils_pg_config.py
-test_cli_funcs_export_tiles.py  test_export_exporter.py          test_utils_rlimit.py
-test_cli_funcs_import_to_pg.py  test_export_mbtiles_metadata.py  test_utils_run_reporter.py
-test_cli_funcs_run_carto.py     test_export_tile_layer_model.py  test_utils_subprocess_tools.py
-test_cli_funcs_vundler.py       test_importer_importer.py        test_utils_zip_tools.py
-test_download_downloader.py     test_osm_data_model.py           test_vundler_convert.py
+test_aux_data_model.py          test_download_planet_mirrors.py        test_pmtiles_convert.py
+test_carto_processing_model.py  test_export_bundler_metadata.py        test_publish.py
+test_cli_entry_point.py         test_export_bundler_model.py           test_schema.py
+test_cli_funcs_bundler.py       test_export_bundler_staging.py         test_utils_fields.py
+test_cli_funcs_download.py      test_export_bundler_trim.py            test_utils_pg_config.py
+test_cli_funcs_export_tiles.py  test_export_exporter.py                test_utils_rlimit.py
+test_cli_funcs_import_to_pg.py  test_export_mbtiles_metadata.py        test_utils_run_reporter.py
+test_cli_funcs_pmtiles.py       test_export_tile_layer_model.py        test_utils_subprocess_tools.py
+test_cli_funcs_publish.py       test_importer_importer.py              test_utils_zip_tools.py
+test_cli_funcs_run_carto.py     test_osm_data_model.py                 test_vundler_convert.py
+test_cli_funcs_vundler.py       test_overture_check_proj_agreement.py
+test_download_downloader.py     test_parallel.py
 ```
+
+`publish_fakes.py`, beside them, is the in-memory S3 client and the build fixtures the two
+publish files share: `publish` is tested against it and never against a bucket.
 
 Configuration lives in `abtv2-tools/pyproject.toml`:
 
@@ -90,11 +95,12 @@ The tests that belong to neither [mirrored](mirrors.md) directory. Two files che
 The rest run one of the repository's shell scripts, or a function lifted out of one, in a temporary directory with stand-ins on `PATH` for the tools it calls, so none needs Postgres, tippecanoe or AWS:
 
 - `test_init_workspace_lock.py` runs the real `init.sh` with a stand-in for `python abt-tools.py`: a second run on the same run directory stops before it starts any stage, whatever its data root; a run whose `ABT_RUN_DIR` is elsewhere needs nothing at `ABT_WORKSPACE_DIR`; and a finished run records its PID and releases the lock for the next one.
+- `test_init_publish.py` runs it the same way, through the stand-ins both share in `init_harness.py`: `pmtiles` runs for 3857 and 4087 only, after every bundler; the last step is a dry run of `publish` that needs no AWS variables and can't fail a finished build; `--publish` checks the bucket before any stage and passes `--execute` at the end, and is refused for a projection list that isn't a release; and one data version reaches every bundler and the publish.
 - `test_overture_tile_staging.py` runs `rbt-schema/scripts/overture/tile.sh` with a stand-in `tippecanoe`: a tiling run that fails, or whose output can't be tagged with its CRS, leaves no `building_polygon_<srs>.mbtiles` for a rerun to skip on and doesn't disturb one already in place, and a finished tileset isn't corrupted by a SQLite journal an earlier killed run left beside its name.
 - `test_setup_role_sql.py` checks the SQL `setup_ubuntu.sh` generates for the Postgres role: a role name or password containing a quote, `$$`, a backslash or shell syntax stays inside its literal.
 - `test_setup_log_file.py` checks how `setup_ubuntu.sh` prepares its run log: a new or existing log ends up readable by its owner only, and a `LOG_FILE` that isn't a regular file, such as `/dev/null`, keeps its mode.
 
-`flock` ships with Linux and not macOS, so on a host without it the first two put a stand-in on `PATH`; CI runs them against the real one.
+`flock` ships with Linux and not macOS, so on a host without it the first three put a stand-in on `PATH`; CI runs them against the real one.
 
 Run them from the repository root, with the same `requirements-dev.txt`:
 

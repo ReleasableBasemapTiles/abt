@@ -84,7 +84,7 @@ Downloads verify TLS certificates. A host that sends an incomplete certificate c
 
 **`import` aborts with "OSM schema already contains data".**
 
-This is a safety check — a full re-import can take a long time, especially for the planet. Pass `-f`/`--force` to proceed anyway. `init.sh` never passes `--force`, so running it a second time from the start stops here, at [2/6]. After a complete run, use `init.sh --from export`; otherwise run the remaining stages with `abt-tools.py` yourself (see the [Planet walkthrough](../walkthroughs/planet.md)).
+This is a safety check — a full re-import can take a long time, especially for the planet. Pass `-f`/`--force` to proceed anyway. `init.sh` never passes `--force`, so running it a second time from the start stops here, at [2/7]. After a complete run, use `init.sh --from export`; otherwise run the remaining stages with `abt-tools.py` yourself (see the [Planet walkthrough](../walkthroughs/planet.md)).
 
 **Reusing a working directory from an older abt-tools.**
 
@@ -114,11 +114,33 @@ The rerun skips the layers that finished. The Overture `tile.sh` hits the same l
 
 The `abt-vundler` binary isn't on `PATH`. `setup_ubuntu.sh` builds it and installs it to `/usr/local/bin` unless `INSTALL_VUNDLER=false`; on a manual install, see step 7 of [Ubuntu Setup](../install/ubuntu.md#7-rust-and-abt-vundler). `setup_ubuntu.sh` skips the build when `abt-vundler` is already installed, so after changing `vundler-rs/` rerun it with `FORCE_REBUILD_VUNDLER=true`, or rebuild with `cargo build --release` yourself.
 
+## `pmtiles` and `publish`
+
+**`pmtiles` fails with `No such file or directory: 'pmtiles'`, or `init.sh` stops with "pmtiles is required".**
+
+The `pmtiles` CLI isn't on `PATH`. `setup_ubuntu.sh` installs it to `/usr/local/bin` unless `INSTALL_PMTILES=false`; a host set up before it did needs one more run of the script, or step 9 of [Ubuntu Setup](../install/ubuntu.md#9-pmtiles-cli-optional).
+
+**`pmtiles` fails with "no space left on device".**
+
+The conversion needs about twice the archive's size free in the directory it writes to, `bundled/` by default, because `pmtiles` keeps a temp file there while it writes the archive. The failed run removes that temp file. See [PMTiles](../pipeline/pmtiles.md#what-it-runs).
+
+**`publish` stops with "latest/ holds N file(s) but no manifest.json".**
+
+An earlier publish stopped part-way, or files were put in `latest/` by hand. [If a publish stops part-way](../pipeline/publish.md#if-a-publish-stops-part-way) says how to finish or undo it.
+
+**`publish` gets `AccessDenied` from a bucket you can read in the console.**
+
+The release bucket is Requester Pays. `publish` marks every request as paid by the caller, so the identity it runs as needs the bucket's permissions itself: `s3:ListBucket`, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the objects. The dry run prints the identity in use.
+
+**`publish` says "the bundles carry different data versions".**
+
+The three bundlers each defaulted to the UTC date they started on, and the run crossed midnight, or one projection was rebuilt on a later day. Rebuild the bundles with one `ABT_DATA_VERSION` (or `bundler --data-version`), then run `pmtiles` again for 3857 and 4087. `init.sh` sets one for the whole run.
+
 ## `init.sh`
 
 **`ERROR: another init.sh run is using /rbt/run-planet`.**
 
-`init.sh` allows one run per run directory (`ABT_RUN_DIR`) and the lock is held, either by the run whose PID the message gives or, if that PID has gone, by a stage, Overture script or upload it left running. The message includes the `pgrep` command that finds them. See [One run at a time](../walkthroughs/init-sh.md#one-run-at-a-time).
+`init.sh` allows one run per run directory (`ABT_RUN_DIR`) and the lock is held, either by the run whose PID the message gives or, if that PID has gone, by a stage or Overture script it left running. The message includes the `pgrep` command that finds them. See [One run at a time](../walkthroughs/init-sh.md#one-run-at-a-time).
 
 ## Memory and disk
 

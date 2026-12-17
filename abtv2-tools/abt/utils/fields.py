@@ -59,6 +59,8 @@ output_name_aliases = ['-o', '--output-name']
 data_version_aliases = ['--data-version']
 vundler_input_aliases = ['-i', '--input-path']
 vundler_output_dir_aliases = ['-o', '--output-dir']
+pmtiles_input_aliases = ['-i', '--input-path']
+pmtiles_output_aliases = ['-o', '--output-path']
 
 # --- Field Options ---
 # These define the actual Typer options with their help text and default values.
@@ -259,3 +261,78 @@ vundler_output_dir_field = typer.Option(
     help="Output package directory. Defaults to <working-dir>/bundled/vundled/p12.",
 )
 
+
+pmtiles_input_field = typer.Option(
+    ...,
+    *pmtiles_input_aliases,
+    help="Path to the source .mbtiles file. Defaults to <working-dir>/bundled/joined.mbtiles.",
+)
+
+pmtiles_output_field = typer.Option(
+    ...,
+    *pmtiles_output_aliases,
+    help="Path of the PMTiles archive to write. Its directory is also pmtiles' --tmpdir. "
+         "Defaults to the input's name with a .pmtiles extension, in <working-dir>/bundled.",
+)
+
+publish_working_dir_field = typer.Option(
+    ...,
+    *working_dir_aliases,
+    help="The 3857 build's working directory. The other projections are read from "
+         "<working-dir>-3395 and <working-dir>-4087, as init.sh names them.",
+)
+
+publish_destination_field = typer.Option(
+    ...,
+    '--destination',
+    envvar="ABT_S3_BUCKET_PREFIX",
+    help="Where the release layout (latest/ and releases/) is rooted, as s3://bucket or "
+         "s3://bucket/prefix.",
+)
+
+publish_styles_version_field = typer.Option(
+    ...,
+    '--styles-version',
+    envvar="ABT_STYLES_VERSION",
+    help="Semver version of the styles this release goes with, recorded in the manifest. "
+         "Required with --execute and --preflight.",
+)
+
+publish_schema_version_field = typer.Option(
+    ...,
+    '--schema-version',
+    envvar="ABT_SCHEMA_VERSION",
+    help="Semver version of the schema the release was built from, recorded in the "
+         "manifest. Defaults to this checkout's git tag (git describe --tags).",
+)
+
+publish_data_version_field = typer.Option(
+    ...,
+    *data_version_aliases,
+    envvar="ABT_DATA_VERSION",
+    callback=validate_data_version,
+    help="The release's data version, as YYYY-MM-DD.N. Defaults to the version the "
+         "bundles carry, which must match it when given. With --preflight, before any "
+         "bundle exists, it defaults to today's UTC date with .0.",
+)
+
+publish_sha256_field = typer.Option(
+    ...,
+    '--sha256',
+    help="Record a SHA-256 in the manifest for each file uploaded. Reads every file "
+         "once more before anything is written.",
+)
+
+publish_preflight_field = typer.Option(
+    ...,
+    '--preflight',
+    help="Only check that the bucket can be reached and can take this data version, "
+         "without reading the build. For running before a long build.",
+)
+
+publish_execute_field = typer.Option(
+    ...,
+    '--execute',
+    help="Publish for real. Without it the command prints what it would do and writes "
+         "nothing.",
+)
