@@ -188,6 +188,7 @@ nav:
     - reference/index.md
     - abt-tools CLI Reference: reference/cli.md
     - vundler-rs: reference/vundler-rs.md
+    - tilejoin-rs: reference/tilejoin-rs.md
   - Project:
     - project/index.md
     - Contributing: project/contributing.md

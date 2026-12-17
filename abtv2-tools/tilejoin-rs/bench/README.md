@@ -5,7 +5,9 @@ the tables they wrote. `abt-tilejoin` merges single-layer vector `.mbtiles` the 
 bundler's `tile-join` step does; its crate is one directory up. These scripts back the numbers
 in the
 [Rust Assessment](https://ReleasableBasemapTiles.github.io/abt/project/rust-assessment/#the-prototype),
-which has the method, the results and their limits.
+which has the method, the results and their limits. The
+[tilejoin-rs reference page](https://ReleasableBasemapTiles.github.io/abt/reference/tilejoin-rs/)
+describes the tool as it is now, and how the bundler runs it.
 
 This is a measurement harness, not a test suite. CI doesn't run it, so a script can stop working
 without anyone noticing. The crate's own tests are in `../tests/cli.rs` and at the end of
@@ -125,6 +127,11 @@ repository, and now from here. The moves changed these things and no logic:
   set's name. Both sets of binaries were built by hand before.
 - `00_download_and_convert.sh` creates `data/` if it's missing.
 - Every script stops if it can't change to this directory.
+
+The program has changed too, as the notes above say where they apply: `zlib-rs` is the default
+gzip backend, and `join` checks the layers its inputs declare before it reads a tile. It also
+raises its open-file limit to the hard limit on Linux, where it stopped at 10,240, and stops
+before it reads a tile when a connection to every input on every thread would not fit.
 
 After the last move, both build scripts and the numbered scripts `01` to `11` were run again
 from here on the one-cell pilot set. Three things were not run again: the download in

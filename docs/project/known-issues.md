@@ -104,7 +104,7 @@ No planet build has been timed, so every gain in the reviews is an estimate. Rea
 | P34 | `publish --execute` moves one file at a time. | Open |
 | — | `abt-vundler` builds without LTO. Small, since it is I/O-bound. | Open |
 
-The [Rust Assessment](rust-assessment.md) covers one more candidate, a Rust replacement for `tile-join`, and the measurement that would justify building it.
+The [Rust Assessment](rust-assessment.md) covers one more candidate, a Rust replacement for `tile-join`, and the measurement that would justify building it. Its prototype is in the tree as `abt-tilejoin`, and `bundler --join-tool tilejoin-rs` runs it so that the measurement can be made on a real build. It is experimental and `tile-join` stays the default: [tilejoin-rs](../reference/tilejoin-rs.md#limits) lists what it leaves out and what hasn't been measured.
 
 ## Onboarding
 

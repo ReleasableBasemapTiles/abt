@@ -24,7 +24,7 @@ Every command except `vundler` and `publish --preflight` creates the top-level f
 ├── mbtiles/<layer_id>.mbtiles     export, step 2: tippecanoe from the .fgb
 ├── bundled/
 │   ├── joined.mbtiles             bundler (or the name given to -o/--output-name)
-│   ├── joined_bundler.log         bundler: tile-join's output
+│   ├── joined_bundler.log         bundler: the join tool's output
 │   ├── joined.pmtiles             pmtiles: the bundle as a PMTiles archive
 │   ├── _tmp/                      bundler -z: the zoom-trimmed copies of its inputs, deleted after the join
 │   └── vundled/p12/               vundler: the Esri Compact Cache V2 tree, with a logs/ folder inside
@@ -45,7 +45,7 @@ Nothing is written straight to its final name, so a killed or failed run never l
 | An extraction | `<name>_extracted.partial/` beside it | once every member is extracted; the `.complete` marker follows |
 | A FlatGeobuf | `flatgeobuf/.partial/<layer_id>.fgb` | once `ogr2ogr` exits 0 |
 | An MBTiles | `mbtiles/.partial/<layer_id>.mbtiles` | once `tippecanoe` exits 0 and its metadata is set |
-| The bundle | `bundled/.partial/joined.mbtiles` | once `tile-join` exits 0 and its metadata is set |
+| The bundle | `bundled/.partial/joined.mbtiles` | once the join tool exits 0 and its metadata is set |
 | A PMTiles archive | `bundled/.partial/joined.pmtiles`, and `pmtiles`' own temp file, `bundled/pmtiles<digits>` | once `pmtiles convert` exits 0; a failed run deletes both |
 | A run summary | `logs/<run_id>/summary.json.tmp` | once the whole file is written |
 
@@ -79,7 +79,7 @@ Each command run (except `vundler` and `publish --preflight`) writes into a new 
 | `fgb/` | `export` | only its connection log, `<database>_pgconfig.log`. The folder's name is historical: no layer log goes here |
 | `mbtiles/` | nothing | created for every run and left empty |
 
-`bundler` writes `tile-join`'s log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](../reference/troubleshooting.md#start-here) has the same list by command.
+`bundler` writes its join tool's log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](../reference/troubleshooting.md#start-here) has the same list by command.
 
 ## `summary.json`
 
@@ -125,7 +125,7 @@ Every command except `vundler`, `debug_aux_import` and `publish --preflight` end
 | `import` | `import` (one task per source) |
 | `carto` | `carto` (one task, `process_sql`) and `carto_scripts` (one task per script, which is where to look for the slow ones) |
 | `export` | `export_to_fgb` and `export_to_mbtiles` (one task per layer in each) |
-| `bundler` | `bundle` (one task, `tile_join`) |
+| `bundler` | `bundle` (one task, named for the join tool: `tile_join`, or `tilejoin_rs` under `--join-tool tilejoin-rs`) |
 | `pmtiles` | `pmtiles` (one task, named after the input file, e.g. `joined.mbtiles`) |
 | `publish` | `plan` for a dry run, or `publish` with `--execute` (one task, named after the data version) |
 

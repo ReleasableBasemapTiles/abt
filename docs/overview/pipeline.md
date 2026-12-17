@@ -26,7 +26,7 @@ flowchart LR
 | `import` | `imposm`, `ogr2ogr` | PBF + aux downloads | Postgres schemas `osm`, `aux_data` |
 | `carto` | raw SQL via `psycopg2`, optionally several scripts at once | Postgres schemas `osm`, `aux_data` | Postgres schema `export` |
 | `export` | `ogr2ogr`, `tippecanoe` | Postgres schema `export` | `<working_dir>/flatgeobuf/*.fgb`, `<working_dir>/mbtiles/*.mbtiles` |
-| `bundler` | `tile-join` | `<working_dir>/mbtiles/*` | `<working_dir>/bundled/joined.mbtiles` |
+| `bundler` | `tile-join`, or `abt-tilejoin` under `--join-tool tilejoin-rs` | `<working_dir>/mbtiles/*` | `<working_dir>/bundled/joined.mbtiles` |
 | `vundler` | `abt-vundler` (Rust), concurrent per 128×128-tile bundle | `bundled/joined.mbtiles` | `<working_dir>/bundled/vundled/p12/` |
 | `pmtiles` | `pmtiles` (go-pmtiles) | `bundled/joined.mbtiles` | `<working_dir>/bundled/joined.pmtiles` |
 | `publish` | `boto3` | the 3857, 3395 and 4087 builds' `bundled/joined.mbtiles`, and `joined.pmtiles` for 3857 and 4087 | `latest/` and `releases/<data version>/` in the release bucket, and only with `--execute` |

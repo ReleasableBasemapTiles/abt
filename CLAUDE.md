@@ -17,8 +17,9 @@ V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `impor
 
 - `abtv2-tools/` is the engine: `abt-tools.py` (a Typer CLI), the `abt/` package, and `tests/`.
   `vundler-rs/` is the Rust `abt-vundler` binary that the `vundler` stage shells out to.
-  `tilejoin-rs/` is the Rust `abt-tilejoin`, a replacement for `tile-join` that
-  `docs/project/rust-assessment.md` measured, with its benchmark scripts and results in `bench/`.
+  `tilejoin-rs/` is the Rust `abt-tilejoin`, which `bundler --join-tool tilejoin-rs` runs in
+  place of `tile-join`. It is experimental and off by default; its benchmark scripts and
+  results are in `bench/`.
 - `rbt-schema/` is the content passed as `--schema-dir`. It holds imposm mappings
   (`import/osm/`), aux-data configs (`import/aux_data/`), SQL transforms (`carto_sql/` plus
   `execution_plan.yml`), per-layer tile configs (`export/`), and bundle metadata
@@ -57,6 +58,7 @@ bash init.sh --help                     # safe: prints usage and exits before do
 # Rust, from the repo root
 cargo test --manifest-path abtv2-tools/vundler-rs/Cargo.toml  # also builds target/debug/abt-vundler
 pytest abtv2-tools/vundler-rs/tests/test_golden.py            # Rust vs frozen Python oracle; skips if unbuilt
+(cd abtv2-tools/tilejoin-rs && cargo test)                    # from inside the crate, never --manifest-path
 
 # Docs, as CI builds them, from the repo root. The build regenerates committed pages, and CI
 # fails a PR if that leaves a diff under docs/.
@@ -90,7 +92,8 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
 - **Tests** runs on every push to `main`, and on a PR that touches `abtv2-tools/`,
   `rbt-schema/`, `tests/`, `init.sh`, `setup_ubuntu.sh`, `.github/scripts/`, or its workflow
   file. On Python 3.15 it runs `pytest` in `abtv2-tools/` and `pytest tests` at the root. It
-  runs `cargo test --locked`, builds `abt-vundler`, and runs the golden tests. It runs
+  runs `cargo test --locked` for `abt-vundler`, builds it, and runs the golden tests. It runs
+  `cargo test --locked` for `abt-tilejoin`, in the crate's directory. It runs
   `shellcheck` on `init.sh`, `setup_ubuntu.sh`, and `subtree-sync.sh`, then `bash init.sh --help`.
 - **Nothing lints Python or runs clippy or rustfmt,** and `shellcheck` skips
   `rbt-schema/scripts/overture/`. Run the suites above before you push.
@@ -253,13 +256,23 @@ EOF
   update its row in the same PR. The `code-review-*.md` pages are records: leave their findings
   as written, and add at most a dated *Since:* note.
 
-## Rust (`abtv2-tools/vundler-rs/`)
+## Rust (`abtv2-tools/vundler-rs/`, `abtv2-tools/tilejoin-rs/`)
 
-- The crate is `abt-vundler`, edition 2024. `abt/vundler.py` runs it as `abt-vundler` from `PATH`.
-- `tests/reference/vundler_reference.py` is a frozen transcription of the Python implementation
-  from before the port, and the golden tests use it as the oracle. **Never edit it to match new
-  output.** The golden tests compare semantically: per-tile payloads plus `metadata.json`, not
-  byte-identical bundle files.
+- `vundler-rs/` is the crate `abt-vundler`, edition 2024. `abt/vundler.py` runs it as
+  `abt-vundler` from `PATH`.
+- `vundler-rs/tests/reference/vundler_reference.py` is a frozen transcription of the Python
+  implementation from before the port, and the golden tests use it as the oracle. **Never edit
+  it to match new output.** The golden tests compare semantically: per-tile payloads plus
+  `metadata.json`, not byte-identical bundle files.
+- `tilejoin-rs/` is the crate `abt-tilejoin`, edition 2024. `abt/export/bundler_model.py` builds
+  its command, and the bundler runs it from `PATH` only under `--join-tool tilejoin-rs`.
+  `docs/reference/tilejoin-rs.md` lists how its output differs from `tile-join`'s.
+- **Run cargo for `abt-tilejoin` from inside `tilejoin-rs/`.** cargo reads `.cargo/config.toml`
+  from the directory it runs in, and that file sets the SQLite build flags. A build made with
+  `--manifest-path` from elsewhere is correct but 3.7 times slower at 16 threads; `join` warns
+  about it, and one test in `tests/cli.rs` checks only a build that did read the file.
+- `tilejoin-rs/bench/` is a measurement harness that CI doesn't run. `bench/results/` holds the
+  numbers `docs/project/rust-assessment.md` quotes: don't regenerate or edit them.
 
 ## Docs gotchas
 

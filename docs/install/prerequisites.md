@@ -24,7 +24,7 @@ See [Performance & Sizing](performance.md) for how the CLI and Postgres scale to
 | Python and the CLI's packages | 3.15, from `abtv2-tools/env.yaml` | every command | [6](ubuntu.md#6-gdal-python-environment) |
 | `aria2c` | any | `download -k planet` | [1](ubuntu.md#1-base-packages) |
 | `sqlite3` CLI | any | `init.sh --contours`, and inspecting output | [1](ubuntu.md#1-base-packages) |
-| Rust and `abt-vundler` | stable | `vundler` | [7](ubuntu.md#7-rust-and-abt-vundler) |
+| Rust, `abt-vundler` and `abt-tilejoin` | stable | `vundler`, and `bundler --join-tool tilejoin-rs` | [7](ubuntu.md#7-rust-abt-vundler-and-abt-tilejoin) |
 | AWS CLI | any | `init.sh --overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
 | `duckdb` | any | `init.sh --overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
 | `pmtiles` | 1.31.2 | `pmtiles`, and `init.sh` whenever 3857 or 4087 is listed | [9](ubuntu.md#9-pmtiles-cli-optional) |

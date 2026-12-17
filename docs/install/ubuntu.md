@@ -13,7 +13,7 @@ This page provisions a fresh **Ubuntu 26.04** ("resolute") host with every depen
 - the newest PostgreSQL major and PostGIS from the PostgreSQL project's apt repository (PGDG), initialized directly via `initdb`/`pg_ctl` under a custom systemd unit rather than Debian's `postgresql-common` cluster tooling;
 - the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database;
 - `imposm3` and `tippecanoe` built from source (`master`/`main` by default), imposm with the newest Go from go.dev and tippecanoe against the newest SQLite from sqlite.org;
-- the AWS CLI, duckdb and the `pmtiles` CLI, Rust and `abt-vundler`, and a `micromamba`-managed Python env from `env.yaml`;
+- the AWS CLI, duckdb and the `pmtiles` CLI, Rust, `abt-vundler` and `abt-tilejoin`, and a `micromamba`-managed Python env from `env.yaml`;
 - kernel, ulimit, huge-page, block-layer and ext4 tuning for high-throughput I/O, and Postgres settings sized from the host's cores and RAM (see [Performance & Sizing](performance.md));
 - optionally, a clone of the monorepo.
 
@@ -316,9 +316,9 @@ ogr2ogr --version
 
 See [Configuration](configuration.md) for the alternative `requirements-dev.txt` (pip) path, which exists for tests/CI rather than as a runtime alternative to this conda env.
 
-### 7. Rust and `abt-vundler`
+### 7. Rust, `abt-vundler` and `abt-tilejoin`
 
-The [`vundler`](../pipeline/vundler.md) stage runs `abt-vundler`, a Rust binary built from this repo's `abtv2-tools/vundler-rs/`, from `PATH`. Skip this step if you'll never convert a bundle to an Esri Compact Cache.
+The [`vundler`](../pipeline/vundler.md) stage runs `abt-vundler`, a Rust binary built from this repo's `abtv2-tools/vundler-rs/`, from `PATH`. `bundler --join-tool tilejoin-rs` runs [`abt-tilejoin`](../reference/tilejoin-rs.md), built from `abtv2-tools/tilejoin-rs/`, the same way. Skip `abt-vundler` if you'll never convert a bundle to an Esri Compact Cache, and `abt-tilejoin` if you'll only join with `tile-join`, the default.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
@@ -327,9 +327,15 @@ cd ~/abt/abtv2-tools/vundler-rs
 cargo build --release
 sudo install -m 755 target/release/abt-vundler /usr/local/bin/abt-vundler
 abt-vundler --version
+cd ~/abt/abtv2-tools/tilejoin-rs
+cargo build --release --locked
+sudo install -m 755 target/release/abt-tilejoin /usr/local/bin/abt-tilejoin
+abt-tilejoin --version
 ```
 
 `rusqlite` compiles its own bundled SQLite, so `build-essential` from step 1 is the only native dependency.
+
+Build `abt-tilejoin` from inside its own directory, as above, and not with `--manifest-path`. cargo reads the SQLite build flags in the crate's `.cargo/config.toml` from the directory it runs in, and a binary built without them joins several times slower at many threads. [tilejoin-rs](../reference/tilejoin-rs.md#building) has the detail.
 
 ### 8. AWS CLI and duckdb (optional)
 
@@ -370,6 +376,7 @@ echo "aria2c:      $(aria2c --version | head -n 1)"
 echo "sqlite3:     $(sqlite3 --version)"
 # The optional tools of steps 7 to 9, if you installed them:
 echo "abt-vundler: $(abt-vundler --version)"
+echo "abt-tilejoin: $(abt-tilejoin --version)"
 echo "aws:         $(aws --version)"
 echo "duckdb:      $(duckdb --version)"
 echo "pmtiles:     $(pmtiles version)"

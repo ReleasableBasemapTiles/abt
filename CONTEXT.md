@@ -51,7 +51,7 @@ data are under ODbL, which requires attribution and share-alike.
 
 | Term | Meaning in this repo |
 |---|---|
-| `abtv2-tools` | The engine: the `abt-tools.py` CLI, the `abt/` package, and the Rust `vundler-rs/`. It's generic and has no knowledge of specific layers. |
+| `abtv2-tools` | The engine: the `abt-tools.py` CLI, the `abt/` package, and the Rust `vundler-rs/` and `tilejoin-rs/`. It's generic and has no knowledge of specific layers. |
 | `rbt-schema` | The content: everything passed as `--schema-dir`. It defines *what* gets built. |
 | schema dir | A directory containing `import/osm/`, `import/aux_data/`, `export/`, and `carto_sql/`, which `DataSchema` validates. `bundler` also requires `tile-metadata/metadata.py`. |
 | working dir | The output tree for a run, passed as `-w`. See [Working directory layout](#working-directory-layout). |
@@ -67,7 +67,7 @@ data are under ODbL, which requires attribution and share-alike.
 | MBTiles | A SQLite container for tiles (tables `tiles` or `map` plus `images`, and `metadata`). |
 | BTIS | The Basemap Tile Package convention (NGA.IS.0081-1). Here it means the `crs`, `btp_schema_version`, and `changelog_url` metadata rows added to non-3857 output, and the `.btis` name EPSG:3395 is published under. |
 | projection override | `export --projection-override EPSG:<code>`. PostGIS reprojects the data, and tippecanoe is told the result is already in EPSG:3857. |
-| bundler | The `tile-join` stage, which writes `bundled/joined.mbtiles`. |
+| bundler | The stage that joins the layer files into `bundled/joined.mbtiles`, with `tile-join` or, under `--join-tool tilejoin-rs`, the Rust binary `abt-tilejoin`. |
 | vundler | Converts the bundle to Esri Compact Cache V2, where each `.bundle` file holds a 128×128 block of tiles. The Rust binary `abt-vundler` does the work. |
 | PMTiles | A single-file tile archive that can be read over HTTP range requests. The `pmtiles` stage converts a bundle to one with the `pmtiles` CLI (protomaps/go-pmtiles). |
 | release layout | What `publish` writes to S3: `latest/<srs>/` holds the newest release and `latest/manifest.json` describes it; `releases/<data version>/` holds each earlier one. |
@@ -88,7 +88,7 @@ The pipeline is a strict sequence of CLI subcommands. There's no DAG engine or s
 | `import` | Loads everything into PostGIS | `imposm`, `ogr2ogr` | PBF and downloads → schemas `osm` and `aux_data` | Drops and rebuilds `aux_data`. Won't re-import into a populated `osm` schema without `-f`, because a planet import takes over 24 hours. `-c` clips the aux data to the extract's bounding box. |
 | `carto` | Builds the view for every layer | SQL through `psycopg2`, with `dblink` inside the SQL | `osm`, `aux_data` → `export` and the intermediate schemas | Always rebuilds everything; the scripts are idempotent |
 | `export` | For each layer, exports PostGIS → `.fgb` → `.mbtiles` | `ogr2ogr`, `tippecanoe` | `export.*` → `flatgeobuf/`, `mbtiles/` | Skips an existing `.fgb` and an `.mbtiles` that holds tiles. Each tool writes under `.partial/`, and its file moves into place only when the tool exits 0, so a crash leaves nothing at the final path. A tile-less `.mbtiles` from older code is deleted and rebuilt; a truncated `.fgb` from older code is still skipped, so delete it. |
-| `bundler` | Joins the layer files and any `-q` extras | `tile-join`, SQLite | `mbtiles/` → `bundled/joined.mbtiles` | Always rebuilds everything |
+| `bundler` | Joins the layer files and any `-q` extras | `tile-join` (or `abt-tilejoin`), SQLite | `mbtiles/` → `bundled/joined.mbtiles` | Always rebuilds everything |
 | `vundler` | Converts the bundle to Esri format | `abt-vundler` | `bundled/joined.mbtiles` → `bundled/vundled/p12/` | Always rebuilds everything |
 | `pmtiles` | Converts the bundle to a PMTiles archive | `pmtiles` (go-pmtiles) | `bundled/joined.mbtiles` → `bundled/joined.pmtiles` | Always rebuilds. The previous archive stays in place until the new one is complete. |
 | `publish` | Publishes a three-projection build to the release layout | `boto3` | each projection's `bundled/` → `latest/` and `releases/<data version>/` in S3 | A dry run unless `--execute`. Refuses a data version that's already published. |
@@ -161,8 +161,8 @@ abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFI
                              mounts one sub-app per command
   abt/cli_funcs/<stage>.py   parses flags (from utils/fields.py), calls init_*(), sets the exit code
     engine module            builds command lines or SQL from the schema config
-      run_subprocess()       runs ogr2ogr, tippecanoe, tile-join, imposm, abt-vundler, or
-                             pmtiles, with a log per task
+      run_subprocess()       runs ogr2ogr, tippecanoe, tile-join, abt-tilejoin, imposm,
+                             abt-vundler, or pmtiles, with a log per task
 ```
 
 | Module | Role |
@@ -175,7 +175,7 @@ abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFI
 | `carto_processing_model.py` | `CartoExecutionPlan`, `CartoGroup`, and `CartoProcessingModel`. |
 | `export/tile_layer_model.py` | `TileLayer` turns one `export/*.json` into the `ogr2ogr` SQL and flags and the `tippecanoe` flags. |
 | `export/exporter.py` | Runs the two export steps and skips work that's already done. |
-| `export/bundler_model.py`, `export/bundler.py` | Build the `tile-join` command, trim zooms, and rewrite the metadata. |
+| `export/bundler_model.py`, `export/bundler.py` | Build the join command (`tile-join`, or `abt-tilejoin` for `--join-tool tilejoin-rs`), trim zooms, and rewrite the metadata. |
 | `export/mbtiles_metadata.py` | Reads and writes the metadata table. It also holds the BTIS constants, looks up a CRS's area of use, and checks whether a tileset is complete. |
 | `vundler.py`, `vundler_model.py` | A thin wrapper that shells out to `abt-vundler`. |
 | `pmtiles.py` | Runs `pmtiles convert` with `--tmpdir` set to the archive's own directory, and moves the archive into place when it's complete. |
@@ -278,8 +278,9 @@ a run.
 
 - **`metadata.py` is Python, not data.** Its `production_date` is set when the module loads.
   `bundler` writes the whole dict into the bundle's `metadata` table, with these exceptions:
-  - `tile-join` computes `bounds` and `format` itself.
+  - The join tool computes `bounds` and `format` itself.
   - The dict's `center` replaces tile-join's value when no projection override is in effect.
+    `abt-tilejoin` writes none, so the dict's is the only one such a bundle gets.
 - **Fields in `export/*.json`:**
   - `layer_id`
   - `geometry_type`: `polygon`, `linestring`, or `point`
@@ -439,6 +440,31 @@ The tests, from narrowest to widest scope:
 4. `bench/`, which measures time and memory and diffs the output semantically on large fixtures.
    The fixtures are gitignored.
 
+## tilejoin-rs
+
+`tile-join` decodes and re-encodes every feature, because it can filter and rewrite them. The
+bundler asks for none of that: each input holds one layer and no two share a name. A vector
+tile is a protobuf message of repeated layers, so concatenating two tiles' bytes merges them.
+`abt-tilejoin` gunzips each input's copy of a tile, joins the bytes, and gzips once.
+
+It began as the prototype the December 2026 Rust assessment measured (6.8 s against 72 s for a
+43-layer test set on a laptop's 16 threads). It is in the tree so that a planet build can make
+the same comparison: `bundler --join-tool tilejoin-rs`, or the same flag on `init.sh`. The
+default is `tile-join`.
+
+- It stops when two inputs hold a layer of the same name, where `tile-join` merges them.
+- It writes a plain `tiles` table, not `tile-join`'s deduplicated `map` and `images`.
+- It lists every tile of every input in memory before it merges, and keeps a connection to
+  every input on every thread. Neither has been measured on a planet.
+- **Build it from inside `tilejoin-rs/`.** cargo reads `.cargo/config.toml` from the directory
+  it runs in. That file turns off the shared page cache in rusqlite's bundled SQLite, which
+  otherwise puts every connection behind one lock (25.1 s against 6.8 s at 16 threads).
+
+The CLI is `abt-tilejoin join -n <name> --output <out> <inputs>` and
+`abt-tilejoin compare <a> <b>`. The tests are the unit tests in `src/main.rs` and
+`tests/cli.rs`; nothing in CI compares its output with `tile-join`'s. `bench/` does that by
+hand and holds the recorded numbers. `docs/reference/tilejoin-rs.md` has the detail.
+
 ## Repository history and process
 
 - **The monorepo combines two repos.** `abtv2-tools` and `rbt-schema` used to be separate
@@ -498,7 +524,7 @@ cover:
 - imposm (with the newest Go) and tippecanoe (against a SQLite built from source), both from
   source
 - the AWS CLI, duckdb, and the `pmtiles` CLI (a pinned, checksummed release)
-- the Rust toolchain and `abt-vundler`
+- the Rust toolchain, `abt-vundler` and `abt-tilejoin`
 - a micromamba environment built from `env.yaml`
 - `/etc/profile.d/99-abt-io-tuning.sh`, the I/O settings GDAL, SQLite and imposm read from the
   environment. Every login shell sources it, and `init.sh` sources it itself when it can read
@@ -548,5 +574,5 @@ section.
 | Change bundle metadata or attribution | `rbt-schema/tile-metadata/metadata.py`, `abt/export/bundler.py` |
 | Add a projection | `docs/walkthroughs/init-sh.md`, `init.sh --projections`, `check_proj_agreement.py` |
 | Change vundler performance or output format | The doc comments in `vundler-rs/src/{main,bundle,db}.rs`, `bench/README.md` |
-| Replace `tile-join`, or check the prototype's numbers | `docs/project/rust-assessment.md`, `abtv2-tools/tilejoin-rs/bench/README.md` |
+| Change `abt-tilejoin`, or check its numbers | `docs/reference/tilejoin-rs.md`, the comments in `tilejoin-rs/src/main.rs`, `docs/project/rust-assessment.md`, `abtv2-tools/tilejoin-rs/bench/README.md` |
 | Fix a mirror sync failure | The "When a mirror has diverged" section of `docs/project/mirrors.md` |

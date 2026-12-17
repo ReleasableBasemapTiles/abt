@@ -5,6 +5,9 @@ Terms these docs and the code use, in alphabetical order.
 **ABT**
 :   The pipeline, its CLI (`abt-tools.py`, the `abt` Python package) and this repository. The README expands it as Releasable/Army Basemap Tiles; the bundler still names a tileset "Army Basemap Tiles (Build: <date>)" when `tile-metadata/metadata.py` doesn't set a name. See also **RBT**.
 
+**`abt-tilejoin`**
+:   The Rust binary, built from `abtv2-tools/tilejoin-rs/`, that `bundler --join-tool tilejoin-rs` runs in place of `tile-join`. It's experimental, and has to be on `PATH` only for that flag. See [tilejoin-rs](../reference/tilejoin-rs.md).
+
 **`abt-vundler`**
 :   The Rust binary, built from `abtv2-tools/vundler-rs/`, that the `vundler` command runs. It has to be on `PATH`. See [vundler-rs](../reference/vundler-rs.md).
 
