@@ -59,6 +59,8 @@ output_name_aliases = ['-o', '--output-name']
 data_version_aliases = ['--data-version']
 vundler_input_aliases = ['-i', '--input-path']
 vundler_output_dir_aliases = ['-o', '--output-dir']
+pmtiles_input_aliases = ['-i', '--input-path']
+pmtiles_output_aliases = ['-o', '--output-path']
 
 # --- Field Options ---
 # These define the actual Typer options with their help text and default values.
@@ -259,3 +261,16 @@ vundler_output_dir_field = typer.Option(
     help="Output package directory. Defaults to <working-dir>/bundled/vundled/p12.",
 )
 
+
+pmtiles_input_field = typer.Option(
+    ...,
+    *pmtiles_input_aliases,
+    help="Path to the source .mbtiles file. Defaults to <working-dir>/bundled/joined.mbtiles.",
+)
+
+pmtiles_output_field = typer.Option(
+    ...,
+    *pmtiles_output_aliases,
+    help="Path of the PMTiles archive to write. Its directory is also pmtiles' --tmpdir. "
+         "Defaults to the input's name with a .pmtiles extension, in <working-dir>/bundled.",
+)
