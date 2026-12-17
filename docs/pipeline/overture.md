@@ -1,9 +1,15 @@
 # Overture Buildings
 
+`rbt-schema/scripts/overture/` holds two standalone sets of scripts that read
+[Overture Maps](https://overturemaps.org) data. Most of this page is about the
+buildings pipeline, which every `--overture` build runs. The
+[land cover extract](#land-cover-extract) at the end is a one-off script that is
+run once per Overture release.
+
 The `building_polygon` layer isn't built by `abt-tools.py` at all. Instead,
 `rbt-schema/scripts/overture/` is a standalone shell-script pipeline — `fetch.sh`,
-`shard.sh`, `tile.sh`, plus `lock.sh` and `tag_crs.py` — that builds it from
-[Overture Maps](https://overturemaps.org) building footprints entirely outside
+`shard.sh`, `tile.sh`, plus `lock.sh`, `tag_crs.py` and `check_proj_agreement.py` —
+that builds it from Overture building footprints entirely outside
 `abt-tools.py`/Postgres: DuckDB reads Overture's GeoParquet directly from S3,
 shards it to per-file FlatGeobuf, and tippecanoe tiles it straight to `.mbtiles`.
 This is why the OSM-derived building layer is disabled — see the
@@ -20,6 +26,17 @@ instead. The resulting `building_polygon_*` files aren't picked up by
 ./tile.sh /path/to/data_dir
 # -> data_dir/building_polygon_3857.mbtiles
 ```
+
+`fetch.sh` takes two optional arguments:
+
+| Argument | Default | What it sets |
+|---|---|---|
+| `jobs` | `128` | How many `shard.sh` workers run at once (`xargs -P`), and how many requests `aws s3 sync` makes at once while it downloads the parquet (`max_concurrent_requests`; the AWS CLI's own default is 10). |
+| `shard_threads` | `1` | DuckDB threads in each worker, exported as `SHARD_THREADS`. |
+
+Each worker may use up to `SHARD_MEM` of RAM (8 GB by default), so size `jobs` to
+the host: see [Tuning](#tuning). [`init.sh --overture`](../walkthroughs/init-sh.md)
+passes its own `ABT_JOBS` (12 by default) as `jobs`.
 
 ## Other projections
 
@@ -133,6 +150,8 @@ python3 tag_crs.py 4087 /path/to/data_dir/building_polygon_4087.mbtiles
 [`init.sh --contours`](../walkthroughs/init-sh.md) reuses this same script to tag
 externally-produced, reprojected `contours_<srs>.mbtiles` files before bundling.
 
+## Re-running
+
 `shard.sh` skips files already done, and `fetch.sh`'s S3 download is an
 `aws s3 sync` rather than a plain recursive copy, so the whole pipeline is safe to
 re-run after an interruption — see [Concurrency](#concurrency) below for what
@@ -143,8 +162,14 @@ and moves it to `<data_dir>/building_polygon_<srs>.mbtiles` only once `tippecano
 has exited 0 and, for a reprojected build, `tag_crs.py` has tagged it. A
 `building_polygon_<srs>.mbtiles` in the data dir is therefore always a finished
 tileset: a `tile.sh` run that fails or is killed leaves the previous one (or
-none) in place, and the next run overwrites the partial. That matters because
-`init.sh` skips Overture, and bundles the file, whenever it exists.
+none) in place, and the next run overwrites the partial.
+
+That matters because `init.sh --overture` decides by that file, one projection at
+a time. A projection whose `building_polygon_<srs>.mbtiles` exists is skipped and
+its file is bundled as it is. Only the projections whose file is missing are
+passed to `fetch.sh` (as `SRS_LIST`) and tiled, so a rerun after one projection
+failed doesn't shard and tile the others again. To rebuild a projection's
+buildings, delete its file.
 
 ## Concurrency
 
@@ -215,17 +240,19 @@ all of them still coexist during that phase.
 ## Tuning
 
 `shard.sh` runs one single-file DuckDB job per input; `xargs -P` sets how many
-run at once. Three env vars control each worker:
+run at once (`fetch.sh`'s `jobs` argument). Three env vars control each worker:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `SHARD_THREADS` | `4` | DuckDB threads *per worker*. Keep at `1` when `-P` is high. |
+| `SHARD_THREADS` | `1` through `fetch.sh`, which sets it from its third argument; `4` when you run `shard.sh` yourself | DuckDB threads *per worker*. Keep at `1` when `-P` is high. |
 | `SHARD_MEM` | `8GB` | DuckDB `memory_limit` *per worker*. |
 | `SHARD_TMP` | `<datadir>/duck_tmp` | DuckDB spill dir, derived from the parts dir's parent. |
 
 `SHARD_MEM` matters: DuckDB's own default is ~80% of **system** RAM, which every
 concurrent worker would claim in full — so they exhaust RAM before any of them
-spills. Budget roughly `RAM / -P` and leave headroom.
+spills. Budget roughly `RAM / -P` and leave headroom: `fetch.sh`'s default of 128
+jobs at 8 GB each allows for far more RAM than most hosts have, so pass a smaller
+`jobs` or set a smaller `SHARD_MEM`.
 
 `tile.sh` raises its own open-file limit (soft `ulimit -n`) before invoking
 tippecanoe, and logs the result to stderr. tippecanoe opens roughly ten
@@ -257,6 +284,40 @@ which fetch/tile Overture buildings in the background alongside the rest of the
 pipeline and pass each projection's output to its matching `bundler` run
 automatically.
 
+## Land cover extract
+
+`land_cover_extract.sh`, in the same directory, has nothing to do with buildings.
+It builds the file that the `overture_land_cover` aux source downloads
+(`import/aux_data/overture_land_cover.json`): Overture's small-scale land cover
+band and its detailed urban areas, from one `base/land_cover` release. `import`
+loads it as `aux_data.overture_land_cover`, which `009a_land_cover_small.sql` and
+`007_builtup_area.sql` read.
+
+No build runs the script. It's run once per Overture release, and its zip is hosted
+for builds to download like any other aux source.
+
+```bash
+./land_cover_extract.sh /path/to/data_dir [jobs]
+# -> data_dir/overture_land_cover.fgb           the extract
+#    data_dir/overture_land_cover.fgb.release   the release it came from
+#    data_dir/overture_land_cover_<release>.zip the two above, to host
+```
+
+- **It needs the `aws` CLI and a `python3` with the `duckdb` module.** Set `PYTHON`
+  to use another interpreter.
+- **`jobs` (default `32`) is the number of concurrent S3 requests** `aws s3 sync`
+  downloads the parquet with.
+- **The release is pinned.** It defaults to the release the hosted zip was built
+  from. To move to a newer one, set `OVERTURE_RELEASE`, host the new zip, and point
+  the aux config's `url` at it.
+- **It downloads the whole land cover release first**, about 109 GB, into
+  `data_dir/overture-land-cover-<release>/`. The rows it keeps are a few percent of
+  the release but are spread through every parquet row group, so reading them
+  straight from S3 fetches nearly all of it anyway, slowly. The local filter then
+  takes minutes.
+- **The parquet is deleted after a good extract** unless `KEEP_PARQUET=1`. The
+  script reads and writes only `data_dir`.
+
 ## See also
 
 - [Bundler](bundler.md) — the `-q`/`--additional-mbtiles` flag this pipeline's
@@ -268,3 +329,9 @@ automatically.
   disables the OSM-derived `building_polygon` layer in favor of this pipeline.
 - [Planet walkthrough](../walkthroughs/planet.md) — Overture buildings in
   context as part of a full planet build.
+- [Auxiliary Data](../schema/aux-data.md) — the aux config format that the land
+  cover extract is downloaded through.
+- [Troubleshooting](../reference/troubleshooting.md) — where `init.sh --overture`
+  logs. Its sections cover [`Too many open files`](../reference/troubleshooting.md#export),
+  which `tile.sh` can hit too, the [`init.sh` run lock](../reference/troubleshooting.md#initsh),
+  and the [disk the shards take](../reference/troubleshooting.md#memory-and-disk).
