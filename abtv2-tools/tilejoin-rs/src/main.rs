@@ -193,12 +193,31 @@ fn open_file_shortfall(inputs: usize, threads: usize, limit: u64) -> Option<Stri
 
 // ---------------------------------------------------------------- sqlite ---
 
+/// The `file:` URI SQLite opens `path` by, with `query` as its parameters.
+/// The inputs are opened by URI because that is the only way to say
+/// `immutable=1`. SQLite reads three characters of a URI's path as its own:
+/// `?` starts the parameters, `#` a fragment it drops, and `%` an escaped
+/// byte. A working directory named `run#2` held no file SQLite could find
+/// until these were escaped. An absolute path gets an empty authority
+/// (`file:///rbt/...`), so one that starts with `//` isn't read as a host.
+fn sqlite_uri(path: &Path, query: &str) -> String {
+    let mut uri = String::from(if path.is_absolute() { "file://" } else { "file:" });
+    for c in path.display().to_string().chars() {
+        match c {
+            '%' => uri.push_str("%25"),
+            '?' => uri.push_str("%3f"),
+            '#' => uri.push_str("%23"),
+            c => uri.push(c),
+        }
+    }
+    uri.push('?');
+    uri.push_str(query);
+    uri
+}
+
 fn open_readonly(path: &Path) -> Result<Connection> {
     let (locking, mmap_mb, cache_kb) = *READ_OPTS.get_or_init(|| (Locking::Immutable, 0, 0));
-    let uri = match locking {
-        Locking::Immutable => format!("file:{}?immutable=1", path.display()),
-        _ => format!("file:{}?mode=ro", path.display()),
-    };
+    let uri = sqlite_uri(path, if locking == Locking::Immutable { "immutable=1" } else { "mode=ro" });
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(uri, flags).with_context(|| format!("opening {}", path.display()))?;
     if mmap_mb > 0 {
@@ -960,6 +979,24 @@ mod tests {
 
         assert!(message.contains("ulimit -n"), "{message}");
         assert!(!message.contains("--threads"), "{message}");
+    }
+
+    #[test]
+    fn a_sqlite_uri_escapes_what_a_uri_would_read_as_its_own() {
+        assert_eq!(
+            sqlite_uri(Path::new("/rbt/run#2/50%25?/a.mbtiles"), "immutable=1"),
+            "file:///rbt/run%232/50%2525%3f/a.mbtiles?immutable=1"
+        );
+        // Spaces and non-ASCII letters mean nothing to SQLite's URI parser.
+        assert_eq!(sqlite_uri(Path::new("/rbt/a b/\u{e9}.mbtiles"), "mode=ro"), "file:///rbt/a b/\u{e9}.mbtiles?mode=ro");
+    }
+
+    #[test]
+    fn a_sqlite_uri_keeps_a_relative_path_relative_and_a_double_slash_a_path() {
+        assert_eq!(sqlite_uri(Path::new("bundled/a.mbtiles"), "mode=ro"), "file:bundled/a.mbtiles?mode=ro");
+        // file://host/path: without the empty authority SQLite would read
+        // "rbt" here as a host name and refuse it.
+        assert_eq!(sqlite_uri(Path::new("//rbt/a.mbtiles"), "mode=ro"), "file:////rbt/a.mbtiles?mode=ro");
     }
 
     #[test]

@@ -441,6 +441,23 @@ fn no_check_joins_inputs_that_declare_the_same_layer() {
 }
 
 #[test]
+fn inputs_are_opened_under_a_directory_name_a_uri_would_read_differently() {
+    // Each input is opened by file: URI, which is how SQLite is told a file
+    // is immutable. In a URI `?` starts the query, `#` the fragment and
+    // `%25` is a `%`, so a working directory named like this one has to be
+    // escaped on the way in. tile-join opens it without a URI.
+    let dir = scratch_dir("uri").join("run#2 is 100%25 done?");
+    fs::create_dir_all(&dir).unwrap();
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    assert_eq!(stored_tiles(&out).len(), 2);
+    assert_ok(&compare(&out, &out));
+}
+
+#[test]
 fn the_default_build_compresses_with_zlib_rs() {
     // The default build is the one a host gets. On the 43-input test set,
     // recompressing every tile as the bundler's join does, zlib-rs took
