@@ -392,6 +392,55 @@ fn a_layer_two_inputs_bring_into_one_tile_stops_the_join() {
 }
 
 #[test]
+fn inputs_that_declare_the_same_layer_are_refused_before_anything_is_written() {
+    // The two never meet in a tile here, so the per-tile check has nothing
+    // to find, and on a planet it would find the first shared tile only
+    // hours in. Their metadata says it at once.
+    let dir = scratch_dir("shared_declared");
+    let (a, b) = (dir.join("first.mbtiles"), dir.join("second.mbtiles"));
+    let declaring = |x| Input {
+        declares: Some("building_polygon"),
+        tiles: vec![(1, x, 0, gzip(&layer("building_polygon", 1)))],
+        minzoom: 1,
+        maxzoom: 1,
+        bounds: "0,0,1,1",
+    };
+    write_tippecanoe_layout(&a, &declaring(0));
+    write_plain(&b, &declaring(1));
+    let out = dir.join("out.mbtiles");
+
+    let output = join(&out, &[&a, &b], &[]);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(r#"layer "building_polygon" is declared by both"#), "{stderr}");
+    assert!(stderr.contains("first.mbtiles") && stderr.contains("second.mbtiles"), "{stderr}");
+    assert!(!out.exists(), "nothing may be written once the inputs are known to clash");
+}
+
+#[test]
+fn no_check_joins_inputs_that_declare_the_same_layer() {
+    // The bench's switch for timing the checks: with it the caller answers
+    // for the layer names.
+    let dir = scratch_dir("shared_declared_no_check");
+    let (a, b) = (dir.join("first.mbtiles"), dir.join("second.mbtiles"));
+    let declaring = |x| Input {
+        declares: Some("building_polygon"),
+        tiles: vec![(1, x, 0, gzip(&layer("building_polygon", 1)))],
+        minzoom: 1,
+        maxzoom: 1,
+        bounds: "0,0,1,1",
+    };
+    write_plain(&a, &declaring(0));
+    write_plain(&b, &declaring(1));
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &["--no-check"]));
+
+    assert_eq!(stored_tiles(&out).len(), 2);
+}
+
+#[test]
 fn version_flag_names_the_binary() {
     let output = Command::new(binary()).arg("--version").output().unwrap();
 

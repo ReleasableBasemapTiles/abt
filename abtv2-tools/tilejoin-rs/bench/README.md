@@ -19,9 +19,10 @@ without anyone noticing. The crate's own tests are in `../tests/cli.rs` and at t
 A vector tile is a protobuf message whose only top-level field is a repeated `Layer`.
 Concatenating two serialized messages merges their repeated fields. So when every input brings
 its own layer names, a merged tile is the inputs' tiles gunzipped, joined end to end, and
-gzipped once. No feature is decoded. `join` checks every merged tile for a layer name that two
-inputs share and stops if it finds one, because `tile-join` would merge those features and
-concatenation would not.
+gzipped once. No feature is decoded. `join` stops if two inputs share a layer name, because
+`tile-join` would merge those features and concatenation would not. It checks the layers the
+inputs declare in their metadata before it reads a tile, and then every merged tile, for an
+input that declares nothing. The first check was added after the numbers were recorded.
 
 ## What's here
 

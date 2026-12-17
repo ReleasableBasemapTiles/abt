@@ -10,13 +10,15 @@
 //! top-level field is `repeated Layer layers = 3`, and concatenating
 //! serialized protobuf messages merges their repeated fields, so no feature
 //! is decoded. That is only correct while no two inputs carry a layer of the
-//! same name in the same tile, which `join` checks on every merged tile.
+//! same name in the same tile. `join` checks that twice: against the layers
+//! the inputs declare in their metadata, before it reads a tile, and on
+//! every merged tile, for an input that declares nothing.
 //!
 //! `compare` checks two mbtiles against each other on every tile: same tile
 //! keys, same layer names, same feature count per layer.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -26,7 +28,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 #[derive(Parser)]
 #[command(name = "abt-tilejoin", version)]
@@ -92,7 +94,8 @@ struct JoinArgs {
     /// Value of the `name` metadata row.
     #[arg(short = 'n', long, default_value = "test")]
     name: String,
-    /// Skip the per-tile duplicate-layer-name check (to time it).
+    /// Skip both duplicate-layer-name checks, the one on the inputs'
+    /// metadata and the one on every merged tile (to time the second).
     #[arg(long)]
     no_check: bool,
     /// How the inputs are opened. `ro` is what vundler-rs does and takes and
@@ -200,6 +203,47 @@ fn list_keys(path: &Path) -> Result<Vec<u64>> {
         .collect::<rusqlite::Result<Vec<u64>>>()?;
     keys.sort_unstable();
     Ok(keys)
+}
+
+/// The layer ids an input declares: `vector_layers[].id` in the `json` row
+/// of its metadata, which tippecanoe writes for every tileset. Empty for an
+/// input with no such row.
+fn declared_layers(path: &Path) -> Result<BTreeSet<String>> {
+    let conn = open_readonly(path)?;
+    if !has_table(&conn, "metadata")? {
+        return Ok(BTreeSet::new());
+    }
+    let json: Option<String> =
+        conn.query_row("SELECT value FROM metadata WHERE name = 'json'", [], |r| r.get(0)).optional()?;
+    let Some(json) = json else {
+        return Ok(BTreeSet::new());
+    };
+    let json: serde_json::Value =
+        serde_json::from_str(&json).with_context(|| format!("the json metadata row of {}", path.display()))?;
+    let ids = json.get("vector_layers").and_then(|l| l.as_array()).into_iter().flatten();
+    Ok(ids.filter_map(|l| l.get("id").and_then(|id| id.as_str()).map(str::to_string)).collect())
+}
+
+/// Stops the join before any tile is read when two inputs declare the same
+/// layer. The per-tile check in `join` finds the same clash only at the
+/// first tile both inputs have, which on a planet can be hours in, and never
+/// if they share no tile: then the output would list the layer twice in
+/// `vector_layers`. tile-join accepts such inputs and merges the features.
+fn check_declared_layers(inputs: &[PathBuf]) -> Result<()> {
+    let mut declared_by: BTreeMap<String, &Path> = BTreeMap::new();
+    for path in inputs {
+        for id in declared_layers(path)? {
+            if let Some(first) = declared_by.insert(id.clone(), path) {
+                bail!(
+                    "layer {id:?} is declared by both {} and {}: abt-tilejoin joins layers without merging their \
+                     features, so every input needs its own layer names. tile-join merges such inputs.",
+                    first.display(),
+                    path.display()
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 // One read-only connection per (worker thread, input), opened on first use
@@ -414,6 +458,9 @@ fn join(args: &JoinArgs) -> Result<()> {
     READ_OPTS.set((args.locking, args.mmap_mb, args.reader_cache_kb)).ok();
     if args.inputs.len() > 128 {
         bail!("which inputs hold a tile is tracked in a u128: at most 128 inputs");
+    }
+    if !args.no_check {
+        check_declared_layers(&args.inputs)?;
     }
     let threads = args.threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
