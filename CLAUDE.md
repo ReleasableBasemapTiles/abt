@@ -295,7 +295,16 @@ EOF
 - **`setup_ubuntu.sh`** rewrites sysctl and ulimit settings, installs a systemd unit, and can run
   `initdb` on a cluster. By default every run re-tunes and restarts Postgres, with
   `wal_level=minimal` and `synchronous_commit=off`, which rule out replication and archiving
-  (`PG_BULK_LOAD=false` opts out). It's only for bootstrapping a dedicated host.
+  (`PG_BULK_LOAD=false` opts out). Every run also:
+  - runs `apt-get upgrade` and moves each tool to its newest release (`UPGRADE_TOOLS=false` opts
+    out), and adds the PGDG apt repository
+  - reserves huge pages (`vm.nr_hugepages`) for `shared_buffers` of 32 GB or more
+  - writes a udev rule, and on an md RAID0 workspace changes the array's queue settings and the
+    ext4 superblock's stride and stripe width with `tune2fs` (`STORAGE_TUNE=false` opts out)
+
+  It's only for bootstrapping a dedicated host. Its pure functions are tested by lifting them
+  out with `sed` (`tests/setup_functions.py`): keep each one free of side effects, and don't
+  put a line that is only `}` inside one before its end.
 - **`download` or `import` without `-k <geofabrik-key>`** fetches the whole planet, because `-k`
   defaults to `planet` (a PBF of more than 80 GB). To test end to end, use a small extract; see
   `docs/walkthroughs/norway.md`. `import` won't overwrite a populated `osm` schema without `-f`.

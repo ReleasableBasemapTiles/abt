@@ -1,6 +1,6 @@
 # Performance & Sizing
 
-This page covers how much hardware you need, how the pipeline tunes itself to it, and how `carto`'s aggressive session-level Postgres tuning interacts with the rest of the box.
+This page covers how much hardware you need, how `setup_ubuntu.sh` sizes Postgres, the kernel and the storage stack for it, how the pipeline tunes itself to it, and how `carto`'s aggressive session-level Postgres tuning interacts with the rest of the box.
 
 ## Why `carto` is expensive even for a small extract
 
@@ -82,6 +82,63 @@ PGPASSWORD=rbt psql -h 127.0.0.1 -U rbt -d rbt -c 'SHOW huge_pages_status'
 
 Reserved huge pages are taken out of the memory everything else can use, whether Postgres is running or not. `PG_HUGE_PAGES=off` on a rerun releases them.
 
+## NVMe RAID0 and ext4
+
+The planet host's workspace (`/rbt`) is four NVMe drives in an md RAID0 array with a 256k chunk, formatted ext4. A full stripe is 4 × 256 kB = 1 MiB. `setup_ubuntu.sh` reads the level, chunk size and disk count of the array under `ABT_WORKSPACE_DIR` from sysfs and tunes for what it finds, so another geometry needs no configuration.
+
+The script never creates or formats a device. To build the array it expects, on four empty drives:
+
+!!! danger "These commands erase the drives they name"
+    Check the device names with `lsblk` first.
+
+```bash
+sudo mdadm --create /dev/md0 --level=0 --raid-devices=4 --chunk=256K \
+    /dev/nvme1n1 /dev/nvme2n1 /dev/nvme3n1 /dev/nvme4n1
+sudo mkfs.ext4 -m 0 -T largefile \
+    -E stride=64,stripe_width=256,lazy_itable_init=0,lazy_journal_init=0 /dev/md0
+sudo mkdir -p /rbt
+sudo mount -o noatime /dev/md0 /rbt
+sudo mdadm --detail --scan | sudo tee -a /etc/mdadm/mdadm.conf
+sudo update-initramfs -u
+```
+
+- `stride=64` is one chunk in 4 kB filesystem blocks, and `stripe_width=256` is one full stripe. ext4's allocator rounds large allocations to the stripe width, so a 1 MiB write is one write to each drive.
+- `-m 0` reserves no blocks for root. The default keeps 5% of the array back.
+- `-T largefile` makes one inode per MiB instead of one per 16 kB. The workspace holds few, large files.
+- `lazy_itable_init=0,lazy_journal_init=0` writes the inode tables and the journal now, not in the background during the first build.
+
+Mount it from `/etc/fstab` with `noatime,nofail`, by UUID (`sudo blkid /dev/md0`). `nofail` lets the host boot when the array doesn't assemble. RAID0 has no redundancy: one failed drive loses the workspace, which a rerun of the pipeline rebuilds.
+
+On every run, for an md RAID0 array under the workspace, the script sets:
+
+| Where | Setting | Why |
+|---|---|---|
+| The array | `read_ahead_kb` to four full stripes (4096 here; `STORAGE_READAHEAD_KB`) | A sequential read keeps every drive busy. |
+| Each member drive | `scheduler=none`, `rq_affinity=2`, `add_random=0`, `wbt_lat_usec=0` | NVMe has a queue per CPU and nothing to reorder. Writeback throttling holds back the bulk writes a build is made of. |
+| ext4 superblock | `stride` and `stripe_width`, with `tune2fs -E`, when they don't match the array; then a remount with `stripe=` | A filesystem made without the geometry allocates across stripe boundaries. `STORAGE_FS_TUNE=false` prints the commands instead. |
+| `fstrim.timer` | enabled, when the array's filesystem is ext4 | One weekly TRIM pass, instead of the `discard` mount option's TRIM with every delete. |
+| A new Postgres cluster | `PG_DATA_DIR` under the workspace, when `/var/lib` is on another device | The database is most of a build's I/O. |
+| Postgres | `io_combine_limit` of one chunk (`PG_IO_COMBINE_LIMIT_KB`) | A combined read lands on one drive. |
+
+The block-layer settings are written to sysfs for the running system and to `/etc/udev/rules.d/99-abt-storage.rules` for the next boot. The member rules match by the RAID signature on the disk, which is the same at every RAID level: they apply to any whole SSD in any md array on the host, and leave hard disks alone. For members that are partitions, rerun the script after a reboot. The script reports, but doesn't change, a mount without `noatime`, a mount with `discard`, and reserved blocks of 1% or more. It prints the `tune2fs -m 0` command for the last.
+
+On a filesystem other than ext4, or an md array that isn't RAID0, the script leaves the filesystem alone and says so. It writes the udev rules either way. `STORAGE_TUNE=false` skips the block-layer and filesystem rows; the two Postgres rows still apply, because the array is detected either way.
+
+## Tool I/O settings
+
+`setup_ubuntu.sh` writes `/etc/profile.d/99-abt-io-tuning.sh`, which every login shell sources (`TOOL_ENV_TUNE=false` skips it). A build started from cron or a systemd unit has to source the file itself.
+
+| Tool | Setting | Why |
+|---|---|---|
+| `ogr2ogr` (export) | `OGR_PG_CURSOR_PAGE=10000` | GDAL reads Postgres through a cursor, 500 rows per fetch by default. |
+| GDAL's SQLite and GeoPackage drivers | `OGR_SQLITE_CACHE=1024`, `OGR_SQLITE_SYNCHRONOUS=OFF` | A 1 GB page cache, and no `fsync` per transaction, for intermediate files a rerun rebuilds. |
+| GDAL, SQLite | `CPL_TMPDIR` and `SQLITE_TMPDIR` set to `$ABT_WORKSPACE_DIR/tmp` | Temp files go to the array. Unset, GDAL's go to `TMPDIR` or else the directory it was started in, and SQLite's to `/var/tmp` on the root disk. |
+| imposm | `IMPOSM_CACHE_CONFIG=/etc/abt/imposm-cache.json`, on a host of 128 GB or more | Larger LevelDB block caches and write buffers for the node and way cache. |
+| tippecanoe, `tile-join` | Linked to a SQLite built with a default page cache of RAM/512, from 128 MiB to 1 GiB, and 4 sort threads (`SQLITE_FROM_SOURCE`) | Neither tool sets a cache size, and SQLite's built-in default is 2 MB. The cache is per open file, and `tile-join` opens every layer's at once. |
+| duckdb (Overture) | The `spatial` extension is installed ahead of time | The parallel `shard.sh` workers don't each download it. `shard.sh` already sets its own threads, memory limit and temp directory. |
+
+None of these has been timed on a planet build yet. Each is a setting the tool documents, chosen for large sequential I/O, and each has a switch in [Configuration](configuration.md#setup_ubuntush-environment-variables) to turn it off.
+
 ## Bulk-load profile
 
 Every stage bulk-loads: imposm and ogr2ogr `COPY` data in, and `carto` builds each `export.*` table with `CREATE TABLE`/`CREATE MATERIALIZED VIEW ... AS` plus its indexes. Postgres's defaults are sized for many small transactions, so `setup_ubuntu.sh` sets, on every host:
@@ -117,6 +174,10 @@ Under `wal_level = minimal`, a table created in the same transaction that fills 
     `PG_BULK_LOAD=false`: the three settings above then go back to Postgres's
     defaults.
 
+`PG_CRASH_UNSAFE=true` goes one step further and turns `fsync` and `full_page_writes` off. It's off by default: after an OS crash or a power cut the cluster may be corrupt with no way to tell, and the only safe recovery is `initdb` and a fresh `import`.
+
+On PostgreSQL 18 and later the script also sets `io_method` (`PG_IO_METHOD`, default `worker`), the size of the I/O worker pool, and `io_combine_limit`. PostgreSQL 17 gets `io_combine_limit` alone, at no more than that version's 256 kB. The sizing table and [NVMe RAID0 and ext4](#nvme-raid0-and-ext4) above give the values.
+
 ## Auto-scaling on large single-host tiers
 
 On a big single box, both the CLI and `carto_sql` itself scale up automatically rather than needing to be babysat per invocation. `-n/--num-workers` and `--carto-concurrency` both derive from `os.cpu_count()`, with a per-command divisor and floor:
@@ -151,6 +212,6 @@ Both come from each group's share of a core budget of `max(cpu_count - 4, cpu_co
 ## Where to go next
 
 - [Ubuntu Setup](ubuntu.md) — installing and tuning Postgres itself.
-- [Configuration](configuration.md) — the full `setup_ubuntu.sh` environment-variable reference, including every `PG_*` tuning variable.
+- [Configuration](configuration.md) — the full `setup_ubuntu.sh` environment-variable reference, including every `PG_*`, `STORAGE_*` and tool variable.
 - [Carto SQL](../schema/carto-sql.md) — `execution_plan.yml`'s format and how scripts are grouped.
 - [Planet walkthrough](../walkthroughs/planet.md) and [Norway walkthrough](../walkthroughs/norway.md) — the two worked examples matching these tiers.

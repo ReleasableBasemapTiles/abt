@@ -210,6 +210,94 @@ def test_without_a_packaged_main_cluster_of_this_major_there_is_nothing_to_drop(
     assert result.stdout == ""
 
 
+PG18_GUCS = "io_method io_workers io_combine_limit io_max_combine_limit"
+PG19_GUCS = "io_method io_min_workers io_max_workers io_combine_limit io_max_combine_limit"
+
+
+def test_postgres_18_sizes_its_io_workers_with_io_workers():
+    sql = call("pg_io_sql", PG18_GUCS, "worker", 16, 256, "false")
+
+    assert "ALTER SYSTEM SET io_method = 'worker';" in sql
+    assert "ALTER SYSTEM SET io_workers = 16;" in sql
+    assert "io_max_workers" not in sql
+
+
+def test_postgres_19_sizes_them_with_io_max_workers():
+    # 19 replaced io_workers with a pool that grows to io_max_workers. Setting
+    # the old name there fails the whole ALTER SYSTEM batch.
+    sql = call("pg_io_sql", PG19_GUCS, "worker", 16, 256, "false")
+
+    assert "ALTER SYSTEM SET io_max_workers = 16;" in sql
+    assert "ALTER SYSTEM SET io_workers" not in sql
+
+
+def test_the_setting_names_are_read_one_per_line_as_psql_prints_them():
+    # Section 5 passes `psql -tA` output, one name per line. Matched as one
+    # string, no name would be found and no I/O setting written at all.
+    sql = call("pg_io_sql", PG18_GUCS.replace(" ", "\n"), "worker", 16, 256, "false")
+
+    assert "ALTER SYSTEM SET io_method = 'worker';" in sql
+    assert "ALTER SYSTEM SET io_workers = 16;" in sql
+    assert "ALTER SYSTEM SET io_max_combine_limit = '256kB';" in sql
+    assert "ALTER SYSTEM SET io_combine_limit = '256kB';" in sql
+
+
+def test_the_combine_limit_is_raised_with_its_ceiling_first():
+    # io_combine_limit can't exceed io_max_combine_limit, so the ceiling goes
+    # first.
+    sql = call("pg_io_sql", PG19_GUCS, "worker", 16, 256, "false")
+
+    assert sql.index("io_max_combine_limit = '256kB'") < sql.index("SET io_combine_limit = '256kB'")
+
+
+def test_postgres_17_gets_the_combine_limit_and_no_aio_settings():
+    # 17 has io_combine_limit and none of the rest; 16 has none of them.
+    sql = call("pg_io_sql", "io_combine_limit", "worker", 16, 256, "false")
+
+    assert "io_method" not in sql
+    assert "io_workers" not in sql
+    assert "io_max_combine_limit" not in sql
+    assert "ALTER SYSTEM SET io_combine_limit = '256kB';" in sql
+
+
+def test_postgres_17_is_not_asked_for_more_than_its_256_kb_ceiling():
+    # 17 combines at most 32 blocks. On an array with mdadm's default 512k
+    # chunk, a larger value fails the whole ALTER SYSTEM batch.
+    sql = call("pg_io_sql", "io_combine_limit", "worker", 16, 512, "false")
+
+    assert "ALTER SYSTEM SET io_combine_limit = '256kB';" in sql
+
+
+def test_postgres_18_takes_a_combine_limit_of_a_whole_512k_chunk():
+    sql = call("pg_io_sql", PG18_GUCS, "worker", 16, 512, "false")
+
+    assert "ALTER SYSTEM SET io_max_combine_limit = '512kB';" in sql
+    assert "ALTER SYSTEM SET io_combine_limit = '512kB';" in sql
+
+
+def test_fsync_stays_on_unless_asked_for():
+    safe = call("pg_io_sql", PG19_GUCS, "worker", 16, 256, "false")
+    unsafe = call("pg_io_sql", PG19_GUCS, "worker", 16, 256, "true")
+
+    # RESET, so that a rerun without PG_CRASH_UNSAFE turns them back on.
+    assert "ALTER SYSTEM RESET fsync;" in safe
+    assert "ALTER SYSTEM RESET full_page_writes;" in safe
+    assert "ALTER SYSTEM SET fsync = off;" in unsafe
+    assert "ALTER SYSTEM SET full_page_writes = off;" in unsafe
+
+
+@pytest.mark.parametrize(
+    "chunk_kb, expected",
+    [
+        (256, "256"),
+        (64, "128"),        # never under Postgres's own default
+        (2048, "1024"),     # never over its maximum
+    ],
+)
+def test_the_combine_limit_is_one_chunk_within_what_postgres_allows(chunk_kb, expected):
+    assert call("io_combine_limit_kb", chunk_kb) == expected
+
+
 GO_RELEASES = json.dumps([
     {
         "version": "go1.28rc1", "stable": False,

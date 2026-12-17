@@ -19,6 +19,12 @@
 # postgresql-common tooling (pg_createcluster/pg_ctlcluster), and runs under
 # a small custom systemd unit; see section 3 below.
 #
+# Postgres and the kernel are sized from this host's own cores and RAM, and
+# the block layer and ext4 filesystem are tuned for the md RAID0 array the
+# workspace is on, when it is on one. The script never creates or formats a
+# device: docs/install/performance.md has the commands for building the
+# array.
+#
 # Usage:
 #   ./setup_ubuntu.sh
 #
@@ -156,11 +162,13 @@ if [[ -n "$PG_MAJOR" && "$PG_MAJOR" != "latest" && ! "$PG_MAJOR" =~ ^[0-9]+$ ]];
     exit 1
 fi
 
-# Data directory for the cluster, initialized by `initdb` directly. Defaults
-# to /var/lib/postgresql/<major>/main (the standard Debian/Ubuntu path, just
-# not populated by Debian's own tooling) once the installed major version is
-# known; override PG_DATA_DIR to use a different path, e.g. a mount point
-# for a dedicated NVMe device.
+# Data directory for the cluster, initialized by `initdb` directly. Unset
+# (the default) means the existing cluster's directory, read from
+# PG_SERVICE_NAME's unit. On a host with no cluster it is
+# $ABT_WORKSPACE_DIR/pgdata/<major> when the workspace is on an md RAID0
+# array that /var/lib isn't on, so the database gets the fast disks without
+# being asked to, and otherwise /var/lib/postgresql/<major>/main (the
+# standard Debian/Ubuntu path, just not populated by Debian's own tooling).
 PG_DATA_DIR="${PG_DATA_DIR:-}"
 
 # Set to "true" to allow wiping a non-empty PG_DATA_DIR before running
@@ -383,6 +391,7 @@ if [[ -z "${PG_MIN_WAL_SIZE:-}" ]] && ! PG_MIN_WAL_SIZE="$(pg_min_wal_size "$PG_
     echo "PG_MAX_WAL_SIZE='${PG_MAX_WAL_SIZE}' isn't a size Postgres understands (e.g. 64GB, 32000MB)." >&2
     exit 1
 fi
+PG_IO_WORKERS="${PG_IO_WORKERS:-$(sizing_default PG_IO_WORKERS)}"
 PG_MAX_FILES_PER_PROCESS="${PG_MAX_FILES_PER_PROCESS:-4096}"
 
 # Huge pages for shared_buffers. Mapped in 4 kB pages, 128 GB is 33 million
@@ -396,6 +405,32 @@ PG_MAX_FILES_PER_PROCESS="${PG_MAX_FILES_PER_PROCESS:-4096}"
 PG_HUGE_PAGES="${PG_HUGE_PAGES:-try}"
 if [[ "$PG_HUGE_PAGES" != "try" && "$PG_HUGE_PAGES" != "on" && "$PG_HUGE_PAGES" != "off" ]]; then
     echo "PG_HUGE_PAGES must be try, on or off (got '${PG_HUGE_PAGES}')." >&2
+    exit 1
+fi
+
+# Asynchronous I/O (PostgreSQL 18 and later; 17 is given the combine limit
+# below and nothing else). "worker" hands reads to a pool of I/O worker
+# processes and is Postgres's own default. Nothing here has measured it
+# against the others on this pipeline: "io_uring" (for a server built with
+# liburing) and "sync" are there to do that with.
+PG_IO_METHOD="${PG_IO_METHOD:-worker}"
+if [[ "$PG_IO_METHOD" != "worker" && "$PG_IO_METHOD" != "io_uring" && "$PG_IO_METHOD" != "sync" ]]; then
+    echo "PG_IO_METHOD must be worker, io_uring or sync (got '${PG_IO_METHOD}')." >&2
+    exit 1
+fi
+# The largest read Postgres combines neighbouring blocks into, in kB. Unset,
+# it is one RAID chunk (256 kB on the planet host's array), so a combined
+# read lands on one member disk, kept within 128 kB (Postgres's default) and
+# 1 MB (its maximum).
+PG_IO_COMBINE_LIMIT_KB="${PG_IO_COMBINE_LIMIT_KB:-}"
+
+# "true" turns fsync and full_page_writes off. A crash of Postgres alone
+# loses nothing, but after an OS crash or a power cut the cluster may be
+# corrupt with no way to tell: initdb again and re-import. Off by default;
+# PG_BULK_LOAD below already takes the WAL out of most of the load.
+PG_CRASH_UNSAFE="${PG_CRASH_UNSAFE:-false}"
+if [[ "$PG_CRASH_UNSAFE" != "true" && "$PG_CRASH_UNSAFE" != "false" ]]; then
+    echo "PG_CRASH_UNSAFE must be true or false (got '${PG_CRASH_UNSAFE}')." >&2
     exit 1
 fi
 
@@ -472,6 +507,51 @@ FS_AIO_MAX_NR="${FS_AIO_MAX_NR:-1048576}"
 # Per-process/user open-file and process limits ("ulimit -n" / "ulimit -u").
 NOFILE_LIMIT="${NOFILE_LIMIT:-1048576}"
 NPROC_LIMIT="${NPROC_LIMIT:-65536}"
+
+# Storage. The planet host's workspace is four NVMe drives in an md RAID0
+# array with a 256k chunk, so a full stripe is 1 MiB. Section 1c reads the
+# array's level, chunk and disk count from sysfs and tunes for what it
+# finds: read-ahead on the array, the I/O scheduler on its members, and the
+# stripe geometry ext4 allocates by. STORAGE_CHUNK_KB and STORAGE_DISKS are
+# what it assumes when the workspace is not on an md array (the udev rules
+# are still written, for an array assembled later); what it detects wins.
+# STORAGE_TUNE=false skips the section.
+STORAGE_TUNE="${STORAGE_TUNE:-true}"
+STORAGE_CHUNK_KB="${STORAGE_CHUNK_KB:-256}"
+STORAGE_DISKS="${STORAGE_DISKS:-4}"
+# Read-ahead on the array, in kB. Unset, it is four full stripes (4096 on
+# the planet host), within 1 and 16 MiB.
+STORAGE_READAHEAD_KB="${STORAGE_READAHEAD_KB:-}"
+# "true" (the default) lets section 1c write the array's stride and stripe
+# width into the ext4 superblock with tune2fs, and remount with stripe=,
+# when they don't match the array. Two superblock fields change; nothing is
+# formatted. "false" only prints the commands.
+STORAGE_FS_TUNE="${STORAGE_FS_TUNE:-true}"
+for flag in STORAGE_TUNE STORAGE_FS_TUNE; do
+    if [[ "${!flag}" != "true" && "${!flag}" != "false" ]]; then
+        echo "${flag} must be true or false (got '${!flag}')." >&2
+        exit 1
+    fi
+done
+for number in STORAGE_CHUNK_KB STORAGE_DISKS; do
+    if [[ ! "${!number}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "${number} must be a positive number (got '${!number}')." >&2
+        exit 1
+    fi
+done
+
+# "true" (the default) writes /etc/profile.d/99-abt-io-tuning.sh, the
+# settings GDAL, SQLite and imposm read from the environment, and on a host
+# of 128 GB or more /etc/abt/imposm-cache.json: section 2c. ABT_TMP_DIR is
+# where those tools' temp files go instead of /tmp on the root disk.
+TOOL_ENV_TUNE="${TOOL_ENV_TUNE:-true}"
+ABT_TMP_DIR="${ABT_TMP_DIR:-$ABT_WORKSPACE_DIR/tmp}"
+IMPOSM_CACHE_CONFIG_FILE="${IMPOSM_CACHE_CONFIG_FILE:-/etc/abt/imposm-cache.json}"
+# "true" exports PYTHON_JIT=1, which turns on CPython 3.15's experimental
+# JIT where the interpreter was built with one (conda-forge: x86-64 only).
+# abt-tools.py spends its time waiting on subprocesses, so expect nothing
+# measurable; off by default.
+ABT_PYTHON_JIT="${ABT_PYTHON_JIT:-false}"
 
 # "true" (the default) makes a re-run an upgrade: apt packages, and every
 # tool below that is built or downloaded, move to the newest release (or to
@@ -680,6 +760,152 @@ huge_pages_wanted() {
     esac
 }
 
+# Prints "<level> <chunk_kb> <raid_disks>" for the md array block device $1
+# (md0, or a partition of it such as md0p1), read from sysfs under $2
+# (default /sys). Fails for a device that is not an md array.
+md_geometry() {
+    local name="$1" root="${2:-/sys}" md chunk disks
+    md="${root}/block/${name}/md"
+    if [[ ! -d "$md" && "$name" =~ ^(md[0-9]+)p[0-9]+$ ]]; then
+        md="${root}/block/${BASH_REMATCH[1]}/md"
+    fi
+    [[ -r "$md/level" ]] || return 1
+    chunk="$(cat "$md/chunk_size" 2>/dev/null || echo 0)"
+    disks="$(cat "$md/raid_disks" 2>/dev/null || echo 0)"
+    echo "$(<"$md/level") $(( chunk / 1024 )) ${disks}"
+}
+
+# Reads `tune2fs -l` output on stdin and prints "<block_size> <stride>
+# <stripe_width> <reserved_percent>". tune2fs leaves the two RAID lines out
+# when they were never set, which reads as 0 here.
+ext4_geometry() {
+    awk -F': *' '
+        /^Block count:/ { blocks = $2 }
+        /^Reserved block count:/ { reserved = $2 }
+        /^Block size:/ { size = $2 }
+        /^RAID stride:/ { stride = $2 }
+        /^RAID stripe width:/ { width = $2 }
+        END {
+            if (size == "") exit 1
+            percent = blocks > 0 ? int(reserved * 100 / blocks + 0.5) : 0
+            printf "%d %d %d %d\n", size, stride, width, percent
+        }'
+}
+
+# Prints "<stride> <stripe_width>" in filesystem blocks for an array with a
+# chunk of $1 kB over $2 data disks and a filesystem block of $3 bytes: the
+# stride is one chunk, the stripe width one full stripe. 64 and 256 for the
+# planet host's 256k chunk, four disks and 4 kB blocks.
+ext4_stripe_target() {
+    local stride=$(( $1 * 1024 / $3 ))
+    echo "${stride} $(( stride * $2 ))"
+}
+
+# Prints the read-ahead for an array with a chunk of $1 kB over $2 disks:
+# four full stripes, within 1 and 16 MiB. md's own default is two.
+storage_readahead_kb() {
+    local kb=$(( $1 * $2 * 4 ))
+    echo $(( kb < 1024 ? 1024 : (kb > 16384 ? 16384 : kb) ))
+}
+
+# Prints /etc/udev/rules.d/99-abt-storage.rules, with a read-ahead of $1 kB.
+# The members are matched by the RAID signature blkid finds on them, not by
+# name: NVMe names move between boots. The signature is the same at every
+# RAID level, so the member rules apply to any whole SSD in any md array on
+# the host, and rotational==0 keeps them off hard disks, which need their
+# scheduler. One attribute per rule, so a write that fails (wbt_lat_usec is
+# absent on a kernel built without writeback throttling) can't take the
+# others on its line with it.
+udev_storage_rules() {
+    cat <<EOF
+# Managed by setup_ubuntu.sh -- block-layer settings for md RAID0 arrays, and
+# for the SSDs any md array is built from. Re-running the script regenerates
+# this file.
+
+# The array: read ahead in whole stripes, so a sequential read keeps every
+# member busy.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="md*", ATTR{md/level}=="raid0", ATTR{queue/read_ahead_kb}="$1"
+
+# Whole SSDs that are members of an md array, at any RAID level. No I/O
+# scheduler: NVMe has a queue per CPU and nothing to reorder for. Complete
+# each request on the CPU that submitted it. Don't feed the entropy pool
+# from I/O timing. No writeback throttling: it holds back the bulk writes a
+# build is made of to protect latency nothing here needs.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_FS_TYPE}=="linux_raid_member", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_FS_TYPE}=="linux_raid_member", ATTR{queue/rotational}=="0", ATTR{queue/rq_affinity}="2"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_FS_TYPE}=="linux_raid_member", ATTR{queue/rotational}=="0", ATTR{queue/add_random}="0"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_FS_TYPE}=="linux_raid_member", ATTR{queue/rotational}=="0", ATTR{queue/wbt_lat_usec}="0"
+EOF
+}
+
+# Succeeds when the comma-separated mount options $1 hold $2 as a whole
+# option: "discard" is not in "nodiscard".
+has_mount_option() {
+    [[ ",$1," == *",$2,"* ]]
+}
+
+# Prints /etc/profile.d/99-abt-io-tuning.sh: the settings the pipeline's
+# tools take from the environment. $1 is the temp directory, $2 the imposm
+# cache config to point imposm at (empty for none), $3 "true" to turn the
+# Python JIT on. Written for sh, which is what /etc/profile sources it with.
+io_tuning_env() {
+    local tmp_dir="$1" imposm_config="$2" python_jit="$3"
+    cat <<EOF
+# Managed by setup_ubuntu.sh -- I/O settings for the ABT pipeline's tools.
+# Re-running the script regenerates this file.
+
+# ogr2ogr reads Postgres through a cursor, 500 rows per fetch by default:
+# one round trip per 500 features of every layer export writes.
+export OGR_PG_CURSOR_PAGE=10000
+
+# GDAL's own SQLite/GeoPackage reads and writes: a 1 GB page cache instead
+# of 2 MB, and no fsync per transaction. The files are intermediates that a
+# rerun rebuilds.
+export OGR_SQLITE_CACHE=1024
+export OGR_SQLITE_SYNCHRONOUS=OFF
+
+# GDAL's and SQLite's temp files. Unset, GDAL writes them to TMPDIR or else
+# the directory it was started in, and SQLite to /var/tmp or /tmp on the
+# root disk. Only while the directory is there: GDAL fails outright on a
+# CPL_TMPDIR that isn't.
+if [ -d "${tmp_dir}" ]; then
+    export CPL_TMPDIR="${tmp_dir}"
+    export SQLITE_TMPDIR="${tmp_dir}"
+fi
+EOF
+    if [[ -n "$imposm_config" ]]; then
+        echo
+        echo "# imposm reads its LevelDB cache settings from this file at start."
+        echo "export IMPOSM_CACHE_CONFIG=\"${imposm_config}\""
+    fi
+    if [[ "$python_jit" == "true" ]]; then
+        echo
+        echo "# CPython's experimental JIT (ABT_PYTHON_JIT=true)."
+        echo "export PYTHON_JIT=1"
+    fi
+}
+
+# Prints imposm's cache config (JSON) for a host with $1 kB of RAM, or
+# nothing for one under 128 GB, which keeps imposm's own defaults. Those are
+# a 16 MB block cache, 32 MB table files and 64 open files per LevelDB,
+# sized for a laptop: a planet's node-coordinate cache is tens of GB, which
+# at 32 MB a file is thousands of files, of which LevelDB may hold 64 open.
+# The keys are the ones imposm3's cache/config.go decodes; one it doesn't
+# know is ignored without an error. Indented so that no line is only "}".
+imposm_cache_config() {
+    (( $1 >= 120 * 1024 * 1024 )) || return 0
+    cat <<'EOF'
+  {
+    "Coords":      {"CacheSizeM": 2048, "WriteBufferSizeM": 256, "MaxFileSizeM": 256, "MaxOpenFiles": 4096},
+    "Nodes":       {"CacheSizeM": 512,  "WriteBufferSizeM": 256, "MaxFileSizeM": 256, "MaxOpenFiles": 4096},
+    "Ways":        {"CacheSizeM": 1024, "WriteBufferSizeM": 256, "MaxFileSizeM": 256, "MaxOpenFiles": 4096},
+    "Relations":   {"CacheSizeM": 512,  "WriteBufferSizeM": 256, "MaxFileSizeM": 256, "MaxOpenFiles": 4096},
+    "CoordsIndex": {"CacheSizeM": 1024, "WriteBufferSizeM": 256, "MaxFileSizeM": 256, "MaxOpenFiles": 4096},
+    "WaysIndex":   {"CacheSizeM": 1024, "WriteBufferSizeM": 256, "MaxFileSizeM": 256, "MaxOpenFiles": 4096}
+  }
+EOF
+}
+
 # Prints the page cache, in KiB, that the SQLite built for tippecanoe gets
 # on a host with $1 kB of RAM: RAM/512, within 128 MiB and 1 GiB. The cache
 # is per open database, and tile-join holds every layer's file open at once
@@ -834,6 +1060,51 @@ WantedBy=multi-user.target
 EOF
 }
 
+# Prints the chunk size $1 (kB) as an io_combine_limit, within Postgres's
+# default of 128 kB and its maximum of 1 MB.
+io_combine_limit_kb() {
+    echo $(( $1 < 128 ? 128 : ($1 > 1024 ? 1024 : $1) ))
+}
+
+# Prints the ALTER SYSTEM statements for I/O. $1 lists the settings this
+# server has (names from pg_settings, space or newline separated), so each
+# is set only where it exists: PostgreSQL 17 has io_combine_limit and none
+# of the AIO settings, 18 sizes its I/O workers with io_workers, and 19
+# replaced that with a pool that grows to io_max_workers. A name the server
+# doesn't know fails the whole batch. $2 is io_method, $3 the worker count,
+# $4 the combine limit in kB, $5 PG_CRASH_UNSAFE.
+pg_io_sql() {
+    local gucs=" ${1//$'\n'/ } " method="$2" workers="$3" combine_kb="$4" crash_unsafe="$5"
+    if [[ "$gucs" == *" io_method "* ]]; then
+        echo "ALTER SYSTEM SET io_method = '${method}';"
+    fi
+    if [[ "$gucs" == *" io_max_workers "* ]]; then
+        echo "ALTER SYSTEM SET io_max_workers = ${workers};"
+    elif [[ "$gucs" == *" io_workers "* ]]; then
+        echo "ALTER SYSTEM SET io_workers = ${workers};"
+    fi
+    # The ceiling along with the limit: Postgres quietly lowers a limit that
+    # is above its ceiling. A server without the ceiling setting (17) has a
+    # fixed one of 256 kB, and refuses a limit above that outright.
+    if [[ "$gucs" == *" io_max_combine_limit "* ]]; then
+        echo "ALTER SYSTEM SET io_max_combine_limit = '${combine_kb}kB';"
+    elif (( combine_kb > 256 )); then
+        combine_kb=256
+    fi
+    if [[ "$gucs" == *" io_combine_limit "* ]]; then
+        echo "ALTER SYSTEM SET io_combine_limit = '${combine_kb}kB';"
+    fi
+    # RESET rather than nothing, so a rerun without PG_CRASH_UNSAFE turns
+    # both back on.
+    if [[ "$crash_unsafe" == "true" ]]; then
+        echo "ALTER SYSTEM SET fsync = off;"
+        echo "ALTER SYSTEM SET full_page_writes = off;"
+    else
+        echo "ALTER SYSTEM RESET fsync;"
+        echo "ALTER SYSTEM RESET full_page_writes;"
+    fi
+}
+
 # Reads go.dev's release list (https://go.dev/dl/?mode=json&include=all) on
 # stdin and prints "<version> <sha256>" for the Linux archive of Go $1
 # ("latest" for the newest stable release, else a version such as go1.27.5)
@@ -984,6 +1255,152 @@ if ! mountpoint -q "$ABT_WORKSPACE_DIR" && ! mountpoint -q "$(dirname "$ABT_WORK
     echo "If this is meant to live on dedicated/fast storage, mount it there before re-running." >&2
 fi
 
+# --- 1c. Storage: md RAID0 array, block layer, ext4 ----------------------------
+#
+# Finds the device under ABT_WORKSPACE_DIR. When it is an md RAID0 array,
+# its chunk and disk count replace STORAGE_CHUNK_KB/STORAGE_DISKS, and with
+# STORAGE_TUNE=true the array, its member disks and its ext4 filesystem are
+# tuned for it. Nothing here creates, formats or unmounts anything, and
+# /etc/fstab is never edited: what can't be changed on a mounted filesystem
+# is printed as a command to run instead.
+#
+# The detection runs even with STORAGE_TUNE=false. It only reads, and
+# section 3 uses it to put a new cluster's data directory on the array, and
+# section 5 to size io_combine_limit.
+
+WORKSPACE_SOURCE="$(findmnt -n -o SOURCE -T "$ABT_WORKSPACE_DIR" 2>/dev/null || true)"
+# A bind mount or subvolume is listed as /dev/md0[/path].
+WORKSPACE_SOURCE="${WORKSPACE_SOURCE%%\[*}"
+WORKSPACE_MOUNT="$(findmnt -n -o TARGET -T "$ABT_WORKSPACE_DIR" 2>/dev/null || true)"
+WORKSPACE_FSTYPE="$(findmnt -n -o FSTYPE -T "$ABT_WORKSPACE_DIR" 2>/dev/null || true)"
+WORKSPACE_OPTIONS="$(findmnt -n -o OPTIONS -T "$ABT_WORKSPACE_DIR" 2>/dev/null || true)"
+WORKSPACE_DEVICE=""
+WORKSPACE_BLOCK_NAME=""
+WORKSPACE_ON_ARRAY=false
+MD_NAME=""
+MD_LEVEL=""
+if [[ "$WORKSPACE_SOURCE" == /dev/* ]]; then
+    # /dev/md/<name> is a symlink to /dev/md127.
+    WORKSPACE_DEVICE="$(readlink -f "$WORKSPACE_SOURCE")"
+    WORKSPACE_BLOCK_NAME="$(basename "$WORKSPACE_DEVICE")"
+    if MD_GEOMETRY="$(md_geometry "$WORKSPACE_BLOCK_NAME")"; then
+        read -r MD_LEVEL MD_CHUNK_KB MD_DISKS <<<"$MD_GEOMETRY"
+        if [[ "$MD_LEVEL" == "raid0" ]] && (( MD_CHUNK_KB > 0 && MD_DISKS > 0 )); then
+            # md0 for md0, and for its partition md0p1.
+            MD_NAME="${WORKSPACE_BLOCK_NAME%p[0-9]*}"
+            WORKSPACE_ON_ARRAY=true
+            STORAGE_CHUNK_KB="$MD_CHUNK_KB"
+            STORAGE_DISKS="$MD_DISKS"
+        fi
+    fi
+fi
+STORAGE_READAHEAD_KB="${STORAGE_READAHEAD_KB:-$(storage_readahead_kb "$STORAGE_CHUNK_KB" "$STORAGE_DISKS")}"
+PG_IO_COMBINE_LIMIT_KB="${PG_IO_COMBINE_LIMIT_KB:-$(io_combine_limit_kb "$STORAGE_CHUNK_KB")}"
+
+if [[ "$STORAGE_TUNE" == "true" ]]; then
+    stage "Tuning storage under ${ABT_WORKSPACE_DIR}"
+    if [[ "$WORKSPACE_ON_ARRAY" == "true" ]]; then
+        echo "${ABT_WORKSPACE_DIR} is on /dev/${MD_NAME}: RAID0, ${STORAGE_DISKS} disks, ${STORAGE_CHUNK_KB}k chunk, $(( STORAGE_CHUNK_KB * STORAGE_DISKS ))k full stripe"
+    elif [[ -n "$MD_LEVEL" ]]; then
+        echo "${ABT_WORKSPACE_DIR} is on an md ${MD_LEVEL} array, not RAID0: its read-ahead and filesystem are left alone."
+        echo "The udev rules written below still take the I/O scheduler off its SSDs from the next boot."
+    else
+        echo "${ABT_WORKSPACE_DIR} is on ${WORKSPACE_SOURCE:-a device findmnt could not name}, which is not an md array."
+        echo "Only the udev rules are written: they apply to any md array on this host, now or later."
+    fi
+
+    udev_storage_rules "$STORAGE_READAHEAD_KB" | sudo tee /etc/udev/rules.d/99-abt-storage.rules >/dev/null
+    sudo chmod 644 /etc/udev/rules.d/99-abt-storage.rules
+    sudo udevadm control --reload 2>/dev/null || true
+    echo "Wrote /etc/udev/rules.d/99-abt-storage.rules (read-ahead ${STORAGE_READAHEAD_KB} kB on RAID0 arrays; no scheduler on any md array's SSDs)"
+
+    if [[ "$WORKSPACE_ON_ARRAY" == "true" ]]; then
+        # The rules take effect when udev next sees the devices, which is the
+        # next boot. The same values are written to sysfs here so this boot
+        # has them too, rather than replaying events for every block device.
+        # A write that fails is a queue attribute this kernel doesn't have.
+        echo "$STORAGE_READAHEAD_KB" | sudo tee "/sys/block/${MD_NAME}/queue/read_ahead_kb" >/dev/null 2>&1 || true
+        for member in "/sys/block/${MD_NAME}/slaves"/*; do
+            [[ -e "$member" ]] || continue
+            MEMBER_DISK="$(basename "$(readlink -f "$member")")"
+            # A member that is a partition has its queue on the disk it is a
+            # partition of, one directory up in sysfs.
+            if [[ -e "/sys/class/block/${MEMBER_DISK}/partition" ]]; then
+                MEMBER_DISK="$(basename "$(dirname "$(readlink -f "/sys/class/block/${MEMBER_DISK}")")")"
+            fi
+            for setting in scheduler=none rq_affinity=2 add_random=0 wbt_lat_usec=0; do
+                echo "${setting#*=}" | sudo tee "/sys/block/${MEMBER_DISK}/queue/${setting%%=*}" >/dev/null 2>&1 || true
+            done
+            echo "  ${MEMBER_DISK}: scheduler $(cat "/sys/block/${MEMBER_DISK}/queue/scheduler" 2>/dev/null || echo unknown)"
+        done
+
+        if [[ "$WORKSPACE_FSTYPE" != "ext4" ]]; then
+            echo "Warning: ${WORKSPACE_MOUNT} is ${WORKSPACE_FSTYPE:-a filesystem findmnt could not name}, not ext4. This script aligns ext4 only," >&2
+            echo "so the filesystem is left as it is." >&2
+        elif ! EXT4_GEOMETRY="$(sudo tune2fs -l "$WORKSPACE_DEVICE" 2>/dev/null | ext4_geometry)"; then
+            echo "Warning: tune2fs could not read the ext4 superblock on ${WORKSPACE_DEVICE}; the filesystem is left as it is." >&2
+        else
+            read -r FS_BLOCK_SIZE FS_STRIDE FS_STRIPE_WIDTH FS_RESERVED_PERCENT <<<"$EXT4_GEOMETRY"
+            read -r WANT_STRIDE WANT_STRIPE_WIDTH <<<"$(ext4_stripe_target "$STORAGE_CHUNK_KB" "$STORAGE_DISKS" "$FS_BLOCK_SIZE")"
+            TUNE2FS_GEOMETRY="stride=${WANT_STRIDE},stripe_width=${WANT_STRIPE_WIDTH}"
+
+            # stride is one chunk and stripe_width one full stripe, both in
+            # filesystem blocks. ext4's allocator rounds large allocations
+            # to the stripe width, so a 1 MiB write is one write to each
+            # member instead of straddling two stripes. mkfs.ext4 sets both
+            # when it is given them (or finds the array's geometry itself);
+            # tune2fs sets them afterwards, on a mounted filesystem too, by
+            # rewriting those two superblock fields.
+            if (( FS_STRIDE == WANT_STRIDE && FS_STRIPE_WIDTH == WANT_STRIPE_WIDTH )); then
+                echo "ext4 on ${WORKSPACE_DEVICE} matches the array: stride ${FS_STRIDE}, stripe width ${FS_STRIPE_WIDTH} (${FS_BLOCK_SIZE}-byte blocks)"
+            elif [[ "$STORAGE_FS_TUNE" != "true" ]]; then
+                echo "Warning: ext4 on ${WORKSPACE_DEVICE} has stride ${FS_STRIDE} and stripe width ${FS_STRIPE_WIDTH}; the array needs ${WANT_STRIDE} and ${WANT_STRIPE_WIDTH}." >&2
+                echo "STORAGE_FS_TUNE=false, so nothing was changed. To set them:" >&2
+                echo "  sudo tune2fs -E ${TUNE2FS_GEOMETRY} ${WORKSPACE_DEVICE}" >&2
+            elif sudo tune2fs -E "$TUNE2FS_GEOMETRY" "$WORKSPACE_DEVICE" >/dev/null; then
+                echo "ext4 on ${WORKSPACE_DEVICE}: stride ${FS_STRIDE} -> ${WANT_STRIDE}, stripe width ${FS_STRIPE_WIDTH} -> ${WANT_STRIPE_WIDTH} (tune2fs -E ${TUNE2FS_GEOMETRY})"
+            else
+                echo "Warning: tune2fs -E ${TUNE2FS_GEOMETRY} ${WORKSPACE_DEVICE} failed; the filesystem is unchanged." >&2
+                echo "Run it by hand, with the filesystem unmounted if it says so." >&2
+            fi
+
+            # A mounted filesystem took its stripe from the superblock when
+            # it was mounted, so one changed just now is not in use until a
+            # remount says so. The stripe in use is read from ext4's own
+            # list of the mount's options, which has stripe= whenever it
+            # isn't 0.
+            LIVE_STRIPE="$(sed -n 's/^stripe=//p' "/proc/fs/ext4/${WORKSPACE_BLOCK_NAME}/options" 2>/dev/null || true)"
+            if [[ "${LIVE_STRIPE:-0}" != "$WANT_STRIPE_WIDTH" ]]; then
+                if [[ "$STORAGE_FS_TUNE" != "true" ]]; then
+                    echo "  sudo mount -o remount,stripe=${WANT_STRIPE_WIDTH} ${WORKSPACE_MOUNT}" >&2
+                elif sudo mount -o "remount,stripe=${WANT_STRIPE_WIDTH}" "$WORKSPACE_MOUNT"; then
+                    echo "Remounted ${WORKSPACE_MOUNT} with stripe=${WANT_STRIPE_WIDTH} (was ${LIVE_STRIPE:-0})"
+                else
+                    echo "Warning: could not remount ${WORKSPACE_MOUNT} with stripe=${WANT_STRIPE_WIDTH}; it applies from the next mount." >&2
+                fi
+            fi
+
+            # Reported, never changed: these are the operator's mount
+            # options and their /etc/fstab.
+            if ! has_mount_option "$WORKSPACE_OPTIONS" noatime; then
+                echo "Note: ${WORKSPACE_MOUNT} is not mounted noatime, so reading a file can still write its inode."
+            fi
+            if has_mount_option "$WORKSPACE_OPTIONS" discard; then
+                echo "Note: ${WORKSPACE_MOUNT} is mounted with discard, which sends a TRIM with every delete: the temp files"
+                echo "tippecanoe removes, the tables carto drops. fstrim.timer (enabled below) trims in one weekly pass instead."
+            fi
+            if (( FS_RESERVED_PERCENT >= 1 )); then
+                echo "Note: ext4 keeps ${FS_RESERVED_PERCENT}% of ${WORKSPACE_DEVICE} for root. On a filesystem that holds only pipeline data:"
+                echo "  sudo tune2fs -m 0 ${WORKSPACE_DEVICE}"
+            fi
+            echo "Suggested /etc/fstab options for ${WORKSPACE_MOUNT}: noatime,nofail (this script does not edit /etc/fstab)"
+            sudo systemctl enable --now fstrim.timer >/dev/null 2>&1 || true
+        fi
+    fi
+else
+    stage "Skipping storage tuning (STORAGE_TUNE=false)"
+fi
+
 # --- 2. Base apt packages ------------------------------------------------------
 
 stage "Installing base apt packages"
@@ -1124,6 +1541,41 @@ else
     stage "Skipping kernel/ulimit tuning (KERNEL_TUNE=false)"
 fi
 
+# --- 2c. Tool I/O settings (GDAL, SQLite, imposm) -------------------------------
+#
+# The tools the pipeline runs take these from the environment, so they go in
+# /etc/profile.d next to the PATH files below: a login shell has them, and
+# so does init.sh started from one. A build started some other way (cron, a
+# systemd unit) has to source the file itself.
+
+if [[ "$TOOL_ENV_TUNE" == "true" ]]; then
+    stage "Writing tool I/O settings (/etc/profile.d/99-abt-io-tuning.sh)"
+    sudo mkdir -p "$ABT_TMP_DIR"
+    sudo chown "${PIPELINE_USER}:${PIPELINE_GROUP}" "$ABT_TMP_DIR"
+
+    # Sized by this host's RAM whatever PG_TIER says: the tier is about
+    # Postgres, and imposm runs with the memory there is.
+    IMPOSM_CACHE_JSON="$(imposm_cache_config "${MEM_TOTAL_KB:-0}")"
+    if [[ -n "$IMPOSM_CACHE_JSON" ]]; then
+        sudo mkdir -p "$(dirname "$IMPOSM_CACHE_CONFIG_FILE")"
+        echo "$IMPOSM_CACHE_JSON" | sudo tee "$IMPOSM_CACHE_CONFIG_FILE" >/dev/null
+        sudo chmod 644 "$IMPOSM_CACHE_CONFIG_FILE"
+        IMPOSM_CACHE_CONFIG_EXPORT="$IMPOSM_CACHE_CONFIG_FILE"
+        echo "Wrote ${IMPOSM_CACHE_CONFIG_FILE}"
+    else
+        # Under 128 GB imposm keeps its defaults, so a file from a run on a
+        # larger host (or a copied disk image) must not stay behind.
+        sudo rm -f "$IMPOSM_CACHE_CONFIG_FILE"
+        IMPOSM_CACHE_CONFIG_EXPORT=""
+    fi
+
+    io_tuning_env "$ABT_TMP_DIR" "$IMPOSM_CACHE_CONFIG_EXPORT" "$ABT_PYTHON_JIT" \
+        | sudo tee /etc/profile.d/99-abt-io-tuning.sh >/dev/null
+    sudo chmod 644 /etc/profile.d/99-abt-io-tuning.sh
+else
+    stage "Skipping tool I/O settings (TOOL_ENV_TUNE=false)"
+fi
+
 # --- 3. PostgreSQL + PostGIS ----------------------------------------------------
 #
 # Deliberately does NOT let Debian's postgresql-common auto-create a "main"
@@ -1256,6 +1708,11 @@ EOF
     if [[ -z "$PG_DATA_DIR" ]]; then
         if [[ -n "$EXISTING_PG_DATA_DIR" && "$EXISTING_PG_MAJOR" == "$PG_MAJOR" ]]; then
             PG_DATA_DIR="$EXISTING_PG_DATA_DIR"
+        elif [[ "$WORKSPACE_ON_ARRAY" == "true" && "$(findmnt -n -o SOURCE -T /var/lib 2>/dev/null || true)" != "$WORKSPACE_SOURCE" ]]; then
+            # A fresh host whose workspace is on the array and whose /var/lib
+            # is not: the database is most of the build's I/O, and the root
+            # disk is the slowest device on the host.
+            PG_DATA_DIR="$ABT_WORKSPACE_DIR/pgdata/${PG_MAJOR}"
         else
             PG_DATA_DIR="/var/lib/postgresql/${PG_MAJOR}/main"
         fi
@@ -1497,6 +1954,14 @@ ALTER SYSTEM RESET max_wal_senders;
 ALTER SYSTEM RESET synchronous_commit;"
     fi
 
+    # Which of the I/O settings this server has: see pg_io_sql.
+    PG_IO_GUCS="$(sudo -u postgres psql -p "$PG_PORT" -tAc "SELECT name FROM pg_settings WHERE name IN ('io_method', 'io_workers', 'io_min_workers', 'io_max_workers', 'io_combine_limit', 'io_max_combine_limit')")"
+    PG_IO_SQL="$(pg_io_sql "$PG_IO_GUCS" "$PG_IO_METHOD" "$PG_IO_WORKERS" "$PG_IO_COMBINE_LIMIT_KB" "$PG_CRASH_UNSAFE")"
+    if [[ "$PG_CRASH_UNSAFE" == "true" ]]; then
+        echo "Warning: PG_CRASH_UNSAFE=true turns fsync and full_page_writes off. After an OS crash or a power cut," >&2
+        echo "treat the cluster as corrupt: initdb again (FORCE_REINIT_POSTGRES=true) and re-import." >&2
+    fi
+
     sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 -q <<SQL
 ALTER SYSTEM SET shared_buffers = '${PG_SHARED_BUFFERS}';
 ALTER SYSTEM SET huge_pages = '${PG_HUGE_PAGES}';
@@ -1527,6 +1992,8 @@ ALTER SYSTEM SET maintenance_io_concurrency = ${PG_IO_CONCURRENCY};
 -- adds planning time (carto's heaviest scripts already turn it off).
 ALTER SYSTEM SET jit = off;
 ${BULK_LOAD_SQL}
+-- Asynchronous I/O, sized for the array: see PG_IO_METHOD.
+${PG_IO_SQL}
 SQL
 
     stage "Restarting PostgreSQL to apply tuning"
@@ -2234,6 +2701,9 @@ if [[ "$CONFIGURE_POSTGRES" == "true" ]]; then
     # reservation above was actually used.
     echo "pg tuning:   $(PGPASSWORD="$PG_PASSWORD" psql -h 127.0.0.1 -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -tAc "SELECT string_agg(name || '=' || current_setting(name), ', ' ORDER BY name) FROM pg_settings WHERE name IN ('shared_buffers', 'work_mem', 'max_worker_processes', 'huge_pages_status', 'io_method', 'io_workers', 'io_max_workers', 'io_combine_limit')" 2>&1 || echo 'connection failed')"
 fi
+if [[ "$WORKSPACE_ON_ARRAY" == "true" ]]; then
+    echo "array:       /dev/${MD_NAME} RAID0, ${STORAGE_DISKS} x ${STORAGE_CHUNK_KB}k, read-ahead $(cat "/sys/block/${MD_NAME}/queue/read_ahead_kb" 2>/dev/null || echo unknown) kB, ext4 $(sed -n 's/^stripe=/stripe=/p' "/proc/fs/ext4/${WORKSPACE_BLOCK_NAME}/options" 2>/dev/null || echo 'stripe unknown')"
+fi
 echo "ogr2ogr:     $(run_in_env ogr2ogr --version 2>&1 || echo 'not available')"
 echo "aria2c:      $(aria2c --version 2>&1 | head -n1 || echo 'not available')"
 echo "imposm:      $(imposm version 2>&1 || echo 'not available')"
@@ -2281,8 +2751,9 @@ ${REBOOT_NOTE}
 Next steps (see docs/walkthroughs/planet.md for the full planet walkthrough):
 
   # Open a new shell (or reconnect SSH) so this session picks up the raised
-  # ulimit -n from /etc/security/limits.d (confirm with: ulimit -n) and the
+  # ulimit -n from /etc/security/limits.d (confirm with: ulimit -n), the
   # initdb/pg_ctl PATH addition from /etc/profile.d (confirm with: which initdb)
+  # and the tool I/O settings (confirm with: echo \$OGR_PG_CURSOR_PAGE)
 
   # micromamba shell init already wrote to ~/.bashrc; open a new shell, or:
   eval "\$(${MICROMAMBA_BIN} shell hook -s bash)"

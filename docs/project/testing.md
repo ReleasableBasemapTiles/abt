@@ -100,6 +100,11 @@ The rest run one of the repository's shell scripts, or a function lifted out of 
 - `test_setup_role_sql.py` checks the SQL `setup_ubuntu.sh` generates for the Postgres role: a role name or password containing a quote, `$$`, a backslash or shell syntax stays inside its literal.
 - `test_setup_log_file.py` checks how `setup_ubuntu.sh` prepares its run log: a new or existing log ends up readable by its owner only, and a `LOG_FILE` that isn't a regular file, such as `/dev/null`, keeps its mode.
 - `test_setup_sizing.py` checks the Postgres and kernel sizing `setup_ubuntu.sh` computes: `PG_TIER=planet` and `small` still give the two documented blocks, a 64 vCPU / 512 GB host gets its own values, every size stays within its bounds on small and very large hosts, `min_wal_size` follows the `max_wal_size` in use, and huge pages are asked for only at 32 GB of `shared_buffers` or under `PG_HUGE_PAGES=on`.
+- `test_setup_storage.py` checks the storage functions against a made-up sysfs tree and `tune2fs -l` output: the array's level, chunk and disk count, the ext4 stride and stripe width they call for, the read-ahead, and the udev rules, which must leave hard disks alone.
+- `test_setup_io_env.py` checks the `/etc/profile.d` file of tool I/O settings, which `sh` has to be able to source, and the imposm cache file, which has to be JSON.
+- `test_setup_versions.py` checks how the script picks versions: the newest PostgreSQL major that has a PostGIS package, an existing cluster keeping its major, a unit whose data directory holds no cluster stopping the run, a packaged `main` cluster not being dropped without `FORCE_REINIT_POSTGRES=true`, the systemd unit it writes, the I/O settings for PostgreSQL 17, 18 and 19, the name of duckdb's archive before and after 2.0, and the Go and SQLite releases and checksums read from canned copies of their download pages. It also fails when a `setup-python` step in the Tests or Docs workflow names another Python version than `env.yaml`, or none.
+
+All six `test_setup_*.py` files lift functions out of `setup_ubuntu.sh` and never run the script; the last four share `setup_functions.py` for the lifting.
 
 `flock` ships with Linux and not macOS, so on a host without it the first three put a stand-in on `PATH`; CI runs them against the real one.
 
