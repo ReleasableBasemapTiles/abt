@@ -766,3 +766,77 @@ fn compare(a: &Path, b: &Path, threads: Option<usize>) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn varint_reads_one_byte_and_many() {
+        let mut pos = 0;
+        assert_eq!(varint(&[0x05], &mut pos).unwrap(), 5);
+        assert_eq!(pos, 1);
+        // 4096 = 0x1000: low seven bits 0 with the continuation bit, then 0x20.
+        let mut pos = 0;
+        assert_eq!(varint(&[0x80, 0x20, 0xff], &mut pos).unwrap(), 4096);
+        assert_eq!(pos, 2);
+        let mut pos = 0;
+        assert_eq!(varint(&[0xff; 9].iter().copied().chain([0x01]).collect::<Vec<u8>>(), &mut pos).unwrap(), u64::MAX);
+    }
+
+    #[test]
+    fn varint_refuses_a_truncated_or_overlong_value() {
+        assert!(varint(&[0x80], &mut 0).is_err());
+        assert!(varint(&[], &mut 0).is_err());
+        assert!(varint(&[0x80; 11], &mut 0).is_err());
+    }
+
+    #[test]
+    fn pack_orders_keys_by_zoom_then_column_then_row_and_unpacks() {
+        let mut keys = vec![pack(14, 0, 0), pack(3, 7, 1), pack(3, 2, 9), pack(3, 2, 4)];
+        keys.sort_unstable();
+        assert_eq!(keys.iter().map(|k| unpack(*k)).collect::<Vec<_>>(), vec![(3, 2, 4), (3, 2, 9), (3, 7, 1), (14, 0, 0)]);
+        // The largest column and row of zoom 14, the deepest the pipeline tiles.
+        assert_eq!(unpack(pack(14, 16383, 16383)), (14, 16383, 16383));
+    }
+
+    /// Tile.layers = 3 holding Layer.name = 1 and `features` empty
+    /// Layer.features = 2, followed by whatever `tail` adds to the layer.
+    fn layer_bytes(name: &str, features: usize, tail: &[u8]) -> Vec<u8> {
+        let mut body = vec![0x0a, name.len() as u8];
+        body.extend_from_slice(name.as_bytes());
+        for _ in 0..features {
+            body.extend_from_slice(&[0x12, 0x00]);
+        }
+        body.extend_from_slice(tail);
+        let mut out = vec![0x1a, body.len() as u8];
+        out.extend_from_slice(&body);
+        out
+    }
+
+    #[test]
+    fn layers_reads_each_layers_name_and_feature_count_without_decoding_features() {
+        // Extent 4096 and version 2, as tippecanoe writes them.
+        let mut tile = layer_bytes("road", 3, &[0x28, 0x80, 0x20, 0x78, 0x02]);
+        tile.extend(layer_bytes("water", 0, &[]));
+
+        let found = layers(&tile).unwrap();
+
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].name, found[0].features, found[0].extent, found[0].version), (&b"road"[..], 3, 4096, 2));
+        // A layer that sets neither gets the format's defaults.
+        assert_eq!((found[1].name, found[1].features, found[1].extent, found[1].version), (&b"water"[..], 0, 4096, 1));
+    }
+
+    #[test]
+    fn layers_skips_fixed_width_fields_and_refuses_a_field_that_overruns() {
+        // A fixed32 (wire type 5) and a fixed64 (wire type 1) inside the layer.
+        let tile = layer_bytes("a", 1, &[0x3d, 1, 2, 3, 4, 0x41, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(layers(&tile).unwrap()[0].features, 1);
+
+        // The layer says 9 bytes follow and only 3 do.
+        assert!(layers(&[0x1a, 0x09, 0x0a, 0x01, b'a']).is_err());
+        // Inside the layer, the name says 5 bytes follow and only 1 does.
+        assert!(layers(&[0x1a, 0x03, 0x0a, 0x05, b'a']).is_err());
+    }
+}

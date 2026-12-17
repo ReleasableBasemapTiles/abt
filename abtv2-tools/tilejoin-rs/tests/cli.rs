@@ -1,0 +1,449 @@
+//! End-to-end tests for the abt-tilejoin binary: `join` on small hand-built
+//! inputs, read back tile by tile, and `compare`. The unit tests in
+//! src/main.rs cover the protobuf framing on its own.
+//!
+//! Nothing here runs tile-join. Checking abt-tilejoin against it needs
+//! tippecanoe, which CI doesn't have: bench/scripts/05_correctness.sh does
+//! that on real data.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use rusqlite::{Connection, params};
+
+fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_abt-tilejoin")
+}
+
+fn scratch_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "abt_tilejoin_cli_test_{label}_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// ------------------------------------------------------------ fixtures ---
+
+fn varint(mut v: u64, out: &mut Vec<u8>) {
+    while v >= 0x80 {
+        out.push((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+/// One serialized Tile.layers entry (field 3): the layer's name, `features`
+/// empty Feature messages, extent 4096 and version 2, as tippecanoe writes.
+fn layer(name: &str, features: usize) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.push(0x0a); // Layer.name = 1, length-delimited
+    varint(name.len() as u64, &mut body);
+    body.extend_from_slice(name.as_bytes());
+    for _ in 0..features {
+        body.extend_from_slice(&[0x12, 0x00]); // Layer.features = 2, empty
+    }
+    body.extend_from_slice(&[0x28, 0x80, 0x20]); // Layer.extent = 5: 4096
+    body.extend_from_slice(&[0x78, 0x02]); // Layer.version = 15: 2
+    let mut out = vec![0x1a]; // Tile.layers = 3, length-delimited
+    varint(body.len() as u64, &mut out);
+    out.extend_from_slice(&body);
+    out
+}
+
+fn gzip(raw: &[u8]) -> Vec<u8> {
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(raw).unwrap();
+    enc.finish().unwrap()
+}
+
+fn gunzip(blob: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(blob).read_to_end(&mut raw).unwrap();
+    raw
+}
+
+/// (layer name, feature count) for each layer of a raw tile, in stored order.
+fn layers_of(raw: &[u8]) -> Vec<(String, usize)> {
+    fn read_varint(buf: &[u8], pos: &mut usize) -> u64 {
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let b = buf[*pos];
+            *pos += 1;
+            v |= ((b & 0x7f) as u64) << shift;
+            if b < 0x80 {
+                return v;
+            }
+            shift += 7;
+        }
+    }
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < raw.len() {
+        assert_eq!(raw[pos], 0x1a, "a tile holds only layers");
+        pos += 1;
+        let len = read_varint(raw, &mut pos) as usize;
+        let body = &raw[pos..pos + len];
+        pos += len;
+        let (mut name, mut features, mut p) = (String::new(), 0, 0);
+        while p < body.len() {
+            let tag = read_varint(body, &mut p);
+            match tag & 7 {
+                0 => {
+                    read_varint(body, &mut p);
+                }
+                2 => {
+                    let n = read_varint(body, &mut p) as usize;
+                    match tag >> 3 {
+                        1 => name = String::from_utf8(body[p..p + n].to_vec()).unwrap(),
+                        2 => features += 1,
+                        _ => {}
+                    }
+                    p += n;
+                }
+                w => panic!("wire type {w} in a fixture layer"),
+            }
+        }
+        out.push((name, features));
+    }
+    out
+}
+
+struct Input<'a> {
+    /// The layer id declared in the `json` metadata row; None writes no row.
+    declares: Option<&'a str>,
+    /// (zoom, column, row, stored blob)
+    tiles: Vec<(i64, i64, i64, Vec<u8>)>,
+    minzoom: i64,
+    maxzoom: i64,
+    bounds: &'a str,
+}
+
+fn write_metadata(conn: &Connection, input: &Input) {
+    conn.execute_batch("CREATE TABLE metadata (name TEXT, value TEXT); CREATE UNIQUE INDEX name ON metadata (name);")
+        .unwrap();
+    let mut rows = vec![
+        ("minzoom".to_string(), input.minzoom.to_string()),
+        ("maxzoom".to_string(), input.maxzoom.to_string()),
+        ("bounds".to_string(), input.bounds.to_string()),
+        // Rows of the input's own that the join must not carry over.
+        ("name".to_string(), "an input".to_string()),
+        ("generator_options".to_string(), "tippecanoe --lots".to_string()),
+    ];
+    if let Some(id) = input.declares {
+        let json = format!(r#"{{"vector_layers":[{{"id":"{id}","fields":{{"kind":"String"}}}}],"tilestats":{{"layerCount":1}}}}"#);
+        rows.push(("json".to_string(), json));
+    }
+    for (name, value) in rows {
+        conn.execute("INSERT INTO metadata VALUES (?1, ?2)", params![name, value]).unwrap();
+    }
+}
+
+/// A plain `tiles` table: what the bundler's zoom trim (`_trim_mbtiles`)
+/// hands to the join.
+fn write_plain(path: &Path, input: &Input) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch("CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);")
+        .unwrap();
+    for (z, x, y, blob) in &input.tiles {
+        conn.execute("INSERT INTO tiles VALUES (?1, ?2, ?3, ?4)", params![z, x, y, blob]).unwrap();
+    }
+    write_metadata(&conn, input);
+}
+
+/// The map/images tables and `tiles` view that tippecanoe and tile-join
+/// write, which is what every export layer is.
+fn write_tippecanoe_layout(path: &Path, input: &Input) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE map (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_id TEXT);
+         CREATE UNIQUE INDEX map_index ON map (zoom_level, tile_column, tile_row);
+         CREATE TABLE images (zoom_level INTEGER, tile_data BLOB, tile_id TEXT);
+         CREATE UNIQUE INDEX images_id ON images (zoom_level, tile_id);
+         CREATE VIEW tiles AS SELECT map.zoom_level AS zoom_level, map.tile_column AS tile_column,
+             map.tile_row AS tile_row, images.tile_data AS tile_data
+             FROM map JOIN images ON images.tile_id = map.tile_id AND images.zoom_level = map.zoom_level;",
+    )
+    .unwrap();
+    for (i, (z, x, y, blob)) in input.tiles.iter().enumerate() {
+        let id = format!("t{i}");
+        conn.execute("INSERT INTO map VALUES (?1, ?2, ?3, ?4)", params![z, x, y, id]).unwrap();
+        conn.execute("INSERT INTO images VALUES (?1, ?2, ?3)", params![z, blob, id]).unwrap();
+    }
+    write_metadata(&conn, input);
+}
+
+/// Two inputs with a layer each: both have tile 0/0/0, only `a` has 1/1/0.
+fn two_layers(dir: &Path) -> (PathBuf, PathBuf) {
+    let (a, b) = (dir.join("a.mbtiles"), dir.join("b.mbtiles"));
+    write_tippecanoe_layout(
+        &a,
+        &Input {
+            declares: Some("alpha"),
+            tiles: vec![(0, 0, 0, gzip(&layer("alpha", 2))), (1, 1, 0, gzip(&layer("alpha", 5)))],
+            minzoom: 0,
+            maxzoom: 1,
+            bounds: "5.5,49.25,6.75,50.5",
+        },
+    );
+    write_plain(
+        &b,
+        &Input {
+            declares: Some("beta"),
+            tiles: vec![(0, 0, 0, gzip(&layer("beta", 3)))],
+            minzoom: 0,
+            maxzoom: 0,
+            bounds: "5.0,49.5,6.5,50.75",
+        },
+    );
+    (a, b)
+}
+
+fn join(out: &Path, inputs: &[&Path], extra: &[&str]) -> Output {
+    Command::new(binary())
+        .arg("join")
+        .args(["-n", "Joined", "--threads", "2"])
+        .args(extra)
+        .arg("--output")
+        .arg(out)
+        .args(inputs)
+        .output()
+        .unwrap()
+}
+
+fn assert_ok(output: &Output) {
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn stored_tiles(path: &Path) -> Vec<(i64, i64, i64, Vec<u8>)> {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles ORDER BY zoom_level, tile_column, tile_row")
+        .unwrap();
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+fn metadata(path: &Path) -> std::collections::BTreeMap<String, String> {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn.prepare("SELECT name, value FROM metadata").unwrap();
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+// ---------------------------------------------------------------- join ---
+
+#[test]
+fn a_tile_two_inputs_share_holds_both_layers_and_every_feature() {
+    let dir = scratch_dir("merge");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let tiles = stored_tiles(&out);
+    assert_eq!(tiles.iter().map(|t| (t.0, t.1, t.2)).collect::<Vec<_>>(), vec![(0, 0, 0), (1, 1, 0)]);
+    // In the order the inputs were given, which is the order tile-join keeps.
+    assert_eq!(layers_of(&gunzip(&tiles[0].3)), vec![("alpha".to_string(), 2), ("beta".to_string(), 3)]);
+    assert_eq!(layers_of(&gunzip(&tiles[1].3)), vec![("alpha".to_string(), 5)]);
+}
+
+#[test]
+fn passthrough_copies_a_tile_only_one_input_has_byte_for_byte() {
+    let dir = scratch_dir("passthrough");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &["--passthrough"]));
+
+    let tiles = stored_tiles(&out);
+    assert_eq!(tiles[1].3, gzip(&layer("alpha", 5)));
+    // The shared tile is still merged.
+    assert_eq!(layers_of(&gunzip(&tiles[0].3)).len(), 2);
+}
+
+#[test]
+fn an_input_whose_tiles_are_not_gzipped_is_joined_and_the_result_gzipped() {
+    // tippecanoe --no-tile-compression. The export stage doesn't pass it,
+    // but a -q input from elsewhere might have been built that way.
+    let dir = scratch_dir("uncompressed");
+    let (a, b) = (dir.join("a.mbtiles"), dir.join("b.mbtiles"));
+    let raw = |declares, name| Input {
+        declares: Some(declares),
+        tiles: vec![(0, 0, 0, layer(name, 1))],
+        minzoom: 0,
+        maxzoom: 0,
+        bounds: "0,0,1,1",
+    };
+    write_plain(&a, &raw("alpha", "alpha"));
+    write_plain(&b, &raw("beta", "beta"));
+    let out = dir.join("out.mbtiles");
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let tiles = stored_tiles(&out);
+    assert_eq!(layers_of(&gunzip(&tiles[0].3)), vec![("alpha".to_string(), 1), ("beta".to_string(), 1)]);
+}
+
+#[test]
+fn the_output_is_a_plain_tiles_table_with_one_row_a_tile() {
+    // Not the map/images layout tile-join writes: abt-vundler and the
+    // bundler's own checks read either.
+    let dir = scratch_dir("layout");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let conn = Connection::open(&out).unwrap();
+    let kind: String =
+        conn.query_row("SELECT type FROM sqlite_master WHERE name = 'tiles'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kind, "table");
+    let duplicate = conn.execute("INSERT INTO tiles VALUES (0, 0, 0, x'00')", []);
+    assert!(duplicate.is_err(), "the tile key must be unique");
+}
+
+#[test]
+fn metadata_takes_the_given_name_and_the_union_of_the_inputs() {
+    let dir = scratch_dir("metadata");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let rows = metadata(&out);
+    assert_eq!(rows["name"], "Joined");
+    assert_eq!(rows["format"], "pbf");
+    assert_eq!((rows["minzoom"].as_str(), rows["maxzoom"].as_str()), ("0", "1"));
+    assert_eq!(rows["bounds"], "5.000000,49.250000,6.750000,50.750000");
+    assert!(rows["generator"].starts_with("abt-tilejoin "), "{}", rows["generator"]);
+    let json: serde_json::Value = serde_json::from_str(&rows["json"]).unwrap();
+    let ids: Vec<&str> = json["vector_layers"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["alpha", "beta"]);
+    assert_eq!(json["vector_layers"][0]["fields"]["kind"], "String");
+    // Rows tile-join writes and this doesn't. The bundler supplies the first
+    // three from the schema and strips the others from tile-join's output.
+    for absent in ["center", "description", "attribution", "generator_options"] {
+        assert!(!rows.contains_key(absent), "{absent}");
+    }
+    assert!(json.get("tilestats").is_none());
+}
+
+#[test]
+fn the_metadata_table_lets_the_bundler_replace_a_row() {
+    // write_mbtiles_metadata in abt/export/mbtiles_metadata.py runs INSERT OR
+    // REPLACE, which only replaces where `name` is unique.
+    let dir = scratch_dir("metadata_index");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    let conn = Connection::open(&out).unwrap();
+    conn.execute("INSERT OR REPLACE INTO metadata (name, value) VALUES ('name', 'Renamed')", []).unwrap();
+    let names: Vec<String> = conn
+        .prepare("SELECT value FROM metadata WHERE name = 'name'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(names, vec!["Renamed"]);
+}
+
+#[test]
+fn an_existing_output_is_replaced() {
+    // tile-join refuses without --force. The bundler clears its staging
+    // path first either way.
+    let dir = scratch_dir("replace");
+    let (a, b) = two_layers(&dir);
+    let out = dir.join("out.mbtiles");
+    fs::write(&out, b"left by a run that was killed").unwrap();
+
+    assert_ok(&join(&out, &[&a, &b], &[]));
+
+    assert_eq!(stored_tiles(&out).len(), 2);
+}
+
+#[test]
+fn a_layer_two_inputs_bring_into_one_tile_stops_the_join() {
+    // Neither input declares its layer, so the tile itself is the only
+    // place the clash shows. tile-join would merge the two layers' features;
+    // concatenating them would write the layer twice.
+    let dir = scratch_dir("shared_in_tile");
+    let (a, b) = (dir.join("a.mbtiles"), dir.join("b.mbtiles"));
+    let undeclared = |features| Input {
+        declares: None,
+        tiles: vec![(3, 4, 5, gzip(&layer("road", features)))],
+        minzoom: 3,
+        maxzoom: 3,
+        bounds: "0,0,1,1",
+    };
+    write_plain(&a, &undeclared(1));
+    write_plain(&b, &undeclared(2));
+
+    let output = join(&dir.join("out.mbtiles"), &[&a, &b], &[]);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(r#"layer "road" comes from more than one input in tile 3/4/5"#), "{stderr}");
+}
+
+#[test]
+fn version_flag_names_the_binary() {
+    let output = Command::new(binary()).arg("--version").output().unwrap();
+
+    assert_ok(&output);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), concat!("abt-tilejoin ", env!("CARGO_PKG_VERSION")));
+}
+
+// ------------------------------------------------------------- compare ---
+
+fn compare(a: &Path, b: &Path) -> Output {
+    Command::new(binary()).arg("compare").arg(a).arg(b).output().unwrap()
+}
+
+#[test]
+fn compare_passes_two_joins_of_the_same_inputs() {
+    let dir = scratch_dir("compare_same");
+    let (a, b) = two_layers(&dir);
+    let (recompressed, passed_through) = (dir.join("one.mbtiles"), dir.join("two.mbtiles"));
+    assert_ok(&join(&recompressed, &[&a, &b], &[]));
+    assert_ok(&join(&passed_through, &[&a, &b], &["--passthrough"]));
+
+    let output = compare(&recompressed, &passed_through);
+
+    assert_ok(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("COMPARE OK"));
+}
+
+#[test]
+fn compare_fails_when_a_layer_has_lost_a_feature() {
+    let dir = scratch_dir("compare_diff");
+    let (a, b) = two_layers(&dir);
+    let joined = dir.join("joined.mbtiles");
+    assert_ok(&join(&joined, &[&a, &b], &[]));
+    let short = dir.join("short.mbtiles");
+    write_plain(
+        &short,
+        &Input {
+            declares: Some("alpha"),
+            tiles: vec![
+                (0, 0, 0, gzip(&[layer("alpha", 2), layer("beta", 2)].concat())),
+                (1, 1, 0, gzip(&layer("alpha", 5))),
+            ],
+            minzoom: 0,
+            maxzoom: 1,
+            bounds: "0,0,1,1",
+        },
+    );
+
+    let output = compare(&joined, &short);
+
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("feature counts differ: 1"), "{stdout}");
+    assert!(stdout.contains("COMPARE FOUND DIFFERENCES"), "{stdout}");
+}

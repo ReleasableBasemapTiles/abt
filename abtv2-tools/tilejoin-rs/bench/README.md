@@ -8,7 +8,8 @@ in the
 which has the method, the results and their limits.
 
 This is a measurement harness, not a test suite. CI doesn't run it, so a script can stop working
-without anyone noticing.
+without anyone noticing. The crate's own tests are in `../tests/cli.rs` and at the end of
+`../src/main.rs`, and `cargo test` runs them.
 
 `abt-tilejoin` leaves out work `tile-join` does. The assessment lists that work under
 ["`abt-bundle` in place of `tile-join`"](https://ReleasableBasemapTiles.github.io/abt/project/rust-assessment/#1-abt-bundle-in-place-of-tile-join).
