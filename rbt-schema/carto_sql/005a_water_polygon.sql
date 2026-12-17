@@ -911,6 +911,12 @@ BEGIN
                       AND COALESCE(o.shard, abs(ws.osm_id) %% %s) = %s
                       AND geometry IS NOT NULL
                       AND NOT ST_IsEmpty(geometry)
+                    -- OFFSET 0 blocks subquery pullup (see water.cluster_src
+                    -- above). Without it area_m2 is not a column but an
+                    -- expression pasted into each WHEN of z_area, and z_area
+                    -- is evaluated per output row: ST_Area over the whole
+                    -- polygon up to seven times for every subdivided piece.
+                    OFFSET 0
                 ) src
                 LEFT JOIN water.cluster_membership cm ON cm.osm_id = src.osm_id
             ) t
