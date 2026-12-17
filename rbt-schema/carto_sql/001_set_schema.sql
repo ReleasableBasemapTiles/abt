@@ -60,25 +60,49 @@ $func$;
 -- fails with "operator does not exist: public.hstore -> text" (hstore lives
 -- in public; see setup_ubuntu.sh). A SET search_path clause would also fix it
 -- but stops PostgreSQL inlining the function, making it a call per row.
+--
+-- So does a sub-SELECT in the body, which is why the prefix-tag and bare-flag
+-- rules below are CASE chains with one arm per state, not a lookup over
+-- unnest(lifecycle_states()): PostgreSQL inlines only a body that is a single
+-- SELECT of an expression. As a lookup this ran through the function executor
+-- once per row of every caller, twice per road (003 calls it in the SELECT
+-- list and in WHERE). The arms must stay in lifecycle_states() order, and a
+-- state added there needs an arm in the prefix-tag chain;
+-- tests/test_schema_guards.py fails if a sub-SELECT comes back.
 CREATE OR REPLACE FUNCTION public.lifecycle_type(osm_key text, osm_value text, tags hstore, base_key text)
 RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $func$
 SELECT COALESCE(
+    -- 1. prefix key only
     CASE WHEN split_part(lower(osm_key), ':', 2) = lower(base_key)
           AND split_part(lower(osm_key), ':', 1) = ANY (public.lifecycle_states())
          THEN split_part(lower(osm_key), ':', 1)
     END,
+    -- 2. lifecycle value
     CASE WHEN lower(trim(osm_value)) = 'ruins' THEN 'abandoned'
          WHEN lower(trim(osm_value)) = ANY (public.lifecycle_states()) THEN lower(trim(osm_value))
     END,
-    (SELECT u.s FROM unnest(public.lifecycle_states()) WITH ORDINALITY AS u(s, o)
-     WHERE NULLIF(trim(tags OPERATOR(public.->) (u.s || ':' || base_key)), '') IS NOT NULL
-     ORDER BY u.o LIMIT 1),
-    (SELECT u.s FROM unnest(ARRAY['disused', 'abandoned', 'destroyed', 'demolished', 'razed', 'removed'])
-                     WITH ORDINALITY AS u(s, o)
-     WHERE lower(trim(tags OPERATOR(public.->) u.s)) NOT IN ('', 'no')
-     ORDER BY u.o LIMIT 1),
+    -- 3. prefix tag: the first state, in lifecycle_states() order, whose
+    --    <state>:<base_key> tag has a value
+    CASE WHEN NULLIF(trim(tags OPERATOR(public.->) ('construction:' || base_key)), '') IS NOT NULL THEN 'construction'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('proposed:' || base_key)), '') IS NOT NULL THEN 'proposed'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('planned:' || base_key)), '') IS NOT NULL THEN 'planned'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('disused:' || base_key)), '') IS NOT NULL THEN 'disused'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('abandoned:' || base_key)), '') IS NOT NULL THEN 'abandoned'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('destroyed:' || base_key)), '') IS NOT NULL THEN 'destroyed'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('demolished:' || base_key)), '') IS NOT NULL THEN 'demolished'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('razed:' || base_key)), '') IS NOT NULL THEN 'razed'
+         WHEN NULLIF(trim(tags OPERATOR(public.->) ('removed:' || base_key)), '') IS NOT NULL THEN 'removed'
+    END,
+    -- 4. bare flag: only the states whose bare key is a flag
+    CASE WHEN lower(trim(tags OPERATOR(public.->) 'disused')) NOT IN ('', 'no') THEN 'disused'
+         WHEN lower(trim(tags OPERATOR(public.->) 'abandoned')) NOT IN ('', 'no') THEN 'abandoned'
+         WHEN lower(trim(tags OPERATOR(public.->) 'destroyed')) NOT IN ('', 'no') THEN 'destroyed'
+         WHEN lower(trim(tags OPERATOR(public.->) 'demolished')) NOT IN ('', 'no') THEN 'demolished'
+         WHEN lower(trim(tags OPERATOR(public.->) 'razed')) NOT IN ('', 'no') THEN 'razed'
+         WHEN lower(trim(tags OPERATOR(public.->) 'removed')) NOT IN ('', 'no') THEN 'removed'
+    END,
     'intact'
 );
 $func$;

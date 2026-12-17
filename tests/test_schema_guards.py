@@ -16,6 +16,11 @@ run time until hours into a build, or ever:
   whatever -n a build would use.
 - A group script may only create a schema or extension that the plan
   creates up front, so concurrent groups never race to create it first.
+- The lifecycle helpers in 001_set_schema.sql run once per row of the road,
+  rail, power and runway tables, hundreds of millions of times on the planet.
+  PostgreSQL inlines a SQL function into the calling query only when its body
+  is one SELECT of an expression; with a sub-SELECT or a FROM it runs the
+  function through the executor for every row and reports nothing.
 """
 
 import json
@@ -46,6 +51,15 @@ LITERAL_MODULUS = re.compile(
 )
 CREATES_SCHEMA = re.compile(r"\bCREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", re.IGNORECASE)
 CREATES_EXTENSION = re.compile(r"\bCREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", re.IGNORECASE)
+# A LANGUAGE SQL function written the way 001_set_schema.sql writes them:
+# the options between RETURNS and AS, then a $func$-quoted body.
+SQL_FUNCTION = re.compile(
+    r"\bCREATE\s+OR\s+REPLACE\s+FUNCTION\s+(public\.\w+)\s*\([^)]*\)\s*"
+    r"RETURNS\s+(?P<options>[^$]*?)\bAS\s+\$func\$(?P<body>.*?)\$func\$",
+    re.IGNORECASE | re.DOTALL,
+)
+# Called once per input row by the line-layer scripts.
+PER_ROW_SQL_FUNCTIONS = ("public.lifecycle_type", "public.lifecycle_subject")
 
 
 def strip_comments_and_literals(text: str) -> str:
@@ -106,6 +120,59 @@ def test_dissolve_shard_readers_never_shard_by_a_literal_count():
         "modulus by a literal in a script that reads abt.dissolve_shards; use "
         f"COALESCE(current_setting('abt.dissolve_shards', true)::int, 16) instead: {offenders}"
     )
+
+
+def why_not_inlinable(options: str, body: str) -> list[str]:
+    """The reasons PostgreSQL's inline_function() would refuse this SQL
+    function, of the ones a source check can see: more than one SELECT (a
+    sub-SELECT), a FROM clause, or a SET clause on the function."""
+    reasons = []
+    if len(re.findall(r"\bSELECT\b", body, re.IGNORECASE)) != 1:
+        reasons.append("body is not a single SELECT (a sub-SELECT stops inlining)")
+    if re.search(r"\bFROM\b", body, re.IGNORECASE):
+        reasons.append("body has a FROM clause")
+    if re.search(r"\bSET\s+\w+", options, re.IGNORECASE):
+        reasons.append("function has a SET clause")
+    return reasons
+
+
+@pytest.mark.parametrize(
+    "options, body, inlinable",
+    [
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT COALESCE(a, 'x');", True),
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT CASE WHEN a = ANY (public.f()) THEN a END;", True),
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT COALESCE(a, (SELECT s FROM unnest(b) AS u(s) LIMIT 1));", False),
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT s FROM unnest(b) AS u(s) LIMIT 1;", False),
+        ("text LANGUAGE SQL IMMUTABLE SET search_path = public ", "SELECT a;", False),
+    ],
+)
+def test_inlinable_detection(options, body, inlinable):
+    assert (not why_not_inlinable(options, strip_comments_and_literals(body))) == inlinable
+
+
+def test_per_row_sql_functions_can_be_inlined():
+    code = sql_code(CARTO_SQL_DIR / "001_set_schema.sql")
+    functions = {m.group(1).lower(): m for m in SQL_FUNCTION.finditer(code)}
+    missing = [name for name in PER_ROW_SQL_FUNCTIONS if name not in functions]
+    assert not missing, f"not found in 001_set_schema.sql; update PER_ROW_SQL_FUNCTIONS: {missing}"
+    blocked = {
+        name: reasons
+        for name in PER_ROW_SQL_FUNCTIONS
+        if (reasons := why_not_inlinable(functions[name].group("options"), functions[name].group("body")))
+    }
+    assert not blocked, f"PostgreSQL can't inline these per-row functions: {blocked}"
+
+
+def test_lifecycle_type_has_a_prefix_tag_arm_for_every_state_in_order():
+    """lifecycle_type() spells out one `<state>:<base_key>` arm per state so
+    that it stays inlinable. A state added to lifecycle_states() without an
+    arm would be detected as a key or value but never as a prefix tag."""
+    text = (CARTO_SQL_DIR / "001_set_schema.sql").read_text()
+    functions = {m.group(1).lower(): m.group("body") for m in SQL_FUNCTION.finditer(text)}
+    states = re.findall(r"'(\w+)'", functions["public.lifecycle_states"])
+    assert states, "lifecycle_states() lists no states"
+    arms = re.findall(r"'(\w+):'\s*\|\|\s*base_key", functions["public.lifecycle_type"])
+    assert arms == states
 
 
 def test_execution_plan_covers_every_carto_sql_script(plan, tmp_path):
