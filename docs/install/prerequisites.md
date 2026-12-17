@@ -25,8 +25,9 @@ See [Performance & Sizing](performance.md) for how the CLI and Postgres scale to
 | `aria2c` | any | `download -k planet` | [1](ubuntu.md#1-base-packages) |
 | `sqlite3` CLI | any | `init.sh --contours`, and inspecting output | [1](ubuntu.md#1-base-packages) |
 | Rust and `abt-vundler` | stable | `vundler` | [7](ubuntu.md#7-rust-and-abt-vundler) |
-| AWS CLI | any | `init.sh`'s S3 upload and `--overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
+| AWS CLI | any | `init.sh --overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
 | `duckdb` | any | `init.sh --overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
+| `pmtiles` | 1.31.2 | `pmtiles`, and `init.sh` whenever 3857 or 4087 is listed | [9](ubuntu.md#9-pmtiles-cli-optional) |
 
 The Postgres role needs to be a superuser, because `carto`'s parallel dissolves connect back to the database through `dblink` without a password. Step 2 creates one; `setup_ubuntu.sh` creates the same role, `rbt`.
 
@@ -42,7 +43,7 @@ Downloads verify TLS certificates. See [Troubleshooting](../reference/troublesho
 
 ## AWS credentials
 
-Only `init.sh`'s final S3 upload needs them, and only as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` in the environment; `init.sh --no-upload` skips the upload and the check. `--overture` reads Overture's public bucket without credentials. See [init.sh Orchestrator](../walkthroughs/init-sh.md) for the details, including how long the credentials have to last.
+Only [`publish`](../pipeline/publish.md) needs them, which `init.sh` runs as its last step. It uses boto3's credential chain (environment variables, a profile or an instance role) and needs no session token. The release bucket is Requester Pays, so the identity pays for its own requests. A plain `init.sh` ends with a dry run that still checks the build without credentials; `init.sh --publish` checks them against the bucket before it starts, and they have to last until the build ends. `--overture` reads Overture's public bucket without credentials. See [Publish](../pipeline/publish.md#credentials) for the permissions.
 
 ## Next
 

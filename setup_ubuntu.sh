@@ -308,8 +308,8 @@ FORCE_REBUILD_IMPOSM="${FORCE_REBUILD_IMPOSM:-false}"
 FORCE_REBUILD_TIPPECANOE="${FORCE_REBUILD_TIPPECANOE:-false}"
 
 # AWS CLI v2 and the duckdb CLI are only needed by init.sh's --overture path
-# (S3 access for Overture's own fetch, plus init.sh's own final upload step;
-# see init.sh's preflight checks) -- not by abt-tools.py itself. Installed
+# (S3 access for Overture's own fetch; see init.sh's preflight checks) --
+# not by abt-tools.py itself, whose publish stage goes through boto3. Installed
 # as prebuilt binaries (an official installer script for AWS CLI, a release
 # zip for duckdb) rather than built from source, since -- unlike imposm/
 # tippecanoe above -- neither needs a newer toolchain than Ubuntu ships;
@@ -319,6 +319,20 @@ FORCE_REBUILD_TIPPECANOE="${FORCE_REBUILD_TIPPECANOE:-false}"
 DUCKDB_VERSION="${DUCKDB_VERSION:-latest}"
 FORCE_REINSTALL_AWSCLI="${FORCE_REINSTALL_AWSCLI:-false}"
 FORCE_REINSTALL_DUCKDB="${FORCE_REINSTALL_DUCKDB:-false}"
+
+# The pmtiles CLI (protomaps/go-pmtiles) is what `abt-tools.py pmtiles` runs
+# to convert the 3857 and 4087 bundles to RBT.pmtiles; init.sh refuses to
+# start without it whenever either projection is listed. A prebuilt release
+# binary, like duckdb above: there is no apt package. Pinned to a release
+# rather than "latest", because the stage depends on how `pmtiles convert`
+# behaves (--tmpdir, and the output being written only at the end), and the
+# archive is checked against the sha256 below. For another PMTILES_VERSION,
+# set PMTILES_SHA256 to that release's Linux archive for this host's
+# architecture; without it the download is installed unverified, with a
+# warning.
+PMTILES_VERSION="${PMTILES_VERSION:-1.31.2}"
+PMTILES_SHA256="${PMTILES_SHA256:-}"
+FORCE_REINSTALL_PMTILES="${FORCE_REINSTALL_PMTILES:-false}"
 
 # abt-vundler (converts a bundled mbtiles into Esri Compact Cache V2 tile
 # bundles) lives in-tree at abtv2-tools/vundler-rs/ rather than a separate
@@ -353,6 +367,7 @@ INSTALL_TIPPECANOE="${INSTALL_TIPPECANOE:-true}"
 INSTALL_VUNDLER="${INSTALL_VUNDLER:-true}"
 INSTALL_AWSCLI="${INSTALL_AWSCLI:-true}"
 INSTALL_DUCKDB="${INSTALL_DUCKDB:-true}"
+INSTALL_PMTILES="${INSTALL_PMTILES:-true}"
 INSTALL_CONDA="${INSTALL_CONDA:-true}"
 
 # --- Helpers -----------------------------------------------------------------
@@ -1082,6 +1097,60 @@ else
     stage "Skipping duckdb install (INSTALL_DUCKDB=false)"
 fi
 
+# --- 7d. pmtiles CLI -----------------------------------------------------------------
+#
+# Needed by `abt-tools.py pmtiles`, init.sh's [6/7]: it converts the 3857
+# and 4087 bundles to the PMTiles archives a release ships next to the
+# .mbtiles. See PMTILES_VERSION above for why this one is pinned and
+# checksummed.
+if [[ "$INSTALL_PMTILES" == "true" ]]; then
+    stage "Installing pmtiles CLI (${PMTILES_VERSION})"
+    if command -v pmtiles >/dev/null 2>&1 && [[ "$FORCE_REINSTALL_PMTILES" != "true" ]]; then
+        echo "pmtiles already installed at $(command -v pmtiles), skipping (set FORCE_REINSTALL_PMTILES=true to reinstall): $(pmtiles version 2>&1 | head -n1)"
+    else
+        # go-pmtiles publishes Linux archives for these two architectures,
+        # named go-pmtiles_<version>_Linux_<arch>.tar.gz. The checksums are
+        # the v1.31.2 assets' sha256 as GitHub reports them.
+        case "$(uname -m)" in
+            x86_64)
+                PMTILES_ARCH="x86_64"
+                PMTILES_PINNED_SHA256="3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f"
+                ;;
+            aarch64|arm64)
+                PMTILES_ARCH="arm64"
+                PMTILES_PINNED_SHA256="f8bd47e7ea866863489cad588fbaf2f31f42e5821f7a03f009b3769f05801cb1"
+                ;;
+            *)
+                echo "Unsupported architecture for pmtiles CLI: $(uname -m)" >&2
+                exit 1
+                ;;
+        esac
+        if [[ -z "$PMTILES_SHA256" && "$PMTILES_VERSION" == "1.31.2" ]]; then
+            PMTILES_SHA256="$PMTILES_PINNED_SHA256"
+        fi
+        PMTILES_URL="https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_${PMTILES_ARCH}.tar.gz"
+
+        PMTILES_TMP_DIR="$(mktemp -d)"
+        (
+            cd "$PMTILES_TMP_DIR"
+            # -f: a 404 for a version that doesn't exist must fail here, not
+            # leave an HTML error page for tar to choke on.
+            curl -fsSL "$PMTILES_URL" -o pmtiles.tar.gz
+            if [[ -n "$PMTILES_SHA256" ]]; then
+                echo "${PMTILES_SHA256}  pmtiles.tar.gz" | sha256sum -c -
+            else
+                echo "WARNING: no checksum known for pmtiles ${PMTILES_VERSION}; installing it unverified (set PMTILES_SHA256 to check it)" >&2
+            fi
+            tar -xzf pmtiles.tar.gz pmtiles
+            sudo install -m 755 pmtiles /usr/local/bin/pmtiles
+        )
+        rm -rf "$PMTILES_TMP_DIR"
+        pmtiles version
+    fi
+else
+    stage "Skipping pmtiles install (INSTALL_PMTILES=false)"
+fi
+
 # --- 8. Clone the abt monorepo (abtv2-tools/ + rbt-schema/) ------------------------
 
 if [[ "$CLONE_REPO" == "true" ]]; then
@@ -1262,6 +1331,7 @@ echo "tippecanoe:  $(tippecanoe --version 2>&1 || echo 'not available')"
 echo "tile-join:   $(command -v tile-join 2>&1 || echo 'not available')"
 echo "aws:         $(aws --version 2>&1 || echo 'not available')"
 echo "duckdb:      $(duckdb --version 2>&1 || echo 'not available')"
+echo "pmtiles:     $(pmtiles version 2>&1 | head -n1 || echo 'not available')"
 echo "abt-vundler: $(abt-vundler --version 2>&1 || echo 'not available')"
 
 stage "Setup complete"
