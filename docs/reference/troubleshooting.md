@@ -14,7 +14,7 @@ Start with the run's `summary.json`, which names each failed task and its error,
 | `import` | `logs/<run_id>/import/` | `<layer>_<layer>_import.log` for each aux layer, and one named after the PBF for imposm. |
 | `carto` | `logs/<run_id>/carto/` | `<database>_pgconfig.log` records each script as it starts and ends, with the error of one that fails. The group scheduler's log is beside it when groups run concurrently. |
 | `export` | `logs/<run_id>/` | `<layer_id>_export_to_fgb.log` (`ogr2ogr`) and `<layer_id>_export_to_mbtiles.log` (`tippecanoe`). The `fgb/` and `mbtiles/` folders beside them hold no layer logs. |
-| `bundler` | `<working_dir>/bundled/` | `joined_bundler.log` (`tile-join`). |
+| `bundler` | `<working_dir>/bundled/` | `joined_bundler.log` (`tile-join`, or `abt-tilejoin` under `--join-tool tilejoin-rs`). |
 | `vundler` | `<output dir>/logs/`, which is `bundled/vundled/p12/logs/` by default | `vundler_vundler.log`. There is no `summary.json`. |
 | `pmtiles` | `logs/<run_id>/` | `<archive name>_pmtiles.log`. |
 | `publish` | none | The console and `summary.json`. |
@@ -40,6 +40,10 @@ Start with the run's `summary.json`, which names each failed task and its error,
 | [Rebuilding only one export layer](#one-layer) | `export` |
 | [`Too many open files`, exit status 111](#too-many-open-files) | `export` (`tippecanoe`), Overture `tile.sh` |
 | [`Missing required environment variables: PGHOST, …`](#missing-pg-variables) | `bundler`, any command with `-p env` |
+| [`No such file or directory: 'abt-tilejoin'`, or `abt-tilejoin is required`](#abt-tilejoin-not-found) | `bundler`, `init.sh` |
+| [`layer "…" is declared by both`](#tilejoin-shared-layer) | `bundler --join-tool tilejoin-rs` |
+| [`this join keeps N inputs open on each of M threads`](#tilejoin-open-files) | `bundler --join-tool tilejoin-rs` |
+| [`this abt-tilejoin was built with SQLite's shared page cache`](#tilejoin-shared-page-cache) | `bundler --join-tool tilejoin-rs` |
 | [`No joined.mbtiles or joined.btis found in`](#no-joined-bundle) | `vundler` |
 | [`No such file or directory: 'abt-vundler'`](#abt-vundler-not-found) | `vundler` |
 | [`No such file or directory: 'pmtiles'`, or `pmtiles is required`](#pmtiles-not-found) | `pmtiles`, `init.sh` |
@@ -195,6 +199,36 @@ The rerun skips the layers that finished. The Overture `tile.sh` hits the same l
 
 **Fix.** With the default `-p env`, set `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` as you would for the other stages; `bundler` doesn't connect. An explicit `-p <host>,<port>,<user>,<password>,<dbname>` is tested with a real connection, so Postgres must be up for that form.
 
+### `No such file or directory: 'abt-tilejoin'`, or `abt-tilejoin is required for --join-tool tilejoin-rs but was not found on PATH` { #abt-tilejoin-not-found }
+
+The first is from `bundler --join-tool tilejoin-rs`, the second from `init.sh`, which checks before it starts any stage.
+
+**Cause.** The `abt-tilejoin` binary isn't on `PATH`.
+
+**Fix.** `setup_ubuntu.sh` builds it and installs it to `/usr/local/bin` unless `INSTALL_TILEJOIN=false`; on a manual install, see step 7 of [Ubuntu Setup](../install/ubuntu.md#7-rust-abt-vundler-and-abt-tilejoin). Or leave `--join-tool` out: the default, `tile-join`, needs no such binary.
+
+### `layer "…" is declared by both … and …` { #tilejoin-shared-layer }
+
+**Cause.** `bundler --join-tool tilejoin-rs` was given two inputs that hold a layer of the same name, such as a `-q` file whose layer an export layer already has. [`abt-tilejoin`](tilejoin-rs.md#what-differs-from-tile-join) joins layers without merging their features, so it stops before it reads a tile. `tile-join` merges such inputs.
+
+**Fix.** Run the bundler without `--join-tool`, or leave one of the two files out.
+
+**Log.** `bundled/joined_bundler.log`.
+
+### `this join keeps N inputs open on each of M threads` { #tilejoin-open-files }
+
+**Cause.** `abt-tilejoin` keeps a connection to every input on every thread, and the user's hard open-file limit is lower than that. It has already raised its own soft limit as far as the hard one.
+
+**Fix.** Raise the hard limit (`ulimit -Hn` shows it) for the user that runs the build. `setup_ubuntu.sh` sets it to 1,048,576 unless `KERNEL_TUNE=false`, and a new login picks that up. The bundler passes no `--threads`, so the value the message suggests helps only when you run `abt-tilejoin join` yourself.
+
+### `warning: this abt-tilejoin was built with SQLite's shared page cache` { #tilejoin-shared-page-cache }
+
+**Cause.** The binary was built by a cargo that ran outside `abtv2-tools/tilejoin-rs/`, or with `LIBSQLITE3_FLAGS` exported, so the crate's SQLite build flags didn't apply. The bundle it writes is correct, but the join is several times slower at many threads.
+
+**Fix.** Rebuild it from inside the crate's directory and install it again: see [Building](tilejoin-rs.md#building).
+
+**Log.** `bundled/joined_bundler.log`.
+
 ### `No joined.mbtiles or joined.btis found in <working_dir>/bundled` from `vundler` { #no-joined-bundle }
 
 **Cause.** `vundler` converts the bundle that `bundler` wrote, and looks for it under those two names.
@@ -205,7 +239,7 @@ The rerun skips the layers that finished. The Overture `tile.sh` hits the same l
 
 **Cause.** The `abt-vundler` binary isn't on `PATH`.
 
-**Fix.** `setup_ubuntu.sh` builds it and installs it to `/usr/local/bin` unless `INSTALL_VUNDLER=false`; on a manual install, see step 7 of [Ubuntu Setup](../install/ubuntu.md#7-rust-and-abt-vundler). `setup_ubuntu.sh` skips the build when `abt-vundler` is already installed, so after changing `vundler-rs/` rerun it with `FORCE_REBUILD_VUNDLER=true`, or rebuild with `cargo build --release` yourself.
+**Fix.** `setup_ubuntu.sh` builds it and installs it to `/usr/local/bin` unless `INSTALL_VUNDLER=false`; on a manual install, see step 7 of [Ubuntu Setup](../install/ubuntu.md#7-rust-abt-vundler-and-abt-tilejoin). A re-run of `setup_ubuntu.sh` rebuilds an installed `abt-vundler` only when `vundler-rs/` has changed since, and with `UPGRADE_TOOLS=false` not even then: `FORCE_REBUILD_VUNDLER=true` rebuilds it regardless, or run `cargo build --release` yourself.
 
 ## `pmtiles` and `publish`
 

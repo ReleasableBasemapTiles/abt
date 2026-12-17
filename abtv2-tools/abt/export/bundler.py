@@ -1,8 +1,9 @@
 """
 bundler.py
 
-Runs the tile-join bundling step for a Bundler: joins all per-layer mbtiles
-into one package and writes BTIS/descriptive metadata into the result.
+Runs the bundling step for a Bundler: joins all per-layer mbtiles into one
+package with tile-join, or with abt-tilejoin when the Bundler names it, and
+writes BTIS/descriptive metadata into the result.
 """
 
 import os
@@ -86,7 +87,15 @@ def _trim_mbtiles(src: Path, dst: Path, max_zoom: int) -> None:
 
 
 def export_bundled(bundle: Bundler) -> None:
-    """Runs tile-join and writes BTIS/descriptive metadata into the joined output."""
+    """Runs the join and writes BTIS/descriptive metadata into the joined output.
+
+    The comments below say tile-join, the default. They hold for abt-tilejoin
+    too except where one says otherwise: it deletes an existing output
+    instead of refusing to write over it, and it writes fewer metadata rows
+    (no center, description, attribution or tilestats, and only `generator`
+    of the build-provenance rows), so some of the steps after the join find
+    nothing to remove.
+    """
 
     # Determine up front whether every input agrees on a projection (or all
     # default to Web Mercator) -- used below to decide whether the joined
@@ -127,11 +136,11 @@ def export_bundled(bundle: Bundler) -> None:
             tile_files = trimmed_files
 
         run_subprocess(
-            cmd=bundle.build_tile_join_cmd(tile_files, output=partial),
+            cmd=bundle.build_join_cmd(tile_files, output=partial),
             layer="joined",
             process_stage="bundler",
             log_dir=bundle.bundled_dir,
-            tool_name="tile-join",
+            tool_name=bundle.join_tool.binary,
         )
     finally:
         for f in trimmed_files:
@@ -170,6 +179,10 @@ def export_bundled(bundle: Bundler) -> None:
         # though, is just wherever the densest tile content happened to
         # land (e.g. a random z13 tile) -- not a meaningful default view for
         # a released package. When the schema declares one, it wins.
+        # abt-tilejoin's bounds are the union of the inputs' own `bounds`
+        # rows, which tippecanoe takes from the features, where tile-join's
+        # are snapped out to tile edges; it writes no center, so the
+        # schema's is the only one such a bundle gets.
         declared_center = ",".join(str(v) for v in bundle.metadata["center"])
         write_mbtiles_metadata(partial, {"center": declared_center})
 

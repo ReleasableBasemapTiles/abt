@@ -1,5 +1,8 @@
-//! concat-join-spike: THROWAWAY prototype, written to be measured against
-//! `tile-join`, not to be shipped.
+//! abt-tilejoin: a `tile-join` replacement for inputs that each bring their
+//! own layer names. It began as the prototype the Rust assessment measured
+//! against `tile-join`, and the measurement options it grew are still here
+//! (`--mode`, `--locking`, `--chunk`, `--mmap-mb`, `--no-check`): bench/ uses
+//! them.
 //!
 //! `join` merges N vector mbtiles into one by concatenating, per tile, the
 //! raw (gunzipped) Mapbox Vector Tile bytes of every input that has that
@@ -7,13 +10,15 @@
 //! top-level field is `repeated Layer layers = 3`, and concatenating
 //! serialized protobuf messages merges their repeated fields, so no feature
 //! is decoded. That is only correct while no two inputs carry a layer of the
-//! same name in the same tile, which `join` checks on every merged tile.
+//! same name in the same tile. `join` checks that twice: against the layers
+//! the inputs declare in their metadata, before it reads a tile, and on
+//! every merged tile, for an input that declares nothing.
 //!
 //! `compare` checks two mbtiles against each other on every tile: same tile
 //! keys, same layer names, same feature count per layer.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -26,7 +31,7 @@ use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags, params};
 
 #[derive(Parser)]
-#[command(name = "concat-join-spike")]
+#[command(name = "abt-tilejoin", version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -89,7 +94,8 @@ struct JoinArgs {
     /// Value of the `name` metadata row.
     #[arg(short = 'n', long, default_value = "test")]
     name: String,
-    /// Skip the per-tile duplicate-layer-name check (to time it).
+    /// Skip both duplicate-layer-name checks, the one on the inputs'
+    /// metadata and the one on every merged tile (to time the second).
     #[arg(long)]
     no_check: bool,
     /// How the inputs are opened. `ro` is what vundler-rs does and takes and
@@ -127,16 +133,27 @@ fn main() -> Result<()> {
     }
 }
 
+/// File descriptors a join needs beyond its input connections: the standard
+/// streams, the output database, and the temporary files SQLite sorts the
+/// output's index in.
+const FD_HEADROOM: u64 = 16;
+
+/// The soft open-file limit to ask for, given the hard one. macOS rejects a
+/// soft limit above OPEN_MAX (10240) even when the hard limit is
+/// "unlimited". Linux takes the hard limit itself, and the cap must not
+/// apply there: 62 inputs on a 192-thread host is 11,904 connections.
+fn wanted_fd_limit(hard: libc::rlim_t, macos: bool) -> libc::rlim_t {
+    if macos { hard.min(10240) } else { hard }
+}
+
 /// Every worker thread keeps one connection per input, so a join holds
 /// inputs x threads file descriptors: 62 inputs on 16 threads is 992, and
-/// the default soft limit on macOS is 256.
+/// the default soft limit is 256 on macOS and 1024 on Linux.
 fn raise_fd_limit() {
     unsafe {
         let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
-            // macOS rejects a soft limit above OPEN_MAX (10240) even when the
-            // hard limit is "unlimited".
-            let want = lim.rlim_max.min(10240);
+            let want = wanted_fd_limit(lim.rlim_max, cfg!(target_os = "macos"));
             if lim.rlim_cur < want {
                 lim.rlim_cur = want;
                 libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
@@ -145,14 +162,62 @@ fn raise_fd_limit() {
     }
 }
 
+/// How many files this process may have open, after `raise_fd_limit`.
+fn open_file_limit() -> Option<u64> {
+    unsafe {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        (libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0).then_some(lim.rlim_cur as u64)
+    }
+}
+
+/// What to stop with when `limit` open files cannot hold a connection to
+/// every input on every thread. Without it the join fails at whichever
+/// connection is one too many, with SQLite's "unable to open database
+/// file", which names neither the limit nor a way out.
+fn open_file_shortfall(inputs: usize, threads: usize, limit: u64) -> Option<String> {
+    let connections = inputs as u64 * threads as u64;
+    if connections + FD_HEADROOM <= limit {
+        return None;
+    }
+    let fits = limit.saturating_sub(FD_HEADROOM) / inputs.max(1) as u64;
+    let way_out = if fits >= 1 {
+        format!("raise the limit (ulimit -n) or pass --threads {fits}")
+    } else {
+        "raise the limit (ulimit -n)".to_string()
+    };
+    Some(format!(
+        "this join keeps {inputs} inputs open on each of {threads} threads, {connections} files at once, \
+         and this process may open {limit}: {way_out}"
+    ))
+}
+
 // ---------------------------------------------------------------- sqlite ---
+
+/// The `file:` URI SQLite opens `path` by, with `query` as its parameters.
+/// The inputs are opened by URI because that is the only way to say
+/// `immutable=1`. SQLite reads three characters of a URI's path as its own:
+/// `?` starts the parameters, `#` a fragment it drops, and `%` an escaped
+/// byte. A working directory named `run#2` held no file SQLite could find
+/// until these were escaped. An absolute path gets an empty authority
+/// (`file:///rbt/...`), so one that starts with `//` isn't read as a host.
+fn sqlite_uri(path: &Path, query: &str) -> String {
+    let mut uri = String::from(if path.is_absolute() { "file://" } else { "file:" });
+    for c in path.display().to_string().chars() {
+        match c {
+            '%' => uri.push_str("%25"),
+            '?' => uri.push_str("%3f"),
+            '#' => uri.push_str("%23"),
+            c => uri.push(c),
+        }
+    }
+    uri.push('?');
+    uri.push_str(query);
+    uri
+}
 
 fn open_readonly(path: &Path) -> Result<Connection> {
     let (locking, mmap_mb, cache_kb) = *READ_OPTS.get_or_init(|| (Locking::Immutable, 0, 0));
-    let uri = match locking {
-        Locking::Immutable => format!("file:{}?immutable=1", path.display()),
-        _ => format!("file:{}?mode=ro", path.display()),
-    };
+    let uri = sqlite_uri(path, if locking == Locking::Immutable { "immutable=1" } else { "mode=ro" });
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(uri, flags).with_context(|| format!("opening {}", path.display()))?;
     if mmap_mb > 0 {
@@ -165,6 +230,31 @@ fn open_readonly(path: &Path) -> Result<Connection> {
         conn.execute_batch("BEGIN")?;
     }
     Ok(conn)
+}
+
+/// SQLite's compile-time options as `PRAGMA compile_options` gives them,
+/// without the SQLITE_ prefix.
+fn sqlite_compile_options() -> Result<Vec<String>> {
+    let conn = Connection::open_in_memory()?;
+    let mut stmt = conn.prepare("PRAGMA compile_options")?;
+    let options = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(options)
+}
+
+/// What to tell the user when this binary's SQLite was built with
+/// SQLITE_ENABLE_MEMORY_MANAGEMENT, as rusqlite's bundled build is unless
+/// LIBSQLITE3_FLAGS says otherwise. The option makes every connection in
+/// the process share one page cache behind one mutex, and `join` holds a
+/// connection per input on every thread. This crate's .cargo/config.toml
+/// undefines it, but cargo reads that file from the directory it is run in
+/// and its parents, not from the manifest's: `cargo build --manifest-path`
+/// from the repository root builds without it and says nothing.
+fn shared_page_cache_warning(compile_options: &[String]) -> Option<&'static str> {
+    compile_options.iter().any(|o| o == "ENABLE_MEMORY_MANAGEMENT").then_some(
+        "warning: this abt-tilejoin was built with SQLite's shared page cache (SQLITE_ENABLE_MEMORY_MANAGEMENT), \
+         so its threads wait on one lock: 25.1 s against 6.8 s at 16 threads on the test set. \
+         Run cargo build in the crate's own directory, where .cargo/config.toml turns that off.",
+    )
 }
 
 fn has_table(conn: &Connection, name: &str) -> Result<bool> {
@@ -197,6 +287,96 @@ fn list_keys(path: &Path) -> Result<Vec<u64>> {
         .collect::<rusqlite::Result<Vec<u64>>>()?;
     keys.sort_unstable();
     Ok(keys)
+}
+
+/// What `join` takes from one input's metadata table.
+#[derive(Default)]
+struct InputMetadata {
+    /// The `bounds` row as west, south, east, north. None for an input with
+    /// no such row, or with one that isn't four numbers.
+    bounds: Option<[f64; 4]>,
+    /// `vector_layers` of the `json` row, which tippecanoe writes for every
+    /// tileset. Empty for an input with no such row.
+    vector_layers: Vec<serde_json::Value>,
+}
+
+impl InputMetadata {
+    /// The layer ids the input declares.
+    fn layer_ids(&self) -> BTreeSet<&str> {
+        self.vector_layers.iter().filter_map(|l| l.get("id").and_then(|id| id.as_str())).collect()
+    }
+}
+
+fn parse_bounds(value: &str) -> Option<[f64; 4]> {
+    let numbers = value.split(',').map(|v| v.trim().parse().ok()).collect::<Option<Vec<f64>>>()?;
+    let bounds: [f64; 4] = numbers.try_into().ok()?;
+    bounds.iter().all(|v| v.is_finite()).then_some(bounds)
+}
+
+/// Reads the two rows of an input's metadata that the output's is made
+/// from. `join` calls this for every input before it reads a tile: it used
+/// to read them after writing the last one, so a row it couldn't use failed
+/// a planet's join at its very end.
+///
+/// A `json` row that isn't JSON is an error, because without it the input's
+/// layers can't be checked against the others' or described. A `bounds` row
+/// that isn't four numbers only costs the output some of its extent, so it
+/// gets a warning. The inputs' other rows aren't read: the zoom range comes
+/// from the tiles (see `write_metadata`).
+fn read_input_metadata(path: &Path) -> Result<InputMetadata> {
+    let mut metadata = InputMetadata::default();
+    let conn = open_readonly(path)?;
+    if !has_table(&conn, "metadata")? {
+        return Ok(metadata);
+    }
+    // CAST, and Option: tippecanoe writes text in every row, but the column
+    // of a file from elsewhere can hold an integer or NULL, and reading
+    // either as a String is an error.
+    let mut stmt = conn.prepare("SELECT name, CAST(value AS TEXT) FROM metadata WHERE name IN ('bounds', 'json')")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+    for row in rows {
+        let (name, Some(value)) = row? else {
+            continue;
+        };
+        if name == "bounds" {
+            metadata.bounds = parse_bounds(&value);
+            if metadata.bounds.is_none() {
+                eprintln!(
+                    "warning: the bounds row of {} is not four numbers ({value:?}): \
+                     the output's bounds leave this input out",
+                    path.display()
+                );
+            }
+        } else {
+            let json: serde_json::Value = serde_json::from_str(&value).context("its json row is not JSON")?;
+            if let Some(layers) = json.get("vector_layers").and_then(|l| l.as_array()) {
+                metadata.vector_layers.extend(layers.iter().cloned());
+            }
+        }
+    }
+    Ok(metadata)
+}
+
+/// Stops the join before any tile is read when two inputs declare the same
+/// layer. The per-tile check in `join` finds the same clash only at the
+/// first tile both inputs have, which on a planet can be hours in, and never
+/// if they share no tile: then the output would list the layer twice in
+/// `vector_layers`. tile-join accepts such inputs and merges the features.
+fn check_declared_layers(inputs: &[PathBuf], metadata: &[InputMetadata]) -> Result<()> {
+    let mut declared_by: BTreeMap<&str, &Path> = BTreeMap::new();
+    for (path, metadata) in inputs.iter().zip(metadata) {
+        for id in metadata.layer_ids() {
+            if let Some(first) = declared_by.insert(id, path) {
+                bail!(
+                    "layer {id:?} is declared by both {} and {}: abt-tilejoin joins layers without merging their \
+                     features, so every input needs its own layer names. tile-join merges such inputs.",
+                    first.display(),
+                    path.display()
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 // One read-only connection per (worker thread, input), opened on first use
@@ -410,9 +590,24 @@ fn join(args: &JoinArgs) -> Result<()> {
     let t_start = Instant::now();
     READ_OPTS.set((args.locking, args.mmap_mb, args.reader_cache_kb)).ok();
     if args.inputs.len() > 128 {
-        bail!("the spike tracks which inputs hold a tile in a u128: at most 128 inputs");
+        bail!("which inputs hold a tile is tracked in a u128: at most 128 inputs");
+    }
+    let shared_page_cache = shared_page_cache_warning(&sqlite_compile_options()?);
+    if let Some(warning) = shared_page_cache {
+        eprintln!("{warning}");
+    }
+    let input_metadata = args
+        .inputs
+        .iter()
+        .map(|p| read_input_metadata(p).with_context(|| format!("reading the metadata of {}", p.display())))
+        .collect::<Result<Vec<_>>>()?;
+    if !args.no_check {
+        check_declared_layers(&args.inputs, &input_metadata)?;
     }
     let threads = args.threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    if let Some(shortfall) = open_file_limit().and_then(|limit| open_file_shortfall(args.inputs.len(), threads, limit)) {
+        bail!(shortfall);
+    }
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
 
     // 1. Union of tile keys, with a bitmask of the inputs that hold each one.
@@ -423,6 +618,10 @@ fn join(args: &JoinArgs) -> Result<()> {
         pairs.extend(keys.iter().map(|k| (*k, i as u8)));
     }
     let input_tiles: Vec<usize> = per_input.iter().map(Vec::len).collect();
+    // The keys sort by zoom first, so the ends of each list are the lowest
+    // and highest zoom the input has a tile at. None for one with no tiles.
+    let input_zooms: Vec<Option<(i64, i64)>> =
+        per_input.iter().map(|keys| Some((unpack(*keys.first()?).0, unpack(*keys.last()?).0))).collect();
     drop(per_input);
     pool.install(|| pairs.par_sort_unstable());
     let mut work: Vec<(u64, u128)> = Vec::new();
@@ -571,7 +770,7 @@ fn join(args: &JoinArgs) -> Result<()> {
 
     // 4. Metadata.
     let t = Instant::now();
-    write_metadata(args)?;
+    write_metadata(args, input_metadata, &input_zooms)?;
     let metadata_s = t.elapsed().as_secs_f64();
 
     // 5. Report (JSON on stdout).
@@ -585,6 +784,7 @@ fn join(args: &JoinArgs) -> Result<()> {
         "threads": threads, "passthrough": args.passthrough, "level": args.level,
         "codec": format!("{:?}", args.codec), "flate2_backend": flate2_backend(), "mode": format!("{:?}", args.mode),
         "locking": format!("{:?}", args.locking), "mmap_mb": args.mmap_mb, "chunk": args.chunk, "reader_cache_kb": args.reader_cache_kb,
+        "sqlite_shared_page_cache": shared_page_cache.is_some(),
         "inputs": args.inputs.len(), "input_tiles_total": input_tiles.iter().sum::<usize>(),
         "tiles_out": work.len(), "tiles_passthrough": g(&stats.tiles_passthrough), "tiles_merged": g(&stats.tiles_merged),
         "blobs_read": g(&stats.blobs_read), "bytes_in_gz": g(&stats.bytes_in), "bytes_raw_merged": g(&stats.bytes_raw),
@@ -613,56 +813,67 @@ fn flate2_backend() -> &'static str {
     }
 }
 
-/// Just enough metadata for the result to open as a vector tileset: zoom
-/// range, the union of the inputs' bounds, and the inputs' `vector_layers`
-/// in one array. Not what tile-join writes: the Rust assessment in the docs
-/// lists the differences.
-fn write_metadata(args: &JoinArgs) -> Result<()> {
-    let (mut minzoom, mut maxzoom) = (i64::MAX, i64::MIN);
-    let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+/// Sets a `vector_layers` entry's `minzoom` and `maxzoom` to the part of
+/// what it declares that lies within `lo..=hi`, the zooms its input has
+/// tiles at, and to `lo` and `hi` themselves where it declares none.
+fn narrow_zooms(layer: &mut serde_json::Value, lo: i64, hi: i64) {
+    let Some(layer) = layer.as_object_mut() else {
+        return;
+    };
+    let declared = |key: &str| layer.get(key).and_then(serde_json::Value::as_i64);
+    let (min, max) = (declared("minzoom").map_or(lo, |z| z.clamp(lo, hi)), declared("maxzoom").map_or(hi, |z| z.clamp(lo, hi)));
+    layer.insert("minzoom".to_string(), min.into());
+    layer.insert("maxzoom".to_string(), max.into());
+}
+
+/// Just enough metadata for the result to open as a vector tileset: the
+/// zoom range, the union of the inputs' bounds, and the inputs'
+/// `vector_layers` in one array. Not what tile-join writes: the tilejoin-rs
+/// reference page in the abt docs lists the differences.
+///
+/// It describes the tiles written, not the builds the inputs came from.
+/// `bundler -z` hands over copies cut at a zoom cap whose metadata still
+/// describes the full build, and a layer that starts above the cap arrives
+/// as a file with no tiles at all. So the zoom range is that of the tiles,
+/// each layer's own range is narrowed to its input's, and an input with no
+/// tiles adds no layer and no bounds. A row there is nothing to say in is
+/// left out: no zoom range without a tile, no bounds unless an input gives
+/// some.
+fn write_metadata(args: &JoinArgs, inputs: Vec<InputMetadata>, input_zooms: &[Option<(i64, i64)>]) -> Result<()> {
+    let mut zooms: Option<(i64, i64)> = None;
+    let mut bounds: Option<[f64; 4]> = None;
     let mut vector_layers: Vec<serde_json::Value> = Vec::new();
-    for path in &args.inputs {
-        let conn = open_readonly(path)?;
-        if !has_table(&conn, "metadata")? {
+    for (input, input_zooms) in inputs.into_iter().zip(input_zooms) {
+        let Some((lo, hi)) = *input_zooms else {
             continue;
+        };
+        zooms = Some(zooms.map_or((lo, hi), |(min, max)| (min.min(lo), max.max(hi))));
+        if let Some(b) = input.bounds {
+            bounds = Some(bounds.map_or(b, |u| [u[0].min(b[0]), u[1].min(b[1]), u[2].max(b[2]), u[3].max(b[3])]));
         }
-        let mut stmt = conn.prepare("SELECT name, value FROM metadata")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        for row in rows {
-            let (name, value) = row?;
-            match name.as_str() {
-                "minzoom" => minzoom = minzoom.min(value.parse()?),
-                "maxzoom" => maxzoom = maxzoom.max(value.parse()?),
-                "bounds" => {
-                    let b: Vec<f64> = value.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>()?;
-                    if b.len() == 4 {
-                        bounds = [bounds[0].min(b[0]), bounds[1].min(b[1]), bounds[2].max(b[2]), bounds[3].max(b[3])];
-                    }
-                }
-                "json" => {
-                    let v: serde_json::Value = serde_json::from_str(&value)?;
-                    if let Some(layers) = v.get("vector_layers").and_then(|l| l.as_array()) {
-                        vector_layers.extend(layers.iter().cloned());
-                    }
-                }
-                _ => {}
-            }
+        for mut layer in input.vector_layers {
+            narrow_zooms(&mut layer, lo, hi);
+            vector_layers.push(layer);
         }
     }
     vector_layers.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    let conn = Connection::open(&args.output)?;
-    conn.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; CREATE UNIQUE INDEX name ON metadata (name);")?;
-    let rows = [
+    let mut rows = vec![
         ("name", args.name.clone()),
         ("format", "pbf".to_string()),
         ("type", "overlay".to_string()),
         ("version", "2".to_string()),
-        ("minzoom", minzoom.to_string()),
-        ("maxzoom", maxzoom.to_string()),
-        ("bounds", format!("{:.6},{:.6},{:.6},{:.6}", bounds[0], bounds[1], bounds[2], bounds[3])),
-        ("generator", "concat-join-spike".to_string()),
-        ("json", serde_json::json!({ "vector_layers": vector_layers }).to_string()),
     ];
+    if let Some((min, max)) = zooms {
+        rows.push(("minzoom", min.to_string()));
+        rows.push(("maxzoom", max.to_string()));
+    }
+    if let Some(b) = bounds {
+        rows.push(("bounds", format!("{:.6},{:.6},{:.6},{:.6}", b[0], b[1], b[2], b[3])));
+    }
+    rows.push(("generator", concat!("abt-tilejoin ", env!("CARGO_PKG_VERSION")).to_string()));
+    rows.push(("json", serde_json::json!({ "vector_layers": vector_layers }).to_string()));
+    let conn = Connection::open(&args.output)?;
+    conn.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; CREATE UNIQUE INDEX name ON metadata (name);")?;
     for (name, value) in rows {
         conn.execute("INSERT INTO metadata (name, value) VALUES (?1, ?2)", params![name, value])?;
     }
@@ -762,4 +973,174 @@ fn compare(a: &Path, b: &Path, threads: Option<usize>) -> Result<()> {
         std::process::exit(2);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn varint_reads_one_byte_and_many() {
+        let mut pos = 0;
+        assert_eq!(varint(&[0x05], &mut pos).unwrap(), 5);
+        assert_eq!(pos, 1);
+        // 4096 = 0x1000: low seven bits 0 with the continuation bit, then 0x20.
+        let mut pos = 0;
+        assert_eq!(varint(&[0x80, 0x20, 0xff], &mut pos).unwrap(), 4096);
+        assert_eq!(pos, 2);
+        let mut pos = 0;
+        assert_eq!(varint(&[0xff; 9].iter().copied().chain([0x01]).collect::<Vec<u8>>(), &mut pos).unwrap(), u64::MAX);
+    }
+
+    #[test]
+    fn varint_refuses_a_truncated_or_overlong_value() {
+        assert!(varint(&[0x80], &mut 0).is_err());
+        assert!(varint(&[], &mut 0).is_err());
+        assert!(varint(&[0x80; 11], &mut 0).is_err());
+    }
+
+    #[test]
+    fn the_shared_page_cache_warning_is_for_a_build_with_memory_management_only() {
+        let options = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        // What rusqlite's bundled SQLite reports when built with its own flags.
+        let stock = options(&["ENABLE_MEMORY_MANAGEMENT", "THREADSAFE=1"]);
+        // What it reports under this crate's .cargo/config.toml.
+        let tuned = options(&["DEFAULT_MEMSTATUS=0", "THREADSAFE=1"]);
+
+        let warning = shared_page_cache_warning(&stock).expect("a stock build must be warned about");
+        assert!(warning.contains(".cargo/config.toml"), "{warning}");
+        assert_eq!(shared_page_cache_warning(&tuned), None);
+    }
+
+    #[test]
+    fn the_open_file_limit_asked_for_is_the_hard_limit_except_on_macos() {
+        // A planet join on a 192-thread Linux host holds 62 x 192 = 11,904
+        // connections: the macOS cap must not apply there.
+        assert_eq!(wanted_fd_limit(1 << 20, false), 1 << 20);
+        assert_eq!(wanted_fd_limit(4096, false), 4096);
+        // macOS reports an "unlimited" hard limit and still refuses more
+        // than OPEN_MAX.
+        assert_eq!(wanted_fd_limit(libc::rlim_t::MAX, true), 10240);
+        assert_eq!(wanted_fd_limit(4096, true), 4096);
+    }
+
+    #[test]
+    fn a_join_whose_connections_fit_the_open_file_limit_goes_ahead() {
+        // 62 inputs on 48 threads is 2,976 connections.
+        assert_eq!(open_file_shortfall(62, 48, 1 << 20), None);
+        assert_eq!(open_file_shortfall(62, 48, 2976 + FD_HEADROOM), None);
+    }
+
+    #[test]
+    fn a_join_that_needs_more_open_files_is_told_the_limit_and_the_threads_that_fit() {
+        let message = open_file_shortfall(62, 48, 1024).expect("2,976 connections do not fit in 1,024");
+
+        assert!(message.contains("62 inputs"), "{message}");
+        assert!(message.contains("2976 files"), "{message}");
+        assert!(message.contains("may open 1024"), "{message}");
+        // (1024 - 16) / 62 = 16 threads fit.
+        assert!(message.contains("ulimit -n") && message.contains("--threads 16"), "{message}");
+    }
+
+    #[test]
+    fn a_limit_too_low_for_one_thread_offers_only_a_higher_limit() {
+        let message = open_file_shortfall(62, 4, 64).expect("248 connections do not fit in 64");
+
+        assert!(message.contains("ulimit -n"), "{message}");
+        assert!(!message.contains("--threads"), "{message}");
+    }
+
+    #[test]
+    fn a_sqlite_uri_escapes_what_a_uri_would_read_as_its_own() {
+        assert_eq!(
+            sqlite_uri(Path::new("/rbt/run#2/50%25?/a.mbtiles"), "immutable=1"),
+            "file:///rbt/run%232/50%2525%3f/a.mbtiles?immutable=1"
+        );
+        // Spaces and non-ASCII letters mean nothing to SQLite's URI parser.
+        assert_eq!(sqlite_uri(Path::new("/rbt/a b/\u{e9}.mbtiles"), "mode=ro"), "file:///rbt/a b/\u{e9}.mbtiles?mode=ro");
+    }
+
+    #[test]
+    fn a_sqlite_uri_keeps_a_relative_path_relative_and_a_double_slash_a_path() {
+        assert_eq!(sqlite_uri(Path::new("bundled/a.mbtiles"), "mode=ro"), "file:bundled/a.mbtiles?mode=ro");
+        // file://host/path: without the empty authority SQLite would read
+        // "rbt" here as a host name and refuse it.
+        assert_eq!(sqlite_uri(Path::new("//rbt/a.mbtiles"), "mode=ro"), "file:////rbt/a.mbtiles?mode=ro");
+    }
+
+    #[test]
+    fn bounds_are_four_finite_numbers_or_nothing() {
+        assert_eq!(parse_bounds("5.5, 49.25,6.75,50.5"), Some([5.5, 49.25, 6.75, 50.5]));
+        assert_eq!(parse_bounds("-180,-85,180"), None);
+        assert_eq!(parse_bounds("-180,-85,180,85,0"), None);
+        assert_eq!(parse_bounds("-180,-85,180,north"), None);
+        assert_eq!(parse_bounds("-180,-85,180,inf"), None);
+        assert_eq!(parse_bounds(""), None);
+    }
+
+    #[test]
+    fn a_layers_zooms_are_narrowed_to_the_range_given_and_filled_in_where_absent() {
+        let narrowed = |layer: &str, lo, hi| {
+            let mut layer: serde_json::Value = serde_json::from_str(layer).unwrap();
+            narrow_zooms(&mut layer, lo, hi);
+            (layer["minzoom"].as_i64(), layer["maxzoom"].as_i64())
+        };
+        assert_eq!(narrowed(r#"{"id":"a","minzoom":0,"maxzoom":14}"#, 0, 10), (Some(0), Some(10)));
+        assert_eq!(narrowed(r#"{"id":"a","minzoom":6,"maxzoom":8}"#, 0, 10), (Some(6), Some(8)));
+        assert_eq!(narrowed(r#"{"id":"a","minzoom":0,"maxzoom":14}"#, 4, 14), (Some(4), Some(14)));
+        assert_eq!(narrowed(r#"{"id":"a"}"#, 3, 9), (Some(3), Some(9)));
+        // Not an object: left as it is.
+        let mut odd = serde_json::json!("a");
+        narrow_zooms(&mut odd, 0, 1);
+        assert_eq!(odd, serde_json::json!("a"));
+    }
+
+    #[test]
+    fn pack_orders_keys_by_zoom_then_column_then_row_and_unpacks() {
+        let mut keys = vec![pack(14, 0, 0), pack(3, 7, 1), pack(3, 2, 9), pack(3, 2, 4)];
+        keys.sort_unstable();
+        assert_eq!(keys.iter().map(|k| unpack(*k)).collect::<Vec<_>>(), vec![(3, 2, 4), (3, 2, 9), (3, 7, 1), (14, 0, 0)]);
+        // The largest column and row of zoom 14, the deepest the pipeline tiles.
+        assert_eq!(unpack(pack(14, 16383, 16383)), (14, 16383, 16383));
+    }
+
+    /// Tile.layers = 3 holding Layer.name = 1 and `features` empty
+    /// Layer.features = 2, followed by whatever `tail` adds to the layer.
+    fn layer_bytes(name: &str, features: usize, tail: &[u8]) -> Vec<u8> {
+        let mut body = vec![0x0a, name.len() as u8];
+        body.extend_from_slice(name.as_bytes());
+        for _ in 0..features {
+            body.extend_from_slice(&[0x12, 0x00]);
+        }
+        body.extend_from_slice(tail);
+        let mut out = vec![0x1a, body.len() as u8];
+        out.extend_from_slice(&body);
+        out
+    }
+
+    #[test]
+    fn layers_reads_each_layers_name_and_feature_count_without_decoding_features() {
+        // Extent 4096 and version 2, as tippecanoe writes them.
+        let mut tile = layer_bytes("road", 3, &[0x28, 0x80, 0x20, 0x78, 0x02]);
+        tile.extend(layer_bytes("water", 0, &[]));
+
+        let found = layers(&tile).unwrap();
+
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].name, found[0].features, found[0].extent, found[0].version), (&b"road"[..], 3, 4096, 2));
+        // A layer that sets neither gets the format's defaults.
+        assert_eq!((found[1].name, found[1].features, found[1].extent, found[1].version), (&b"water"[..], 0, 4096, 1));
+    }
+
+    #[test]
+    fn layers_skips_fixed_width_fields_and_refuses_a_field_that_overruns() {
+        // A fixed32 (wire type 5) and a fixed64 (wire type 1) inside the layer.
+        let tile = layer_bytes("a", 1, &[0x3d, 1, 2, 3, 4, 0x41, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(layers(&tile).unwrap()[0].features, 1);
+
+        // The layer says 9 bytes follow and only 3 do.
+        assert!(layers(&[0x1a, 0x09, 0x0a, 0x01, b'a']).is_err());
+        // Inside the layer, the name says 5 bytes follow and only 1 does.
+        assert!(layers(&[0x1a, 0x03, 0x0a, 0x05, b'a']).is_err());
+    }
 }

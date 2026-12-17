@@ -2,12 +2,14 @@
 bundler_model.py
 
 Defines the Bundler data model: which TileLayer mbtiles to join and how, plus
-the command-string builder for `tile-join`. Actually running the join and
-writing output happens in export/bundler.py.
+the command builders for the two programs that can do the join, `tile-join`
+and `abt-tilejoin`. Actually running the join and writing output happens in
+export/bundler.py.
 """
 
 import datetime
 import sqlite3
+from enum import Enum
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -15,6 +17,40 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
 from .tile_layer_model import TileLayer
+
+
+# Page cache of each connection abt-tilejoin opens on an input, in KiB. It
+# opens one for every input on every worker thread: about 62 x 48 on a planet
+# host, in each of the three bundlers init.sh runs at once. At SQLite's
+# default each can grow to about 8 MiB. On the 43-input test set at 16
+# threads, 512 KiB took peak memory from 2,106 MiB to 912 MiB for 4% more
+# time (7.11 s against 6.84 s; tilejoin-rs/bench/results/bench.tsv).
+TILEJOIN_RS_READER_CACHE_KB = 512
+
+
+class JoinTool(str, Enum):
+    """The program the bundler joins the per-layer files with.
+
+    TILE_JOIN is tippecanoe's `tile-join`, which decodes and re-encodes every
+    feature. TILEJOIN_RS is `abt-tilejoin` (../../tilejoin-rs/), which
+    concatenates the layers of each tile without decoding them. That is only
+    correct while every input brings its own layer names, and abt-tilejoin
+    stops if two inputs share one, where tile-join would merge their
+    features.
+    """
+    TILE_JOIN = "tile-join"
+    TILEJOIN_RS = "tilejoin-rs"
+
+    @property
+    def binary(self) -> str:
+        """The executable, as it is looked up on PATH."""
+        return {JoinTool.TILE_JOIN: "tile-join", JoinTool.TILEJOIN_RS: "abt-tilejoin"}[self]
+
+    @property
+    def task(self) -> str:
+        """The task name the join is recorded under in summary.json, so that
+        a duration there says which tool it belongs to."""
+        return self.value.replace("-", "_")
 
 
 class Bundler(BaseModel):
@@ -38,6 +74,7 @@ class Bundler(BaseModel):
         max_zoom: Optional zoom cap for the bundled output (e.g. for an RBT
             Small package). When set, bundler.py pre-trims every input to
             this zoom level before tile-join runs. None means no cap.
+        join_tool: The program that does the join. See JoinTool.
     """
     bundled_dir: Path
     package_name: str = "joined.mbtiles"
@@ -45,6 +82,7 @@ class Bundler(BaseModel):
     additional_mbtiles: List[Path] = []
     metadata: Optional[Dict[str, Any]] = None
     max_zoom: Optional[int] = None
+    join_tool: JoinTool = JoinTool.TILE_JOIN
 
     @staticmethod
     def _has_tiles(path: Path) -> bool:
@@ -158,15 +196,40 @@ class Bundler(BaseModel):
         original `tile_list` inputs, and write to bundled_mbtiles_partial
         instead of the final path, without duplicating the name logic.
         """
-        default_name = f"Army Basemap Tiles (Build: {datetime.datetime.now().strftime('%Y-%m-%d')})"
-        name = self.metadata.get("name", default_name) if self.metadata else default_name
         return [
             "tile-join",
             "-pk",  # Don't skip tiles larger than 500K.
-            "-n", name,
+            "-n", self._tileset_name(),
             "--output", str(output if output is not None else self.bundled_mbtiles_path),
             *[str(p) for p in files],
         ]
+
+    def build_tilejoin_rs_cmd(self, files: List[Path], output: Optional[Path] = None) -> List[str]:
+        """Constructs the 'abt-tilejoin join' command that joins the same
+        files into the same output as build_tile_join_cmd.
+
+        No -pk: abt-tilejoin drops no tile for its size. --output is spelled
+        out, as in the tile-join command, so one lookup finds the output
+        path in either.
+        """
+        return [
+            "abt-tilejoin", "join",
+            "-n", self._tileset_name(),
+            "--reader-cache-kb", str(TILEJOIN_RS_READER_CACHE_KB),
+            "--output", str(output if output is not None else self.bundled_mbtiles_path),
+            *[str(p) for p in files],
+        ]
+
+    def build_join_cmd(self, files: List[Path], output: Optional[Path] = None) -> List[str]:
+        """The join command for `join_tool`: what bundler.py runs."""
+        if self.join_tool is JoinTool.TILEJOIN_RS:
+            return self.build_tilejoin_rs_cmd(files, output)
+        return self.build_tile_join_cmd(files, output)
+
+    def _tileset_name(self) -> str:
+        """The `name` row either tool is given: the schema's, or a dated default."""
+        default_name = f"Army Basemap Tiles (Build: {datetime.datetime.now().strftime('%Y-%m-%d')})"
+        return self.metadata.get("name", default_name) if self.metadata else default_name
 
     @property
     def tile_join_cmd(self) -> List[str]:

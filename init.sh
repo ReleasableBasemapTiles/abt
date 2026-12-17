@@ -32,6 +32,11 @@ set -euo pipefail
 # thing a run writes to S3, and like the release only under --publish.
 # --no-upload stops after [6/7]: no publish step at all, not even the dry
 # run, so nothing reads the bucket.
+# --join-tool picks the program every [5/7] bundler joins the layers with:
+# tile-join (the default, tippecanoe's) or tilejoin-rs, which runs
+# abt-tilejoin (abtv2-tools/tilejoin-rs/). abt-tilejoin is experimental: it
+# was measured on a laptop test set and has not joined a planet. It stops if
+# two inputs bring a layer of the same name, where tile-join merges them.
 # -h/--help prints the flags and the environment variables (see config).
 usage() {
     cat <<'USAGE'
@@ -68,6 +73,10 @@ Options:
                                 saves the aux downloads to the S3 cache, as
                                 <ABT_AUX_CACHE>/<ABT_DATA_VERSION>/
   --no-upload                   Skip the publish step, dry run included
+  --join-tool tile-join|tilejoin-rs
+                                What the bundler joins the layers with:
+                                tile-join (the default), or tilejoin-rs to
+                                run abt-tilejoin, which is experimental
   -h, --help                    Show this help
 
 Environment variables (default in brackets):
@@ -117,6 +126,7 @@ CONTOURS_DIR=""
 START_STAGE="download"
 UPLOAD=true
 PUBLISH=false
+JOIN_TOOL="tile-join"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --overture)
@@ -168,6 +178,11 @@ while [[ $# -gt 0 ]]; do
             PUBLISH=true
             shift
             ;;
+        --join-tool)
+            need_value "$1" "${2-}"
+            JOIN_TOOL="$2"
+            shift 2
+            ;;
         -h|--help)
             usage
             exit 0
@@ -193,6 +208,13 @@ case "$START_STAGE" in
     download|export) ;;
     *)
         echo "ERROR: --from must be 'download' (default) or 'export', got '$START_STAGE'" >&2
+        exit 1
+        ;;
+esac
+case "$JOIN_TOOL" in
+    tile-join|tilejoin-rs) ;;
+    *)
+        echo "ERROR: --join-tool must be 'tile-join' (default) or 'tilejoin-rs', got '$JOIN_TOOL'" >&2
         exit 1
         ;;
 esac
@@ -371,6 +393,14 @@ echo "[config] tool I/O settings $io_settings_from:$io_settings"
 # find out after the bundler, a day or more in.
 if [[ "${#PMTILES_PROJECTIONS[@]}" -gt 0 ]]; then
     command -v pmtiles >/dev/null 2>&1 || { echo "pmtiles is required to convert the ${PMTILES_PROJECTIONS[*]} bundle(s) at [6/7] but was not found on PATH (setup_ubuntu.sh installs it)" >&2; exit 1; }
+fi
+
+# Same fail-fast rationale again, for [5/7] under --join-tool tilejoin-rs:
+# the bundler would only fail to start abt-tilejoin once every export had
+# finished. Nothing checks for tile-join here, as nothing did before the
+# flag: it is installed with tippecanoe, which [4/7] needs first.
+if [[ "$JOIN_TOOL" == tilejoin-rs ]]; then
+    command -v abt-tilejoin >/dev/null 2>&1 || { echo "abt-tilejoin is required for --join-tool tilejoin-rs but was not found on PATH (setup_ubuntu.sh builds it from abtv2-tools/tilejoin-rs unless INSTALL_TILEJOIN=false)" >&2; exit 1; }
 fi
 
 # Same fail-fast rationale again, for the Overture pipeline's own
@@ -728,7 +758,14 @@ fi
 # above. Bundler.tile_list *drops* any -q path that doesn't exist, printing
 # only a NOTE rather than erroring, so a wrong path here would produce a
 # bundle missing a layer instead of failing loudly.
-echo "[5/7] bundler (${PROJECTIONS[*]}, in parallel)"
+echo "[5/7] bundler (${PROJECTIONS[*]}, in parallel, joining with $JOIN_TOOL)"
+# tile-join is the bundler's own default, so a run that joins with it passes
+# no --join-tool: the bundler command is then what it was before the flag
+# existed, and still works with an $ABT_TOOLS that predates it.
+join_tool_args=()
+if [[ "$JOIN_TOOL" != tile-join ]]; then
+    join_tool_args=(--join-tool "$JOIN_TOOL")
+fi
 pids=()
 for srs in "${PROJECTIONS[@]}"; do
     q=()
@@ -738,7 +775,7 @@ for srs in "${PROJECTIONS[@]}"; do
     if [[ -n "$CONTOURS_DIR" ]]; then
         q+=(-q "$(contours_for "$srs")")
     fi
-    "$PYTHON" "$ABT_TOOLS" bundler -w "$(workspace_for "$srs")" -s "$SCHEMA" -p "$PROVIDER" "${q[@]}" &
+    "$PYTHON" "$ABT_TOOLS" bundler -w "$(workspace_for "$srs")" -s "$SCHEMA" -p "$PROVIDER" "${join_tool_args[@]}" "${q[@]}" &
     pids+=("$srs:$!")
 done
 wait_jobs "${pids[@]}"

@@ -72,11 +72,12 @@ The published names don't depend on what the bundler names its output on disk (`
 | `--projections "<space-separated EPSG codes>"` | Overrides which EPSG codes `[4/7]`–`[6/7]` run for. Default: `3857 3395 4087`. |
 | `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle. |
 | `--from {download\|export}` | Where to start the pipeline. Default: `download`. |
+| `--join-tool {tile-join\|tilejoin-rs}` | What each `[5/7]` bundler joins the layers with. Default: `tile-join`. `tilejoin-rs` runs [`abt-tilejoin`](../reference/tilejoin-rs.md), which is experimental. |
 | `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and `ABT_STYLES_VERSION`. Also makes `[1/7]` save the aux downloads to the aux cache (`download --update-aux-cache`). |
 | `--no-upload` | Stops after `[6/7]`: no publish step, not even the dry run. Prints where each bundle and archive is instead. Can't be combined with `--publish`. |
 | `-h`, `--help` | Prints the flags and environment variables. |
 
-Every `--projections` entry must be a numeric EPSG code, and at least one must be given; `init.sh` validates both up front and exits before doing any work otherwise. `--projections`, `--contours` and `--from` exit with an error when their value is missing.
+Every `--projections` entry must be a numeric EPSG code, and at least one must be given; `init.sh` validates both up front and exits before doing any work otherwise. `--projections`, `--contours`, `--from` and `--join-tool` exit with an error when their value is missing.
 
 ### `--overture` and `--overture-clean`
 
@@ -129,15 +130,16 @@ With `--publish`, `[1/7]` also uploads the aux downloads to `aux-cache/<ABT_DATA
 
 Before any multi-hour work starts, `init.sh` runs these checks in this order, and exits at the first that fails:
 
-1. **The flags.** Every `--projections` entry is a numeric EPSG code, `--from` is `download` or `export`, and `--publish` isn't combined with `--no-upload` or with a projection list other than `3857 3395 4087`.
+1. **The flags.** Every `--projections` entry is a numeric EPSG code, `--from` is `download` or `export`, `--join-tool` is `tile-join` or `tilejoin-rs`, and `--publish` isn't combined with `--no-upload` or with a projection list other than `3857 3395 4087`.
 2. **The configuration.** `ABT_JOBS` is a positive whole number, `ABT_DATA_VERSION` looks like `YYYY-MM-DD.N`, `$PYTHON` is on `PATH`, `$ABT_TOOLS` exists, and `$SCHEMA` has an `export/` directory.
 3. **`pmtiles`**, if 3857 or 4087 is listed: it's on `PATH`.
-4. **The Overture tools**, if `--overture` was passed: `duckdb`, `aws`, and `ogr2ogr` are on `PATH`. `ogr2ogr` is what `shard.sh` reprojects non-3857 targets with (see [Overture Buildings](../pipeline/overture.md#other-projections)).
-5. **The contours**, if `--contours` was passed: `sqlite3` is on `PATH`, plus the per-file CRS-tag checks described [above](#-contours).
-6. **The FlatGeobuf files**, if `--from export` was passed: `ogrinfo` is on `PATH`, plus the `.fgb` existence and readability checks described [above](#-from-downloadexport).
-7. **PROJ agreement**, whenever the projection list has a code other than `3857`, as the default list does: `check_proj_agreement.py` confirms that the reachable engines that reproject (the GDAL behind `ogr2ogr`, and PostGIS) agree with pyproj on that code's coordinates; DuckDB's result is only reported. This runs regardless of `--from`/`--overture` (see [Overture Buildings](../pipeline/overture.md#proj-version-agreement)).
-8. **The bucket**, if `--publish` was passed: `publish --preflight` passes. It reads the bucket with the credentials in use and fails if they're missing or lack access, if `ABT_STYLES_VERSION` isn't set, if this data version is already published, or if `latest/` holds files and no manifest. Credentials that expire during the build still fail at `[7/7]`; the build is finished by then, so run `abt-tools.py publish --execute` by hand with fresh ones.
-9. **The run lock.** `flock` is on `PATH`, and no other `init.sh` is running on this run directory. See [One run at a time](#one-run-at-a-time).
+4. **`abt-tilejoin`**, if `--join-tool tilejoin-rs` was passed: it's on `PATH`.
+5. **The Overture tools**, if `--overture` was passed: `duckdb`, `aws`, and `ogr2ogr` are on `PATH`. `ogr2ogr` is what `shard.sh` reprojects non-3857 targets with (see [Overture Buildings](../pipeline/overture.md#other-projections)).
+6. **The contours**, if `--contours` was passed: `sqlite3` is on `PATH`, plus the per-file CRS-tag checks described [above](#-contours).
+7. **The FlatGeobuf files**, if `--from export` was passed: `ogrinfo` is on `PATH`, plus the `.fgb` existence and readability checks described [above](#-from-downloadexport).
+8. **PROJ agreement**, whenever the projection list has a code other than `3857`, as the default list does: `check_proj_agreement.py` confirms that the reachable engines that reproject (the GDAL behind `ogr2ogr`, and PostGIS) agree with pyproj on that code's coordinates; DuckDB's result is only reported. This runs regardless of `--from`/`--overture` (see [Overture Buildings](../pipeline/overture.md#proj-version-agreement)).
+9. **The bucket**, if `--publish` was passed: `publish --preflight` passes. It reads the bucket with the credentials in use and fails if they're missing or lack access, if `ABT_STYLES_VERSION` isn't set, if this data version is already published, or if `latest/` holds files and no manifest. Credentials that expire during the build still fail at `[7/7]`; the build is finished by then, so run `abt-tools.py publish --execute` by hand with fresh ones.
+10. **The run lock.** `flock` is on `PATH`, and no other `init.sh` is running on this run directory. See [One run at a time](#one-run-at-a-time).
 
 ## One run at a time
 
@@ -155,7 +157,7 @@ The lock has four limits:
 
 - **It covers `init.sh` only.** Nothing stops an `abt-tools.py` command you run by hand against the same working directory or database.
 - **It doesn't cover the database.** Two runs with different run directories and the same `PG_DB` aren't stopped, and would import over each other. To run two builds on one host at once, give each its own `ABT_WORKSPACE_DIR`, which gives it its own run and Overture directories, and its own `PG_DB`.
-- **The tools a stage starts don't hold it.** If a stage is killed and leaves imposm, `ogr2ogr`, tippecanoe, `tile-join`, `aria2c` or `pmtiles` running, the lock is released while that tool is still writing. Check with `pgrep -af 'imposm|ogr2ogr|tippecanoe|tile-join|aria2c|pmtiles'` before you start again.
+- **The tools a stage starts don't hold it.** If a stage is killed and leaves imposm, `ogr2ogr`, tippecanoe, `tile-join`, `abt-tilejoin`, `aria2c` or `pmtiles` running, the lock is released while that tool is still writing. Check with `pgrep -af 'imposm|ogr2ogr|tippecanoe|tile-join|abt-tilejoin|aria2c|pmtiles'` before you start again.
 - **It doesn't cover the bucket.** Two hosts running `init.sh --publish` against one destination race at `[7/7]`.
 
 It needs `flock` from util-linux, which Ubuntu always has.

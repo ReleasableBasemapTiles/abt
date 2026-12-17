@@ -1,39 +1,43 @@
-# concat-join-spike: the `tile-join` replacement prototype
+# tilejoin-rs benchmark and comparison harness
 
-A throwaway Rust program that merges single-layer vector `.mbtiles` the way the bundler's
-`tile-join` step does, and the scripts that built its test set and measured it against
-`tile-join`. It exists to back the numbers in the
+The scripts that built a test set for `abt-tilejoin` and measured it against `tile-join`, and
+the tables they wrote. `abt-tilejoin` merges single-layer vector `.mbtiles` the way the
+bundler's `tile-join` step does; its crate is one directory up. These scripts back the numbers
+in the
 [Rust Assessment](https://ReleasableBasemapTiles.github.io/abt/project/rust-assessment/#the-prototype),
-which has the method, the results and their limits.
+which has the method, the results and their limits. The
+[tilejoin-rs reference page](https://ReleasableBasemapTiles.github.io/abt/reference/tilejoin-rs/)
+describes the tool as it is now, and how the bundler runs it.
 
-It is not part of the pipeline:
+This is a measurement harness, not a test suite. CI doesn't run it, so a script can stop working
+without anyone noticing. The crate's own tests are in `../tests/cli.rs` and at the end of
+`../src/main.rs`, and `cargo test` runs them.
 
-- Nothing in `abtv2-tools/` calls it, and `init.sh` doesn't build it.
-- CI doesn't build or test it, so it can stop compiling without anyone noticing.
-- It leaves out work a real tool must do. The assessment lists that work under
-  ["`abt-bundle` in place of `tile-join`"](https://ReleasableBasemapTiles.github.io/abt/project/rust-assessment/#1-abt-bundle-in-place-of-tile-join).
+`abt-tilejoin` leaves out work `tile-join` does. The assessment lists that work under
+["`abt-bundle` in place of `tile-join`"](https://ReleasableBasemapTiles.github.io/abt/project/rust-assessment/#1-abt-bundle-in-place-of-tile-join).
 
 ## How it merges
 
 A vector tile is a protobuf message whose only top-level field is a repeated `Layer`.
 Concatenating two serialized messages merges their repeated fields. So when every input brings
 its own layer names, a merged tile is the inputs' tiles gunzipped, joined end to end, and
-gzipped once. No feature is decoded. `join` checks every merged tile for a layer name that two
-inputs share and stops if it finds one, because `tile-join` would merge those features and
-concatenation would not.
+gzipped once. No feature is decoded. `join` stops if two inputs share a layer name, because
+`tile-join` would merge those features and concatenation would not. It checks the layers the
+inputs declare in their metadata before it reads a tile, and then every merged tile, for an
+input that declares nothing. The first check was added after the numbers were recorded.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
-| `src/main.rs` | The program: `join`, and `compare`, which checks two `.mbtiles` tile by tile |
-| `Cargo.toml`, `Cargo.lock` | One feature per gzip backend: `miniz` (default), `zlib-rs`, `zlib-sys` |
-| `.cargo/config.toml` | The SQLite build flags that made the join 3.7 times faster at 16 threads |
+| `../src/main.rs` | The program: `join`, and `compare`, which checks two `.mbtiles` tile by tile |
+| `../Cargo.toml`, `../Cargo.lock` | One feature per gzip backend: `zlib-rs` (the default since the numbers were recorded; it was `miniz`), `miniz`, `zlib-sys` |
+| `../.cargo/config.toml` | The SQLite build flags that made the join 3.7 times faster at 16 threads |
 | `scripts/` | The test set, the checks and the benchmark, in the order of their numbers |
 | `results/` | The tables the scripts wrote on the day, which the assessment quotes |
 
-Everything a script writes goes under `bin/`, `target*/` or `data/`, and `.gitignore` leaves all
-of them out.
+Everything a script writes goes under `bin/` or `data/` here, or under `target*/` in the crate
+directory, and the crate's `.gitignore` leaves all of them out.
 
 ## What it needs
 
@@ -51,7 +55,8 @@ look for `ogrinfo` beside it) and `TIPPECANOE`.
 
 ## Reproduce the numbers
 
-Run these from this directory. Each step reads what the one before it wrote.
+Run these from this directory (`abtv2-tools/tilejoin-rs/bench/`). Each step reads what the one
+before it wrote.
 
 ```bash
 scripts/build_spike.sh                    # four binaries into bin/
@@ -107,18 +112,30 @@ assessment's tables come from these files.
 | `explore.tsv` | `explore1.sh` to `explore6.sh`, with the failed first attempts left in |
 | `vundler_ab.tsv` | `11_vundler_ab.sh` |
 
-## What changed when it moved into the repo
+## What changed since the numbers were recorded
 
-The scripts ran from a scratch directory. Moving them here changed these things and no logic:
+The scripts first ran from a scratch directory, then from `prototypes/concat-join/` in the abt
+repository, and now from here. The moves changed these things and no logic:
 
 - Tool paths that named one machine are now `PATH` lookups that a variable can override, and
   the core count comes from `getconf` in place of macOS's `sysctl`.
-- The crate sits at this directory's top level. It was one directory down.
-- `build_spike.sh` also builds the stock-SQLite binary, and `11_vundler_ab.sh` builds its two
-  `abt-vundler` binaries and takes the set's name. Both sets of binaries were built by hand before.
+- The program was called `concat-join-spike`. It is now `abt-tilejoin`, and the binaries in
+  `bin/` keep their `spike-` names so that the labels in `results/` still match.
+- The crate is one directory up from the scripts, and `build_spike.sh` runs cargo there.
+- `build_spike.sh` names the gzip backend of every binary it builds, and also builds the
+  stock-SQLite binary. `11_vundler_ab.sh` builds its two `abt-vundler` binaries and takes the
+  set's name. Both sets of binaries were built by hand before.
 - `00_download_and_convert.sh` creates `data/` if it's missing.
 - Every script stops if it can't change to this directory.
 
-After the move, both build scripts and every numbered script were run again from here on the
-one-cell pilot set, and all of them passed. Three things were not run again: the download in
+The program has changed too, as the notes above say where they apply: `zlib-rs` is the default
+gzip backend, and `join` checks the layers its inputs declare before it reads a tile. It also
+raises its open-file limit to the hard limit on Linux, where it stopped at 10,240, and stops
+before it reads a tile when a connection to every input on every thread would not fit. It
+reads the inputs' metadata before the first tile, where it read it after the last. The
+metadata it writes takes its zoom range from the tiles and nothing from an input that has no
+tiles. An input whose path contains `#`, `?` or `%` now opens.
+
+After the last move, both build scripts and the numbered scripts `01` to `11` were run again
+from here on the one-cell pilot set. Three things were not run again: the download in
 `00_download_and_convert.sh`, the explore and profile scripts, and the benchmark on the full set.

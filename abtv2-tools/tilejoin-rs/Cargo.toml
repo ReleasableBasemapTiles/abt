@@ -1,11 +1,12 @@
 [package]
-name = "concat-join-spike"
-version = "0.0.0"
+name = "abt-tilejoin"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
-# THROWAWAY benchmark spike: merges single-layer vector mbtiles by
-# concatenating the raw MVT bytes of each tile instead of decoding features.
+# Merges single-layer vector mbtiles by concatenating the raw MVT bytes of
+# each tile instead of decoding features. Began as the prototype that the
+# Rust assessment in the abt docs measured against tile-join.
 
 [dependencies]
 anyhow = "1"
@@ -18,7 +19,11 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 serde_json = "1"
 
 [features]
-default = ["miniz"]
+# zlib-rs: the fastest of the three on the test set, and it needs no C
+# library. Recompressing every tile at 16 threads it took 6.95 s against
+# 9.48 s for miniz; the system libz was timed only with --passthrough, 9.56 s
+# against 6.82 s. bench/results/bench_summary.txt has the runs.
+default = ["zlib-rs"]
 # flate2 backends; pick exactly one with --no-default-features --features <x>.
 miniz = ["flate2/rust_backend"]      # flate2's default: pure-Rust miniz_oxide
 zlib-rs = ["flate2/zlib-rs"]         # pure-Rust port of zlib

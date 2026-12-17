@@ -1,0 +1,8 @@
+# Build output: cargo, bench/scripts/build_spike.sh and 11_vundler_ab.sh
+/target/
+/target-stock-sqlite/
+/bench/vundler-target-stock/
+/bench/vundler-target-tuned/
+/bench/bin/
+# The test set and every result the scripts write (about 10 GB for the full set)
+/bench/data/

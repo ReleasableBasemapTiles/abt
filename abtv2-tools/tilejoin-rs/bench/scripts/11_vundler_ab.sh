@@ -16,10 +16,11 @@ O=data/$S/out
 T=$O/vundler_ab.tsv
 NCPU=$(getconf _NPROCESSORS_ONLN)
 
-# cargo reads .cargo/config.toml from the directory it is run in, not from the
-# manifest's, so this directory's LIBSQLITE3_FLAGS would reach both builds.
-# Each build sets the variable itself: empty for the stock one.
-VUNDLER=../../abtv2-tools/vundler-rs/Cargo.toml
+# cargo reads .cargo/config.toml from the directory it is run in or one above
+# it, not from the manifest's, so the crate's LIBSQLITE3_FLAGS, one directory
+# up from here, would reach both builds. Each build sets the variable itself:
+# empty for the stock one.
+VUNDLER=../../vundler-rs/Cargo.toml
 mkdir -p bin
 build() {  # build <target dir> <binary name> <LIBSQLITE3_FLAGS>
   LIBSQLITE3_FLAGS="$3" "$CARGO" build --release --locked --manifest-path "$VUNDLER" --target-dir "$1" || exit 1

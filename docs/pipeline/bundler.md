@@ -4,9 +4,11 @@
 [`export`](export.md) produced into a single package via `tile-join`, and stamps
 descriptive metadata into the result. Every run joins the full set of inputs
 again: see [What reruns skip](../overview/working-directory.md#what-reruns-skip).
+`--join-tool tilejoin-rs` joins with [`abt-tilejoin`](#joining-with-abt-tilejoin)
+in place of `tile-join`.
 
 ```bash
-python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q path ...] [-o output_name] [-z max_zoom] [--data-version YYYY-MM-DD.N]
+python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q path ...] [-o output_name] [-z max_zoom] [--data-version YYYY-MM-DD.N] [--join-tool tile-join|tilejoin-rs]
 ```
 
 ## Flags
@@ -20,6 +22,7 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
 | `-o`, `--output-name` | no | `joined.mbtiles` | Overrides the output filename; used exactly as given. |
 | `-z`, `--max-zoom` | no | none (no cap) | Caps the bundle at a given zoom level by pre-trimming every input with SQLite before `tile-join` runs — e.g. for a smaller "RBT Small" package. |
 | `--data-version` | no | the UTC date the bundler starts on, plus `.0` (e.g. `2026-10-08.0`) | Version stamped on the bundle, as `YYYY-MM-DD.N`: the build date and a counter for rebuilds on the same day (`.1`, `.2`). Also read from the `ABT_DATA_VERSION` environment variable; the flag wins. A malformed value fails before anything runs. |
+| `--join-tool` | no | `tile-join` | The program that joins the layers: `tile-join`, or `tilejoin-rs` to run `abt-tilejoin`, which is experimental. See [Joining with `abt-tilejoin`](#joining-with-abt-tilejoin). |
 
 ## Notable behavior & edge cases
 
@@ -75,8 +78,43 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
   together for several projections agree unless they start either side of
   midnight UTC; to guarantee it, set `ABT_DATA_VERSION` once for the whole run.
 
+## Joining with `abt-tilejoin`
+
+`--join-tool tilejoin-rs` runs [`abt-tilejoin`](../reference/tilejoin-rs.md) in
+place of `tile-join`. It joins each tile's layers without decoding their
+features, and on a laptop test set that was about ten times faster on 16
+threads and six times on one. It's experimental: no planet build has used it,
+and `tile-join` stays the default.
+
+The rest of the stage is the same: the inputs, `-q` and `-z`, the staging under
+`bundled/.partial/`, the metadata written after the join, and the log at
+`bundled/joined_bundler.log`. These things change:
+
+- **`abt-tilejoin` must be on `PATH`.** `setup_ubuntu.sh` builds it unless
+  `INSTALL_TILEJOIN=false`.
+- **Two inputs can't hold a layer of the same name.** `tile-join` merges their
+  features. `abt-tilejoin` stops before it reads a tile and names the layer and
+  both files. No two of the schema's layers share a name, so today only a `-q`
+  file can cause it.
+- **The bundle keeps every tile in a plain `tiles` table.** `tile-join` stores
+  identical tiles once, so its file is smaller where many tiles are the same.
+  `abt-vundler` reads both layouts. `pmtiles convert` hasn't been run on an
+  `abt-tilejoin` bundle yet.
+- **A 3857 bundle's `bounds` are the union of the layers' own bounds,** which
+  tippecanoe takes from the features. `tile-join` snaps them out to tile edges.
+  The other projections get their `bounds` from the CRS either way.
+- **`summary.json` names the tool.** The `bundle` stage's one task is
+  `tilejoin_rs` in place of `tile_join`, so its `duration_s` says which tool it
+  timed.
+
+[tilejoin-rs](../reference/tilejoin-rs.md#what-differs-from-tile-join) has the
+full list of differences, and how the tool's memory and open files grow with the
+inputs.
+
 ## See also
 
+- [tilejoin-rs](../reference/tilejoin-rs.md) — the `abt-tilejoin` binary that
+  `--join-tool tilejoin-rs` runs.
 - [Overture Buildings](overture.md) — the standalone pipeline whose output is
   typically folded in via `-q/--additional-mbtiles` here (or automatically via
   [`init.sh --overture`](../walkthroughs/init-sh.md)).

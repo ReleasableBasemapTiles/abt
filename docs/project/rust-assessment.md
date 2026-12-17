@@ -82,7 +82,7 @@ A vector tile is a protobuf message with one repeated field, its layers. Concate
 
 A real `abt-bundle` needs what the prototype leaves out:
 
-- **A rule for a shared layer name.** `tile-join` merges two inputs' features into one layer when they share a name in a tile. The prototype detects the case and stops. A real tool either decodes and merges those tiles or keeps refusing them; `bundler -q` is where a second file with an existing layer name could arrive.
+- **A rule for a shared layer name.** `tile-join` merges two inputs' features into one layer when they share a name in a tile. The prototype detects the case and stops. A real tool either decodes and merges those tiles or keeps refusing them; `bundler -q` is where a second file with an existing layer name could arrive. *Since:* it also compares the layers the inputs declare in their metadata, and stops before it reads a tile.
 - **`tile-join`'s metadata.** It writes `bounds` snapped to tile edges and a `center`, and it works out each `vector_layers` field type from the tiles it decoded. The prototype copies the inputs' own metadata, which differed in both places: the bounds by up to 0.03°, and 13 field types in 9 layers that the inputs call `Mixed` and `tile-join` calls `String`. The real exporter declares its field types with `-T`, which the test set didn't, so whether real layer files differ is untested.
 - **`tile-join`'s storage layout.** It stores identical tiles once (a `map` table, an `images` table and a `tiles` view). The prototype writes a plain `tiles` table, which `abt-vundler` also reads. On a planet with millions of identical ocean tiles the plain table would be larger.
 - **Bounded memory.** The prototype holds an entry for every tile of every input before it starts. A planet needs a streaming merge over the inputs' sorted indexes.
@@ -114,7 +114,7 @@ In an `init.sh` build the bundler writes `joined.mbtiles` for each of three proj
 
 A throwaway Rust program, about 760 lines, written to be measured against `tile-join` and not to be shipped. It uses `rusqlite` and `rayon`, as `vundler-rs` does.
 
-Its source is in [`prototypes/concat-join/`](https://github.com/ReleasableBasemapTiles/abt/tree/main/prototypes/concat-join), with the scripts that built the test set and ran the benchmark, and the tables they wrote. Nothing in the pipeline uses it, and CI doesn't build it.
+Its source is in [`abtv2-tools/tilejoin-rs/`](https://github.com/ReleasableBasemapTiles/abt/tree/main/abtv2-tools/tilejoin-rs), where the binary is now called `abt-tilejoin`. The scripts that built the test set and ran the benchmark, and the tables they wrote, are in its `bench/` directory. When this was written nothing in the pipeline used it and CI didn't build it. *Since:* `bundler --join-tool tilejoin-rs` runs it on request, with `tile-join` still the default, and CI builds and tests it. [tilejoin-rs](../reference/tilejoin-rs.md) describes it as it is now; the numbers below are from the program as it was measured.
 
 ### Method
 
@@ -178,7 +178,7 @@ No difference was found in any tile. The differences are in the metadata and the
 Build `abt-bundle` if both are true:
 
 1. **The bundler is at least about 5% of a planet build.** After the next build, read `duration_s` for `bundler` in each projection's `logs/<run_id>/summary.json`, and compare it with the build's total. The three bundlers run at the same time, so count the longest once.
-2. **The speedup holds on that host.** Run the prototype's comparison there, on real per-layer files, before writing the production version. Below a factor of two it isn't worth owning a second tile-merging implementation.
+2. **The speedup holds on that host.** Run the prototype's comparison there, on real per-layer files, before writing the production version. *Since:* `init.sh --join-tool tilejoin-rs` does that for a whole build, and the `bundle` task in each `summary.json` is named for the tool it timed. Below a factor of two it isn't worth owning a second tile-merging implementation.
 
 If the bundler is an hour of a three-day build, the answer is no however fast the replacement is. If it's most of a day, it's the cheapest hours left in the pipeline.
 

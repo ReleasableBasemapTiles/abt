@@ -89,6 +89,41 @@ jobs:
           pip install pytest
           python -m pytest tests/test_golden.py
 
+  tilejoin:
+    name: abt-tilejoin tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # room for a cargo build with no cache
+    # cargo runs in the crate's directory, not with --manifest-path: it reads
+    # .cargo/config.toml from where it runs, and that file sets the flags the
+    # vendored SQLite is compiled with. One of the tests fails if they did
+    # not reach the build.
+    defaults:
+      run:
+        working-directory: abtv2-tools/tilejoin-rs
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # Keyed on the compiler for the reason given in the job above, and on
+      # the crate: under the other job's key each would restore the other's
+      # target/ and the first to finish would keep the second from saving.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            abtv2-tools/tilejoin-rs/target
+          key: cargo-tilejoin-${{ runner.os }}-rustc${{ steps.rust.outputs.version }}-${{ hashFiles('abtv2-tools/tilejoin-rs/Cargo.lock') }}
+          restore-keys: cargo-tilejoin-${{ runner.os }}-rustc${{ steps.rust.outputs.version }}-
+      # The tests build the binary and run it: `join` on hand-built inputs
+      # read back tile by tile, and `compare`.
+      - name: cargo test
+        run: cargo test --locked
+
   shell:
     name: Shell scripts
     runs-on: ubuntu-latest
