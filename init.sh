@@ -336,7 +336,8 @@ export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 # `ssh host 'bash init.sh'` is not a login shell: it ran with ogr2ogr's
 # 500-row fetches and its temp files on the root disk, and nothing said so.
 # The file sets only what isn't set already, so a value exported for this
-# run wins. `-` rather than `:-`, so ABT_IO_ENV_FILE set to nothing sources
+# run wins (a file from an older setup_ubuntu.sh assigns outright, until
+# that script is re-run). `-` rather than `:-`, so ABT_IO_ENV_FILE set to nothing sources
 # nothing. Without nounset while it's read: /etc/profile sources it that
 # way, and a line added by hand that works there must not stop a build.
 IO_ENV_FILE="${ABT_IO_ENV_FILE-/etc/profile.d/99-abt-io-tuning.sh}"

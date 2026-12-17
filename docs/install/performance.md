@@ -111,7 +111,7 @@ On a filesystem other than ext4, or an md array that isn't RAID0, the script lea
 - Every login shell sources it.
 - [`init.sh`](../walkthroughs/init-sh.md) sources it itself when the file is readable, and prints the values in effect as it starts. A build started from cron or a systemd unit therefore gets the settings too.
 
-A stage run by hand outside a login shell still has to source the file. The file sets only the variables that aren't already set, so a value you export yourself wins.
+A stage run by hand outside a login shell still has to source the file. The file sets only the variables that aren't already set, so a value you export yourself wins. A file written by a `setup_ubuntu.sh` from before this behaviour assigns each variable outright and replaces your value; re-run `setup_ubuntu.sh` once to rewrite it.
 
 | Tool | Setting | Why |
 |---|---|---|

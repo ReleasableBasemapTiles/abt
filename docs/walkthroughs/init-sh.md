@@ -57,7 +57,7 @@ The values at the top of the script come from the environment where there's a va
 
 With the monorepo cloned to `/rbt` (`git clone ... /rbt && /rbt/setup_ubuntu.sh`), the defaults come to the values `init.sh` always had; from a clone anywhere else, the code paths follow the clone. A host set up with, say, `ABT_WORKSPACE_DIR=/data PG_DB=planet ./setup_ubuntu.sh` runs `ABT_WORKSPACE_DIR=/data PG_DB=planet ./init.sh`.
 
-`init.sh` sources `/etc/profile.d/99-abt-io-tuning.sh` itself when that file is readable, and prints the values in effect as it starts. That's the file `setup_ubuntu.sh` writes with the host's [tool I/O settings](../install/performance.md#tool-io-settings) for GDAL, SQLite and imposm, so a build started from cron or a systemd unit gets them without a login shell. The file sets only the variables that aren't already set, so a value you export yourself wins.
+`init.sh` sources `/etc/profile.d/99-abt-io-tuning.sh` itself when that file is readable, and prints the values in effect as it starts. That's the file `setup_ubuntu.sh` writes with the host's [tool I/O settings](../install/performance.md#tool-io-settings) for GDAL, SQLite and imposm, so a build started from cron or a systemd unit gets them without a login shell. The file sets only the variables that aren't already set, so a value you export yourself wins. A file written by a `setup_ubuntu.sh` from before this behaviour assigns each variable outright and replaces your value; re-run `setup_ubuntu.sh` once to rewrite it.
 
 `init.sh` fixes one `ABT_DATA_VERSION` before any stage and exports it, so the three bundlers stamp the same version on their bundles even when they straddle midnight UTC, and `publish` finds one release. Set it yourself to rebuild on the same day (`2026-12-16.1`).
 
