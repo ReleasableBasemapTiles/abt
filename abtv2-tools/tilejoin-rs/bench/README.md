@@ -29,7 +29,7 @@ input that declares nothing. The first check was added after the numbers were re
 | Path | What it is |
 |---|---|
 | `../src/main.rs` | The program: `join`, and `compare`, which checks two `.mbtiles` tile by tile |
-| `../Cargo.toml`, `../Cargo.lock` | One feature per gzip backend: `miniz`, `zlib-rs`, `zlib-sys` |
+| `../Cargo.toml`, `../Cargo.lock` | One feature per gzip backend: `zlib-rs` (the default since the numbers were recorded; it was `miniz`), `miniz`, `zlib-sys` |
 | `../.cargo/config.toml` | The SQLite build flags that made the join 3.7 times faster at 16 threads |
 | `scripts/` | The test set, the checks and the benchmark, in the order of their numbers |
 | `results/` | The tables the scripts wrote on the day, which the assessment quotes |

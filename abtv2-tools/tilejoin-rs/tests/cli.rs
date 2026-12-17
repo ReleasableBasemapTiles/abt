@@ -441,6 +441,24 @@ fn no_check_joins_inputs_that_declare_the_same_layer() {
 }
 
 #[test]
+fn the_default_build_compresses_with_zlib_rs() {
+    // The default build is the one a host gets. On the 43-input test set,
+    // recompressing every tile as the bundler's join does, zlib-rs took
+    // 6.95 s at 16 threads and 63.6 s at one, where flate2's own default,
+    // miniz_oxide, took 9.48 s and 97.6 s (bench/results/bench_summary.txt).
+    // This fails, as it should, when the tests are built with another
+    // backend's feature.
+    let dir = scratch_dir("backend");
+    let (a, b) = two_layers(&dir);
+
+    let output = join(&dir.join("out.mbtiles"), &[&a, &b], &[]);
+
+    assert_ok(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["flate2_backend"], "zlib-rs");
+}
+
+#[test]
 fn version_flag_names_the_binary() {
     let output = Command::new(binary()).arg("--version").output().unwrap();
 
