@@ -282,6 +282,12 @@ EOF
 - **The strict build needs `unpkg.com`.** The mermaid2 plugin checks its script URL there. In a
   network-restricted sandbox, `mkdocs build --strict` aborts on that single warning, and the
   failure isn't caused by your change.
+- **The strict build checks links.** A link to a page or a heading that doesn't exist fails it
+  (`validation: links: anchors` in `mkdocs.yml`). So does a new page that isn't committed yet:
+  the revision-date plugin warns that it `has no git logs`. Build without `--strict` while you
+  write a new page, commit it, then run the strict build.
+- **A new page needs a `nav:` entry.** Each tab opens on its directory's `index.md`, which lists
+  the tab's pages with a line each. Add the page to both.
 - **Some prose has drifted from the code.** Trust code and config over prose. Fix any prose you
   find stale in the files you touch. CONTEXT.md lists the drift that's already known.
 

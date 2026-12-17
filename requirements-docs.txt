@@ -12,7 +12,9 @@
 # drop-in-compatible fork of classic MkDocs 1.x: `pip install properdocs`,
 # same mkdocs.yml, same plugins, just swap the `mkdocs` command for
 # `properdocs`) rather than chasing 2.0 compatibility.
-mkdocs>=1.5.0,<2.0.0
+# 1.6 is the first release with `validation: links: anchors`, which
+# mkdocs.yml turns on.
+mkdocs>=1.6.0,<2.0.0
 mkdocs-material>=9.0.0,<10.0.0
 
 # MkDocs plugins

@@ -1,4 +1,4 @@
-# Overture Buildings
+# Overture Buildings and Land Cover
 
 `rbt-schema/scripts/overture/` holds two standalone sets of scripts that read
 [Overture Maps](https://overturemaps.org) data. Most of this page is about the

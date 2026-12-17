@@ -1,6 +1,6 @@
 # ABT (Releasable Basemap Tiles)
 
-ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open datasets — Natural Earth, NGA GeoNames, OurAirports, FieldMaps administrative boundaries, USGS domestic names, US Dept. of State LSIB, DISDI/MIRTA installations, and Overture Maps building footprints — into a bundled Mapbox vector tileset (`.mbtiles`), with an optional conversion to an Esri Compact Cache V2 tile bundle. A single Python CLI, `abt-tools.py`, drives every stage.
+ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open datasets — Natural Earth, NGA GeoNames, OurAirports, FieldMaps administrative boundaries, USGS domestic names, US Dept. of State LSIB, DISDI/MIRTA installations, and Overture Maps building footprints — into a bundled Mapbox vector tileset (`.mbtiles`). From that bundle it can also make a single-file PMTiles archive and an Esri Compact Cache V2 tile bundle, and publish a three-projection build to S3 as a versioned release. A single Python CLI, `abt-tools.py`, drives every stage.
 
 [Start with the Norway walkthrough](walkthroughs/norway.md){ .md-button .md-button--primary }
 [Read the architecture](overview/architecture.md){ .md-button }
@@ -21,9 +21,9 @@ ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open data
 
     ---
 
-    Provision a fresh Ubuntu host, then run a small extract or a full planet build.
+    Provision a fresh Ubuntu host, then run a small extract, a planet build one stage at a time, or the production build.
 
-    [Prerequisites](install/prerequisites.md) · [Ubuntu Setup](install/ubuntu.md) · [Norway Walkthrough](walkthroughs/norway.md) · [Planet Walkthrough](walkthroughs/planet.md) · [Working Directory](overview/working-directory.md)
+    [Install](install/index.md) · [Norway Walkthrough](walkthroughs/norway.md) · [Planet Walkthrough](walkthroughs/planet.md) · [`init.sh` Orchestrator](walkthroughs/init-sh.md) · [Operate](operate/index.md)
 
 - **Data engineer**
 
@@ -31,15 +31,23 @@ ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open data
 
     The schemas behind the tiles, the layer registry, and where every dataset comes from.
 
-    [Schema Overview](schema/index.md) · [Layer Registry](schema/layers.md) · [Data Sources & Licensing](overview/data-sources.md)
+    [Schema Reference](schema/index.md) · [Adding a Layer](schema/adding-a-layer.md) · [Layer Registry](schema/layers.md) · [Data Sources & Licensing](overview/data-sources.md)
 
 - **Contributor**
 
     ---
 
-    Conventional Commits, tests, and what's still missing from the project's process.
+    Conventional Commits, the tests, and what CI enforces.
 
-    [Contributing](project/contributing.md) · [abt-tools CLI Reference](reference/cli.md)
+    [Contributing](project/contributing.md) · [Testing](project/testing.md) · [`abt-tools` CLI Reference](reference/cli.md)
+
+- **Something broke?**
+
+    ---
+
+    Start from the run's `summary.json`, then look the error up by stage.
+
+    [Troubleshooting](reference/troubleshooting.md) · [Where the logs are](overview/working-directory.md#logs) · [What a rerun skips](overview/working-directory.md#what-reruns-skip)
 
 </div>
 
@@ -50,7 +58,7 @@ ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open data
 - **Multi-projection tiling** — [`init.sh`](walkthroughs/init-sh.md) runs `export`/`bundler` for several EPSG codes (3857, 3395, 4087 by default) in parallel and can fold in [Overture Maps buildings](pipeline/overture.md) and externally-produced contours.
 - **PMTiles and a versioned release** — [`pmtiles`](pipeline/pmtiles.md) converts a bundle to a single-file PMTiles archive, and [`publish`](pipeline/publish.md) puts a three-projection build into an S3 layout of `latest/` and `releases/<data version>/` with a manifest. It's a dry run until you pass `--execute`.
 - **Esri bundle output** — [`vundler`](pipeline/vundler.md) converts the joined `.mbtiles` into an Esri Compact Cache V2 tile bundle via a Rust binary, [`abt-vundler`](reference/vundler-rs.md), ported from the original pure-Python implementation for better parallelism.
-- **62 declared tile layers** — every layer's zoom range, attributes, and tippecanoe/ogr2ogr options live in one `rbt-schema/export/*.json` file each; inspect them all on the generated [Layer Registry](schema/layers.md).
+- **One file per tile layer** — every layer's zoom range, attributes, and tippecanoe/ogr2ogr options live in one `rbt-schema/export/*.json` file each; inspect them all on the generated [Layer Registry](schema/layers.md).
 
 ## Requirements at a glance
 
