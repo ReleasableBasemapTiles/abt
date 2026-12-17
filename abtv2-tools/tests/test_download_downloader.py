@@ -84,6 +84,13 @@ def test_overture_folder_release_by_date_parses_the_date_segment():
     assert result == datetime.datetime(2024, 6, 13)
 
 
+@pytest.fixture(autouse=True)
+def no_file_allocation_override(monkeypatch):
+    # build_aria2c_cmd reads this from the environment, so a value exported
+    # in the developer's shell would otherwise decide these tests.
+    monkeypatch.delenv(downloader_module.ARIA2_FILE_ALLOCATION_ENV, raising=False)
+
+
 def test_build_aria2c_cmd_includes_checksum_and_split_count():
     downloader = DownloadAria2(
         urls=["https://mirror-a.example.com/planet.osm.pbf", "https://mirror-b.example.com/planet.osm.pbf"],
@@ -107,6 +114,49 @@ def test_build_aria2c_cmd_split_count_matches_number_of_urls():
     )
     cmd = build_aria2c_cmd(downloader, output_dir="/data/osm", filename="planet-latest.osm.pbf")
     assert "--split=5" in cmd
+
+
+def _planet_cmd():
+    downloader = DownloadAria2(
+        urls=["https://mirror-a.example.com/planet.osm.pbf"], md5="d41d8cd98f00b204e9800998ecf8427e",
+    )
+    return build_aria2c_cmd(downloader, output_dir="/data/osm", filename="planet-latest.osm.pbf")
+
+
+def test_build_aria2c_cmd_reserves_the_file_without_writing_it():
+    # aria2c's default, prealloc, writes the whole 80 GB planet file as zeros
+    # before the first byte is downloaded into it.
+    cmd = _planet_cmd()
+
+    assert "--file-allocation=falloc" in cmd
+    assert "--disk-cache=64M" in cmd
+
+
+@pytest.mark.parametrize("mode", ["none", "prealloc", "trunc", "falloc"])
+def test_build_aria2c_cmd_file_allocation_can_be_overridden(monkeypatch, mode):
+    # falloc aborts the download on a filesystem without fallocate (NFS
+    # before 4.2, ext3, most FUSE mounts), so there has to be a way out.
+    monkeypatch.setenv(downloader_module.ARIA2_FILE_ALLOCATION_ENV, mode)
+
+    assert f"--file-allocation={mode}" in _planet_cmd()
+
+
+@pytest.mark.parametrize("value", ["", "  ", " falloc "])
+def test_build_aria2c_cmd_treats_a_blank_file_allocation_as_unset(monkeypatch, value):
+    # `export ABT_ARIA2_FILE_ALLOCATION=` in a wrapper script means "the
+    # default", not a mode named "".
+    monkeypatch.setenv(downloader_module.ARIA2_FILE_ALLOCATION_ENV, value)
+
+    assert "--file-allocation=falloc" in _planet_cmd()
+
+
+def test_build_aria2c_cmd_refuses_an_unknown_file_allocation(monkeypatch):
+    # Passed through, aria2c would reject it with its own usage text in the
+    # task log, which doesn't name the variable the value came from.
+    monkeypatch.setenv(downloader_module.ARIA2_FILE_ALLOCATION_ENV, "fallocate")
+
+    with pytest.raises(ValueError, match="ABT_ARIA2_FILE_ALLOCATION"):
+        _planet_cmd()
 
 
 # --- get_file ----------------------------------------------------------------

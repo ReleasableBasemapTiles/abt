@@ -135,6 +135,7 @@ On a filesystem other than ext4, or an md array that isn't RAID0, the script lea
 | GDAL, SQLite | `CPL_TMPDIR` and `SQLITE_TMPDIR` set to `$ABT_WORKSPACE_DIR/tmp` | Temp files go to the array. Unset, GDAL's go to `TMPDIR` or else the directory it was started in, and SQLite's to `/var/tmp` on the root disk. |
 | imposm | `IMPOSM_CACHE_CONFIG=/etc/abt/imposm-cache.json`, on a host of 128 GB or more | Larger LevelDB block caches and write buffers for the node and way cache. |
 | tippecanoe, `tile-join` | Linked to a SQLite built with a default page cache of RAM/512, from 128 MiB to 1 GiB, and 4 sort threads (`SQLITE_FROM_SOURCE`) | Neither tool sets a cache size, and SQLite's built-in default is 2 MB. The cache is per open file, and `tile-join` opens every layer's at once. |
+| `aria2c` (`download -k planet`) | `--file-allocation=falloc --disk-cache=64M`, passed by `download` itself | Reserves the 80+ GB file at once, without writing it out as zeros first, and writes in larger batches. |
 | duckdb (Overture) | The `spatial` extension is installed ahead of time | The parallel `shard.sh` workers don't each download it. `shard.sh` already sets its own threads, memory limit and temp directory. |
 
 None of these has been timed on a planet build yet. Each is a setting the tool documents, chosen for large sequential I/O, and each has a switch in [Configuration](configuration.md#setup_ubuntush-environment-variables) to turn it off.

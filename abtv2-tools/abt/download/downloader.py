@@ -32,6 +32,15 @@ from .boto_configuration import s3, multipart_transfer_config
 # for a source host whose certificate chain is temporarily broken.
 INSECURE_DOWNLOADS_ENV = "ABT_INSECURE_DOWNLOADS"
 
+# How aria2c reserves the planet file before it downloads into it. Its own
+# default, prealloc, writes the whole file as zeros first: 80 GB written
+# twice. falloc asks the filesystem for the blocks instead, which ext4, XFS
+# and btrfs do at once, but aria2c aborts with "fallocate failed" where the
+# filesystem can't (NFS before 4.2, ext3, most FUSE mounts). This variable
+# is the way out there: none, prealloc, trunc or falloc.
+ARIA2_FILE_ALLOCATION_ENV = "ABT_ARIA2_FILE_ALLOCATION"
+ARIA2_FILE_ALLOCATION_MODES = ("none", "prealloc", "trunc", "falloc")
+
 # Identifies this pipeline to aria2c's remote servers, mirroring the
 # politeness convention openmaptiles-tools' download-osm follows for its own
 # planet-mirror requests (see download/planet_mirrors.py's USER_AGENT).
@@ -162,7 +171,18 @@ def build_aria2c_cmd(downloader: DownloadAria2, output_dir: Path, filename: str)
     no separate exists-on-disk check is needed here. --split ensures at
     least one segment per mirror, so aria2c pulls from all of `urls`
     concurrently rather than just the first one.
+
+    --file-allocation=falloc reserves the file without writing it (see
+    ARIA2_FILE_ALLOCATION_ENV), and --disk-cache=64M holds four times
+    aria2c's default in memory before it writes, so the segments coming in
+    from each mirror reach the disk as fewer, larger writes.
     """
+    file_allocation = os.environ.get(ARIA2_FILE_ALLOCATION_ENV, "").strip() or "falloc"
+    if file_allocation not in ARIA2_FILE_ALLOCATION_MODES:
+        raise ValueError(
+            f"{ARIA2_FILE_ALLOCATION_ENV} must be one of {', '.join(ARIA2_FILE_ALLOCATION_MODES)} "
+            f"(got '{file_allocation}')"
+        )
     return [
         "aria2c",
         f"--checksum=md5={downloader.md5}",
@@ -171,6 +191,8 @@ def build_aria2c_cmd(downloader: DownloadAria2, output_dir: Path, filename: str)
         "--continue=true",
         "--allow-overwrite=true",
         "--auto-file-renaming=false",
+        f"--file-allocation={file_allocation}",
+        "--disk-cache=64M",
         "--http-accept-gzip=true",
         "--summary-interval=60",
         f"--user-agent={ARIA2_USER_AGENT}",

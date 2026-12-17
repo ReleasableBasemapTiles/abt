@@ -78,6 +78,10 @@ The sequential prefix (`000`/`001`) and suffix (`099`) still abort the whole run
 
 Check the `download` stage's log for `planet` under `logs/<run_id>/download/` — `abt/download/planet_mirrors.py`'s `discover_planet_sources` logs every mirror it queried and which URLs it ultimately handed to `aria2c`. If too few mirrors respond, or they disagree on the file's MD5/timestamp/size, the download raises rather than silently falling back to a single unverified source — checksum verification is mandatory for `-k planet`.
 
+**A planet `download` fails in `aria2c` with a `fallocate` error.**
+
+`download` has `aria2c` reserve the planet file with `fallocate`, which the working directory's filesystem doesn't support (NFS before 4.2, most FUSE mounts). Set `ABT_ARIA2_FILE_ALLOCATION=prealloc` in the environment (or `trunc`, or `none`) and rerun; `aria2c` resumes what it has. See [`download`](../pipeline/download.md).
+
 **`download` fails with `CERTIFICATE_VERIFY_FAILED` for one source.**
 
 Downloads verify TLS certificates. A host that sends an incomplete certificate chain fails that check even though a browser, which fetches the missing intermediate itself, loads the page fine: `www.acq.osd.mil`, the MIRTA host, is one. If the chain is broken on the server's side, set `"verify_tls": false` in that source's `import/aux_data/*.json`, as `disdi_mirta.json` does (see [Auxiliary Data](../schema/aux-data.md)); `download` then logs a warning for that source on every run. `ABT_INSECURE_DOWNLOADS=1` turns verification off for every source, so keep it to a one-off run.

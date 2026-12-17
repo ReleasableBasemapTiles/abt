@@ -163,6 +163,8 @@ The script also sets `vm.zone_reclaim_mode = 0`, `kernel.numa_balancing = 0` and
 | `IMPOSM_CACHE_CONFIG_FILE` | `/etc/abt/imposm-cache.json` | Written on a host of 128 GB or more and exported as `IMPOSM_CACHE_CONFIG`: larger LevelDB block caches and write buffers for imposm's node and way cache. Removed on a smaller host, where imposm keeps its defaults. |
 | `ABT_PYTHON_JIT` | `false` | `true` exports `PYTHON_JIT=1`, CPython's experimental JIT. `abt-tools.py` spends its time waiting on subprocesses, so expect nothing measurable. |
 
+`download -k planet` reads one variable of its own: `ABT_ARIA2_FILE_ALLOCATION`. See [`download`](../pipeline/download.md).
+
 ### Tool versions and build refs
 
 | Variable | Default | Purpose |

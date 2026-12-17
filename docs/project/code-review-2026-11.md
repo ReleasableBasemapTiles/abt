@@ -19,7 +19,7 @@ Findings are numbered L (reliability), P (performance) and O (onboarding). Each 
 - **Eleven findings are fixed here, two of them in part** (L5, L16). Each fix is small and changes no tile content. The tables below name the commit.
 - **32 findings are left as recommendations.** The six with the highest scores are L2 (`export` reuses stale output), L4 (the upload default), L6 (the import backup schema), L7 (sequential `carto` oversubscribes a small host), L8 (unpinned tool builds) and O2 (`init.sh` can only build the planet).
 - **Three needed a decision before any code changes:** L4, L6 and L13. See [Report only](#report-only). L4 has since been decided.
-- **No performance finding is implemented.** September took the cheap ones, and the ten here need a build host to measure.
+- **No performance finding is implemented.** September took the cheap ones, and the ten here need a build host to measure. `setup_ubuntu.sh` has since taken P5, and P4, P8 and P10 in part; none has been measured.
 
 ## Before the next build
 
@@ -82,7 +82,7 @@ Every gain here is an *(estimate)* until a planet run's timings exist.
 | P7 | `abt/importer/importer.py`; `005a`, `021`, `022`, `027` | Nothing runs `ANALYZE` after an import, and few scripts analyze the tables they go on to join, so early `carto` plans may run on default estimates. Autovacuum may already cover the OSM tables. | Measure first. Then `ANALYZE` after import, and after each intermediate table a later statement joins. | 20 |
 | P8 | `scripts/overture/shard.sh:64`; `init.sh` (the Overture job) | Every shard worker runs `INSTALL spatial`, and tiling starts only after every projection is sharded. | Install once in `fetch.sh`. Start each projection's tiling when its shards exist. *Since:* `setup_ubuntu.sh` installs the extension once for the pipeline user. `shard.sh` and the tiling order are unchanged. | 16 |
 | P9 | `005a`, `009`, `012`, `014`, `015`, `019`, `020`, `025` | The largest layers sit on disk two or three times until export finishes. Six export views are `SELECT *` copies of an intermediate table. `export.golf_course` and `export.sports_ground` are built and never tiled. Several scratch tables are logged. | Build the export views directly. Drop intermediates when they're done. `.skip` the untiled views. Make scratch tables `UNLOGGED`. | 15 |
-| P10 | `abt/download/downloader.py:166-180`; `abt/export/tile_layer_model.py:276-285` | `aria2c` preallocates the 80 GB planet file and has no retry or slow-mirror flags. `ogr2ogr` reads PostGIS with the default 500-row cursor. | `--file-allocation=falloc`, `--max-tries` and `--lowest-speed-limit`. Benchmark `OGR_PG_CURSOR_PAGE`. | 15 |
+| P10 | `abt/download/downloader.py:166-180`; `abt/export/tile_layer_model.py:276-285` | `aria2c` preallocates the 80 GB planet file and has no retry or slow-mirror flags. `ogr2ogr` reads PostGIS with the default 500-row cursor. | `--file-allocation=falloc`, `--max-tries` and `--lowest-speed-limit`. Benchmark `OGR_PG_CURSOR_PAGE`. *Since:* `download` passes `--file-allocation=falloc`, and `setup_ubuntu.sh` exports `OGR_PG_CURSOR_PAGE=10000` for login shells, unbenchmarked. The retry and slow-mirror flags are not added. | 15 |
 
 ### Onboarding
 
