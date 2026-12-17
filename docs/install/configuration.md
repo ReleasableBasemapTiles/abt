@@ -4,41 +4,33 @@ This page covers the two configuration surfaces you'll touch before running any 
 
 ## PostgreSQL connection
 
-Every stage that talks to Postgres (`import`, `carto`, `export`, `bundler`) takes a `-p/--pg-config` flag with two forms:
+`import`, `carto`, `export` and `debug_aux_import` connect to Postgres, and each takes a `-p/--pg-config` flag with two forms:
 
-- `-p env` — read the connection from environment variables: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`.
-- `-p "<host>,<port>,<username>,<password>,<database_name>"` — an explicit connection string in that exact comma-separated order.
+- `-p env` (the default) — read the connection from environment variables: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`. All five must be set.
+- `-p "<host>,<port>,<username>,<password>,<database_name>"` — an explicit connection string in that exact comma-separated order. The command connects once to check it before it starts. A password that contains a comma can't be passed this way; use `-p env`.
+
+`bundler` takes `-p` too. It never runs a query, but it reads the flag the same way: with `-p env` the five variables still have to be set, and an explicit string is still test-connected.
 
 The [Norway walkthrough](../walkthroughs/norway.md) and [Planet walkthrough](../walkthroughs/planet.md) both export the five `PG*` variables once per shell session and then pass `-p env` to every command, e.g.:
 
 ```bash
-export PGHOST=127.0.0.1
-export PGPORT=5432
-export PGUSER=rbt
-export PGPASSWORD=rbt
+--8<-- "docs/_snippets/pg-env.sh"
 export PGDATABASE=rbt
 ```
 
-See those pages for the full command sequence; this page only covers the connection mechanism itself.
+See those pages for the full command sequence; this page only covers the connection mechanism itself. If a command can't connect, see [Connecting to Postgres](../reference/troubleshooting.md#connecting-to-postgres).
 
 ## `--schema-dir` layout
 
-`--schema-dir` (in practice your `rbt-schema` checkout) is validated by `DataSchema.validate_data_schema_directories` (in `abtv2-tools/abt/schema.py`) before any stage runs. It requires `import/`, `import/osm/`, `import/aux_data/`, `export/`, and `carto_sql/` to all exist:
+Every command that takes `-s/--schema-dir` (in practice your `rbt-schema` checkout) checks the directory before it does anything else. These five directories must exist:
 
-```python
-        required_subdirectories = [
-            self.base_schema_dir / "import",
-            self.base_schema_dir / "import" / "osm",
-            self.base_schema_dir / "import" / "aux_data",
-            self.base_schema_dir / "export",
-            self.base_schema_dir / "carto_sql"
-        ]
-        missing = [str(d) for d in required_subdirectories if not d.exists()]
-        if missing:
-            error_string = f"The following directories are missing: {', '.join(missing)}"
-            raise ValueError(f"Data schema directories are invalid.\n{error_string}\n{DataSchemaErrorMessage}")
-        return self
-```
+- `import/`
+- `import/osm/`
+- `import/aux_data/`
+- `export/`
+- `carto_sql/`
+
+If one is missing, the command stops with the error `Data schema directories are invalid.`, which names the missing directories and prints the layout it expects. The check is `DataSchema.validate_data_schema_directories` in `abtv2-tools/abt/schema.py`.
 
 `tile-metadata/` isn't in this required list, but is required in practice — `bundler` fails outright if `tile-metadata/metadata.py` is missing. `static_data/` and `scripts/` (used by `rbt-schema` specifically) are conventions of that particular schema dir, not something the CLI itself enforces.
 
@@ -60,7 +52,7 @@ See [Testing](../project/testing.md) for how `requirements-dev.txt` is actually 
 | Extension | Why it's required |
 |---|---|
 | `postgis` | The pipeline is geospatial end to end — required throughout `import`, `carto`, and `export`. |
-| `hstore` | imposm mappings store OSM tags in an `hstore_tags` column (see `rbt-schema/import/osm/*.yml`). |
+| `hstore` | imposm mappings store OSM tags in a `tags` column of imposm's `hstore_tags` type (see `rbt-schema/import/osm/*.yml`). |
 | `dblink` | The water/land-cover dissolve scripts in `carto_sql` open parallel `dblink` worker connections to fan out a global polygon dissolve. `dblink` accepts their password-less connection strings only from a superuser, whatever `pg_hba.conf` says, so the pipeline's Postgres role must be one. |
 | `pg_trgm` | Supplies the `%` similarity operator used across `carto_sql` for fuzzy-matching OSM tag values (e.g. typo-tolerant matching). |
 
@@ -76,11 +68,12 @@ All configuration for `setup_ubuntu.sh` is via environment variables — every o
 |---|---|---|
 | `ABT_WORKSPACE_DIR` | `/rbt` | Root dir for the repo checkout + run data. |
 | `ABT_RUN_DIR` | `$ABT_WORKSPACE_DIR/run-planet` | Working directory for the default (Web Mercator) build. |
-| `ABT_RUN_DIR_3395` | `${ABT_RUN_DIR}-3395` | Separate working directory for an EPSG:3395 (World Mercator) `--projection-override` build — kept distinct from `ABT_RUN_DIR` since intermediate `.fgb` filenames don't encode projection. |
+| `ABT_RUN_DIR_3395` | `${ABT_RUN_DIR}-3395` | The directory `setup_ubuntu.sh` creates for an EPSG:3395 (World Mercator) `--projection-override` build run by hand, as in the recipe its closing summary prints. It's kept apart from `ABT_RUN_DIR` because intermediate `.fgb` filenames don't encode the projection. `init.sh` doesn't read this variable: it gives every projection but 3857 the directory `<ABT_RUN_DIR>-<srs>`, so leave the default alone if you build with `init.sh`. |
 | `ABT_MONOREPO_DIR` | The script's own directory, if `abtv2-tools/`/`rbt-schema/` already sit next to it; otherwise `$ABT_WORKSPACE_DIR/rbt` | Where the monorepo checkout lives (or already lives). |
-| `ABT_REPO` | `git@abt:ReleasableBasemapTiles/abt.git` | Clone URL — the `abt` host is expected to be an SSH config `Host` alias for a deploy key (see [Ubuntu Setup](ubuntu.md#5-clone-the-repo)); override to a plain HTTPS URL or a different alias as needed. |
+| `ABT_REPO` | `git@abt:ReleasableBasemapTiles/abt.git` | Clone URL — the `abt` host is expected to be an SSH config `Host` alias for a deploy key (see [Ubuntu Setup](ubuntu.md#5-clone-the-repo)); the repository is public, so `https://github.com/ReleasableBasemapTiles/abt.git` works with no key at all. Only read when the script has to clone: run from a checkout, it uses that checkout. |
 | `CLONE_REPO` | `true` | Set `false` to skip cloning `ABT_REPO` entirely. |
 | `PIPELINE_USER` / `PIPELINE_GROUP` | The invoking user (or `$SUDO_USER`) / that user's primary group | Owner of `ABT_WORKSPACE_DIR`/`ABT_RUN_DIR` and everything cloned/written into them. |
+| `LOG_FILE` | `$HOME/setup_ubuntu-<timestamp>.log` | Where the script mirrors its own output. The file is readable only by its owner. |
 
 ### PostgreSQL role & database
 
@@ -91,6 +84,7 @@ All configuration for `setup_ubuntu.sh` is via environment variables — every o
 | `PG_APT_SOURCE` | `pgdg` | Where PostgreSQL's packages come from. `pgdg` adds the PostgreSQL project's own apt repository (`apt.postgresql.org`), which has each new major and PostGIS release before Ubuntu does. `ubuntu` installs what Ubuntu's archive has (PostgreSQL 18 and PostGIS 3.6 on 26.04). |
 | `PG_MAJOR` | the existing cluster's major; on a host with no cluster, `latest` | The PostgreSQL major version to run: a number, or `latest` for the newest one the repository has with a PostGIS build. A newer server can't start on an older data directory, so a major that differs from the existing cluster's is refused unless `FORCE_REINIT_POSTGRES=true`. That starts a new, empty cluster, and `import` and `carto` have to run again. |
 | `PG_DATA_DIR` | the existing cluster's directory; else `$ABT_WORKSPACE_DIR/pgdata/<major>` or `/var/lib/postgresql/<major>/main` | PostgreSQL data directory. A re-run reads it from `PG_SERVICE_NAME`'s unit. On a host with no cluster it's under the workspace when that is on an md RAID0 array and `/var/lib` isn't, so the database gets the fast disks by default, and `/var/lib/postgresql/<major>/main` otherwise. After a move to a new major without `PG_DATA_DIR` set, the old cluster's directory is left in place. |
+| `PG_LOG_FILE` | `/var/log/postgresql/postgresql-<major>-main.log` | The server log, which the unit hands to `pg_ctl -l`. |
 | `PG_CTL_TIMEOUT` | `3600` | Seconds `pg_ctl` waits for Postgres to start and to stop; the unit gives systemd a minute more. A start can be a crash recovery through `max_wal_size` of WAL, and a stop writes out `shared_buffers` first. If systemd's wait ends before that, it kills the postmaster and the next start replays the same WAL again. |
 | `FORCE_REINIT_POSTGRES` | `false` | Set `true` to allow wiping a non-empty `PG_DATA_DIR` before running `initdb` fresh, or to start a new cluster on a different `PG_MAJOR`; left `false` so the script fails loudly instead of silently deleting existing data. A move to another major wipes nothing unless `PG_DATA_DIR` is set to the old cluster's directory: the new cluster gets a directory of its own. `true` is also what lets the script drop a `postgresql-common` `<major>/main` cluster of the major it installs (the one Ubuntu's `postgresql` package creates), data directory included; without it the script stops when it finds one. |
 | `PG_AUTH_LOCAL` / `PG_AUTH_HOST` | `peer` / `scram-sha-256` | How a fresh cluster's `pg_hba.conf` authenticates connections over the local socket and over TCP from `127.0.0.1`/`::1`: a stock Ubuntu cluster's rules. `initdb` writes them, so they don't change an existing cluster. `trust` for both brings back an older `setup_ubuntu.sh`'s rules, which let any local user connect as any role without a password. `PG_AUTH_LOCAL` takes only `peer` or `trust`, because `carto`'s `dblink` sessions log in as `postgres` over the socket without a password, and `PG_AUTH_HOST` only `scram-sha-256` or `trust`. See [Postgres authentication](ubuntu.md#postgres-authentication). |
@@ -158,7 +152,7 @@ The script also sets `vm.zone_reclaim_mode = 0`, `kernel.numa_balancing = 0` and
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TOOL_ENV_TUNE` | `true` | Writes `/etc/profile.d/99-abt-io-tuning.sh`, which login shells source: `OGR_PG_CURSOR_PAGE=10000`, `OGR_SQLITE_CACHE=1024`, `OGR_SQLITE_SYNCHRONOUS=OFF`, and `CPL_TMPDIR`/`SQLITE_TMPDIR` pointing at `ABT_TMP_DIR`. A build started from cron or a systemd unit has to source the file itself. |
+| `TOOL_ENV_TUNE` | `true` | Writes `/etc/profile.d/99-abt-io-tuning.sh`, which login shells source: `OGR_PG_CURSOR_PAGE=10000`, `OGR_SQLITE_CACHE=1024`, `OGR_SQLITE_SYNCHRONOUS=OFF`, and `CPL_TMPDIR`/`SQLITE_TMPDIR` pointing at `ABT_TMP_DIR`. `init.sh` sources the file too, so a build it runs from cron or a systemd unit gets the settings; a stage run by hand outside a login shell has to source it itself. The file sets a variable only when it isn't already set, so your own export wins. |
 | `ABT_TMP_DIR` | `$ABT_WORKSPACE_DIR/tmp` | Where GDAL and SQLite put temp files, instead of `/tmp` on the root disk. |
 | `IMPOSM_CACHE_CONFIG_FILE` | `/etc/abt/imposm-cache.json` | Written on a host of 128 GB or more and exported as `IMPOSM_CACHE_CONFIG`: larger LevelDB block caches and write buffers for imposm's node and way cache. Removed on a smaller host, where imposm keeps its defaults. |
 | `ABT_PYTHON_JIT` | `false` | `true` exports `PYTHON_JIT=1`, CPython's experimental JIT. `abt-tools.py` spends its time waiting on subprocesses, so expect nothing measurable. |
@@ -193,6 +187,7 @@ The script also sets `vm.zone_reclaim_mode = 0`, `kernel.numa_balancing = 0` and
 | Variable | Default | Purpose |
 |---|---|---|
 | `MAMBA_ROOT_PREFIX` | `/opt/micromamba` | A single well-known, system-wide micromamba install location, regardless of which user runs the script or later activates the env. |
+| `MICROMAMBA_BIN` | `$MAMBA_ROOT_PREFIX/bin/micromamba` | Where the `micromamba` binary itself is installed. |
 | `CONDA_ENV_NAME` | `abtv2` | micromamba environment name. |
 
 ### Stage toggles

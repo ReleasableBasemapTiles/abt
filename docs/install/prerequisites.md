@@ -1,6 +1,6 @@
 # Prerequisites
 
-What a build needs before you start, and which step of [Ubuntu Setup](ubuntu.md) installs each part. `setup_ubuntu.sh` installs all of it in one go.
+What a build needs before you start, and which step of [Ubuntu Setup](ubuntu.md#manual-setup)'s manual path installs each part. [`setup_ubuntu.sh`](ubuntu.md#automated-setup-setup_ubuntush) installs all of it in one go.
 
 ## A host
 
@@ -17,9 +17,9 @@ See [Performance & Sizing](performance.md) for how the CLI and Postgres scale to
 
 | Tool | Version | Used by | Install step |
 |---|---|---|---|
-| PostgreSQL and PostGIS | 16+ and 3.4+ (Ubuntu 26.04 ships 18 and 3.6; `setup_ubuntu.sh` installs the newest from PGDG) | `import`, `carto`, `export` | [2](ubuntu.md#2-postgresql-18-postgis-36) |
-| `imposm` | 0.14+ | `import` (OSM) | [3](ubuntu.md#3-imposm-014) |
-| `tippecanoe`, `tile-join` | 2.76+, built from source (the apt package is 2.53) | `export`, `bundler` | [4](ubuntu.md#4-tippecanoe-276-build-from-source) |
+| PostgreSQL and PostGIS | 16+ and 3.4+ (Ubuntu 26.04 ships 18 and 3.6; `setup_ubuntu.sh` installs the newest from PGDG) | `import`, `carto`, `export` | [2](ubuntu.md#2-postgresql-and-postgis) |
+| `imposm` | 0.14+ | `import` (OSM) | [3](ubuntu.md#3-imposm) |
+| `tippecanoe`, `tile-join` | 2.76+, built from source (the apt package is 2.53) | `export`, `bundler` | [4](ubuntu.md#4-tippecanoe-build-from-source) |
 | GDAL (`ogr2ogr`, `ogrinfo`) and PROJ | 3.9.2+ and 9.8+ | `import` (aux data), `export` | [6](ubuntu.md#6-gdal-python-environment) |
 | Python and the CLI's packages | 3.15, from `abtv2-tools/env.yaml` | every command | [6](ubuntu.md#6-gdal-python-environment) |
 | `aria2c` | any | `download -k planet` | [1](ubuntu.md#1-base-packages) |
@@ -43,7 +43,12 @@ Downloads verify TLS certificates. See [Troubleshooting](../reference/troublesho
 
 ## AWS credentials
 
-Only [`publish`](../pipeline/publish.md) needs them, which `init.sh` runs as its last step. It uses boto3's credential chain (environment variables, a profile or an instance role) and needs no session token. The release bucket is Requester Pays, so the identity pays for its own requests. A plain `init.sh` ends with a dry run that still checks the build without credentials; `init.sh --publish` checks them against the bucket before it starts, and they have to last until the build ends. `--overture` reads Overture's public bucket without credentials. See [Publish](../pipeline/publish.md#credentials) for the permissions.
+Two commands use them, both through boto3's credential chain (environment variables, a profile or an instance role), with no session token needed:
+
+- [`publish`](../pipeline/publish.md), which `init.sh` runs as its last step. A plain `init.sh` ends with a dry run that still checks the build without credentials. `init.sh --publish` checks them against the bucket before it starts, and they have to last until the build ends.
+- [`download`](../pipeline/download.md#aux-cache), when it's given `--aux-cache`, as `init.sh` does on every run. It reads the cache only when an aux source is down, and writes to it only under `init.sh --publish`, so those credentials also need to write under `aux-cache/`.
+
+The release bucket is Requester Pays, so the identity pays for its own requests. `--overture` reads Overture's public bucket without credentials. See [Publish](../pipeline/publish.md#credentials) for the permissions.
 
 ## Next
 
