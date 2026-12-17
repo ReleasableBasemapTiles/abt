@@ -1,0 +1,9 @@
+# rusqlite's bundled SQLite is compiled with SQLITE_ENABLE_MEMORY_MANAGEMENT,
+# which makes every connection in the process share ONE page cache behind ONE
+# mutex. With a connection per (thread, input) that mutex was where the
+# workers spent most of their time (16 threads: 25.1 s with it, 6.8 s
+# without, in section E of scripts/07_bench.sh). Undefine it so each
+# connection gets its own lock-free page cache, and turn off the allocator
+# statistics, which take another global mutex on every sqlite3_malloc.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0"

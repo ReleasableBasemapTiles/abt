@@ -1,0 +1,30 @@
+[package]
+name = "concat-join-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# THROWAWAY benchmark spike: merges single-layer vector mbtiles by
+# concatenating the raw MVT bytes of each tile instead of decoding features.
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+flate2 = { version = "1", default-features = false }
+libc = "0.2"
+libdeflater = "1"
+rayon = "1"
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde_json = "1"
+
+[features]
+default = ["miniz"]
+# flate2 backends; pick exactly one with --no-default-features --features <x>.
+miniz = ["flate2/rust_backend"]      # flate2's default: pure-Rust miniz_oxide
+zlib-rs = ["flate2/zlib-rs"]         # pure-Rust port of zlib
+zlib-sys = ["flate2/zlib"]           # the system libz, the library tile-join links
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

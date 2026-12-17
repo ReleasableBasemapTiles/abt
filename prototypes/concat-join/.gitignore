@@ -1,0 +1,8 @@
+# Build output: build_spike.sh and 11_vundler_ab.sh
+/target/
+/target-stock-sqlite/
+/vundler-target-stock/
+/vundler-target-tuned/
+/bin/
+# The test set and every result the scripts write (about 10 GB for the full set)
+/data/
