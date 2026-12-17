@@ -6,8 +6,28 @@ under `scripts/overture/` aside) — every file described in this section is
 read by the [`abtv2-tools`](../overview/architecture.md) CLI, `abt-tools.py`,
 which is pointed at this directory via `--schema-dir`. This section documents
 the file formats it contains and how to extend them. For the pipeline stages
-that actually consume these files, see [Pipeline Stages](../pipeline/download.md)
-and the [Pipeline Overview](../overview/pipeline.md).
+that actually consume these files, see the
+[Pipeline Overview](../overview/pipeline.md), which links to each stage's
+page.
+
+## Which file do I edit?
+
+| To change | Edit | See |
+|---|---|---|
+| Which OSM features or columns load into Postgres | `import/osm/<table>.yml` | [OSM Mappings](osm-mappings.md) |
+| Which OSM tag keys survive the import, for `tags -> 'key'` lookups and mapping filters | `import/imposm_base.yml` | [Which tags imposm keeps](osm-mappings.md#which-tags-imposm-keeps-importimposm_baseyml) |
+| A non-OSM dataset: its URL, format, or the layers loaded from it | `import/aux_data/<name>.json` | [Auxiliary Data](aux-data.md) |
+| What a layer contains: its features, attributes, or generalization | `carto_sql/NNN_<name>.sql` | [Carto SQL](carto-sql.md) |
+| Which scripts run concurrently, or how much of the host one gets | `carto_sql/execution_plan.yml` | [Carto SQL](carto-sql.md#execution_planyml) |
+| How a layer is tiled: zooms, attributes carried into the tiles, tippecanoe flags, filter | `export/<layer_id>.json` | [Field reference](adding-a-layer.md#field-reference) |
+| The bundle's name, attribution, licence list, or default view | `tile-metadata/metadata.py` | [Tile Metadata](tile-metadata.md) |
+| The Overture buildings pipeline | `scripts/overture/` | [Overture Buildings](../pipeline/overture.md) |
+
+A new layer touches several of these at once: follow
+[Adding a Layer](adding-a-layer.md), which lists them in order and ends with
+how to verify the result. Several pages of this site are generated from these
+files, so most edits also mean committing a regenerated page; the same page
+says which.
 
 ## Layout
 

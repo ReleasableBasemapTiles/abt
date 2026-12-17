@@ -41,7 +41,7 @@ versions. None of these commands need Postgres, GDAL, tippecanoe, or network acc
 # pythonpath=["."] is what makes `abt` importable, so run pytest from this directory.
 cd abtv2-tools
 pip install -r requirements-dev.txt     # or: conda env create -f env.yaml && conda activate abtv2
-pytest                                  # a few seconds; one skip unless duckdb is on PATH
+pytest                                  # a few seconds; two tests skip without duckdb and ogr2ogr on PATH
 pytest tests/test_carto_processing_model.py -k plan
 
 # Cross-component checks (layer names, shard counts, the carto plan, imposm tags) and the
@@ -78,6 +78,7 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
   it runs only if the PR touches one of these:
   - `docs/`, `mkdocs.yml`, `requirements-docs.txt`, or the workflow file itself
   - `CONTRIBUTING.md`, whose commit rules `docs/project/contributing.md` includes by snippet
+  - `CLAUDE.md`, whose offline schema check `docs/schema/adding-a-layer.md` includes the same way
   - `abtv2-tools/`
   - one of `rbt-schema/{export,import/aux_data,tile-metadata,carto_sql}/`
 
@@ -103,10 +104,10 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
   - a subject that ends with a period
   - a header over 100 characters
   - any body or footer line over 100 characters
-- **Every commit subject on your branch becomes a changelog line.** `CONTRIBUTING.md` asks for
-  squash merges, but so far every PR has landed as a merge commit. git-cliff skips the merge
-  commit and lists each branch commit instead. Write each subject as a user-facing entry, and
-  don't leave fixup commits on the branch.
+- **Every commit subject on your branch becomes a changelog line.** PRs are merged with a merge
+  commit and never squashed (`CONTRIBUTING.md` has the rule). git-cliff skips the merge commit
+  and lists each branch commit instead. Write each subject as a user-facing entry,
+  and don't leave fixup commits on the branch.
 - Fill in the PR template's `## Summary` and `## Test plan` sections.
 - Don't edit `CHANGELOG.md`. The Changelog workflow regenerates it from the commits on `main`.
 
@@ -129,6 +130,11 @@ Both directories are git subtrees. Every merge to `main` publishes each one, wit
   `docs/project/mirrors.md`.
 
 ## Changing `rbt-schema/`
+
+The step-by-step procedure for adding, changing, or disabling a layer, and for verifying the
+result, is `docs/schema/adding-a-layer.md`
+(<https://ReleasableBasemapTiles.github.io/abt/schema/adding-a-layer/>). The rules below are what
+it rests on.
 
 Schema files refer to each other only by name. `pytest tests`, from the repo root, checks most of
 those references offline, and CI runs it on every PR that touches `rbt-schema/`. `mkdocs build
@@ -174,6 +180,9 @@ files consistent yourself:
 This offline check covers all three naming rules and doesn't need Postgres. Run it from
 `abtv2-tools/`:
 
+<!-- docs/schema/adding-a-layer.md includes the block between these two markers, so the check
+     exists in one place. Keep the markers outside the code fence. -->
+<!-- --8<-- [start:schema-check] -->
 ```bash
 python - <<'EOF'
 import importlib.util, json, re
@@ -197,6 +206,7 @@ hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); hoo
 print("schema OK")
 EOF
 ```
+<!-- --8<-- [end:schema-check] -->
 
 ## Python conventions (`abtv2-tools/abt/`)
 
@@ -232,12 +242,14 @@ EOF
   - Pin a known bug with `xfail` rather than asserting the wrong behavior.
   - `abt-tools.py` can't be imported by name, so tests load it with
     `importlib.util.spec_from_file_location`.
-- **Some known issues are unfixed on purpose.** They're waiting on a product decision: R5 and
-  R7–R10 in `docs/project/code-review-findings.md` (R1–R3 stand by design), the
-  "Report only" section of `docs/project/code-review-2026-09.md`, and L6 and L13 in
-  `docs/project/code-review-2026-11.md`. One example is the connection that each `PGConfig`
-  query method except `table_sizes` leaks on every call (R5). Raise these issues rather than
-  fixing them in passing.
+- **Some known issues are unfixed on purpose.** They're waiting on a decision, and
+  `docs/project/known-issues.md` lists them under "Don't fix in passing": R5 and R7–R10 (R1–R3
+  stand by design), L6 and L13, P30 and P32, and the SQL that changes tile output. One example
+  is the connection that each `PGConfig` query method except `table_sizes` leaks on every call
+  (R5). Raise these issues rather than fixing them in passing.
+- **Keep `docs/project/known-issues.md` current.** When a change closes an item listed there,
+  update its row in the same PR. The `code-review-*.md` pages are records: leave their findings
+  as written, and add at most a dated *Since:* note.
 
 ## Rust (`abtv2-tools/vundler-rs/`)
 
@@ -272,8 +284,15 @@ EOF
 - **The strict build needs `unpkg.com`.** The mermaid2 plugin checks its script URL there. In a
   network-restricted sandbox, `mkdocs build --strict` aborts on that single warning, and the
   failure isn't caused by your change.
+- **The strict build checks links.** A link to a page or a heading that doesn't exist fails it
+  (`validation: links: anchors` in `mkdocs.yml`). So does a new page that isn't committed yet:
+  the revision-date plugin warns that it `has no git logs`. Build without `--strict` while you
+  write a new page, commit it, then run the strict build.
+- **A new page needs a `nav:` entry.** Each tab opens on its directory's `index.md`, which lists
+  the tab's pages with a line each. Add the page to both.
 - **Some prose has drifted from the code.** Trust code and config over prose. Fix any prose you
-  find stale in the files you touch. CONTEXT.md lists the drift that's already known.
+  find stale in the files you touch. `docs/project/known-issues.md` lists the drift that's
+  already known.
 
 ## Don't run casually
 

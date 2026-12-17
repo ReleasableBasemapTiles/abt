@@ -45,7 +45,7 @@ fi
 # tag_crs.py have succeeded. Written straight to $OUT, a run that was killed
 # partway (init.sh kills this script whenever another stage fails) left a
 # tileset missing its top zooms, or a reprojected one still labelled
-# EPSG:3857, and init.sh's overture_already_tiled check and `bundler -q`
+# EPSG:3857, and init.sh's overture_untiled check and `bundler -q`
 # only test that the file exists. Beside $OUT, so the move is a rename on one
 # filesystem. --force below lets tippecanoe overwrite what a killed run left.
 PARTIAL="$OUTDIR/.partial/building_polygon_$SRS.mbtiles"

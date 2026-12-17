@@ -3,7 +3,9 @@
 -- Schema:        export
 -- Intermediates: transportation.usa_boundary
 -- Sources:       osm.osm_highway_linestring
---                aux_data.fieldmaps_adm0_polygon
+--                osm.osm_highway_relation          (US route networks)
+--                osm.osm_highway_polygon           (road_polygon)
+--                aux_data.ne_10m_admin_0_countries (USA boundary)
 -- =============================================================================
 
 
@@ -114,7 +116,6 @@ enriched AS (
     SELECT
         h.osm_id,
         h.geometry,
-        ST_Length(ST_Transform(h.geometry, 3857))::int                  AS geom_len,
         CASE
             WHEN h.is_tunnel THEN CASE WHEN h.is_bridge THEN 'tunnel;bridge' ELSE 'tunnel' END
             WHEN h.is_bridge THEN CASE WHEN h.is_ford THEN 'bridge;ford' ELSE 'bridge' END
@@ -213,7 +214,6 @@ base AS (
     SELECT
         osm_id,
         geometry,
-        geom_len,
         brunnel,
         brunnel_name,
         subclass,

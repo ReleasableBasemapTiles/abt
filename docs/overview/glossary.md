@@ -42,7 +42,7 @@ Terms these docs and the code use, in alphabetical order.
 :   `rbt-schema/carto_sql/execution_plan.yml`. It lists the scripts `carto` runs first (the **prefix**), the independent **groups** it may run concurrently, and the scripts it runs last (the **suffix**), with the schemas and extensions to create up front and optional `weights:` for heavy groups. Without it, or with `--carto-concurrency 1`, scripts run one at a time in filename order.
 
 **Export layer, `layer_id`**
-:   One tile layer, configured by one of the 62 `rbt-schema/export/*.json` files. Its `layer_id` names the `export.<layer_id>` view that carto builds, the layer inside the tiles, and the files `flatgeobuf/<layer_id>.fgb` and `mbtiles/<layer_id>.mbtiles`. See [Layer Registry](../schema/layers.md).
+:   One tile layer, configured by one `rbt-schema/export/*.json` file. Its `layer_id` names the `export.<layer_id>` view that carto builds, the layer inside the tiles, and the files `flatgeobuf/<layer_id>.fgb` and `mbtiles/<layer_id>.mbtiles`. See [Layer Registry](../schema/layers.md).
 
 **FlatGeobuf (`.fgb`)**
 :   The file `export` writes from each `export.*` view with `ogr2ogr`, and then tiles with `tippecanoe`.
@@ -63,7 +63,7 @@ Terms these docs and the code use, in alphabetical order.
 :   `abtv2-tools/` and `rbt-schema/` are developed here and published on every merge to `main` to the separate repositories they came from. See [Upstream Mirrors](../project/mirrors.md).
 
 **Overture buildings**
-:   Building footprints from Overture Maps, fetched and tiled by the scripts in `rbt-schema/scripts/overture/` (run by `init.sh --overture`) and folded into the bundle with `-q`. See [Overture Buildings](../pipeline/overture.md).
+:   Building footprints from Overture Maps, fetched and tiled by the scripts in `rbt-schema/scripts/overture/` (run by `init.sh --overture`) and folded into the bundle with `-q`. The same directory holds `land_cover_extract.sh`, which builds the Overture land-cover file that `import` loads as aux data. See [Overture Buildings](../pipeline/overture.md).
 
 **Planet**
 :   The whole-world OSM file, `-k planet`. `download` fetches it from several mirrors at once with `aria2c` and checks its MD5.
@@ -93,7 +93,7 @@ Terms these docs and the code use, in alphabetical order.
 :   The `YYYY-MM-DD_HHMMSS` time a command started, which names its `logs/<run_id>/` folder. See [Working Directory](working-directory.md#logs).
 
 **Run summary**
-:   `logs/<run_id>/summary.json`, which every command except `vundler` writes as it finishes: each stage's tasks with their status (`SUCCESS` or `FAILED`), duration, log file and error, and an `overall_status` of `SUCCESS`, `PARTIAL_FAILURE` or `FAILED`. A command exits non-zero unless that is `SUCCESS`. See [Working Directory](working-directory.md#summaryjson).
+:   `logs/<run_id>/summary.json`, which every command except `vundler`, `debug_aux_import` and `publish --preflight` writes as it finishes: each stage's tasks with their status (`SUCCESS` or `FAILED`), duration, log file and error, and an `overall_status` of `SUCCESS`, `PARTIAL_FAILURE` or `FAILED`. A command exits non-zero unless that is `SUCCESS`. See [Working Directory](working-directory.md#summaryjson).
 
 **Schema directory**
 :   The `-s/--schema-dir` every command reads its configuration from, normally `rbt-schema/`: OSM mappings, aux-data sources, `carto_sql/`, export layer configs and tile metadata. Commands never write to it.

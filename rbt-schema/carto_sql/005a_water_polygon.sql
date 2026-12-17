@@ -44,51 +44,8 @@ CREATE SCHEMA IF NOT EXISTS water;
 COMMIT;
 
 
--- -----------------------------------------------------------------------------
--- water.classify_water_type — normalises raw OSM subclass strings to a
---                              controlled water-type vocabulary
--- -----------------------------------------------------------------------------
-
-BEGIN;
-CREATE OR REPLACE FUNCTION water.classify_water_type(subclass_input text)
-RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
-AS $$
-BEGIN
-    IF subclass_input IS NULL OR subclass_input = '' THEN
-        RETURN 'water';
-    END IF;
-
-    RETURN CASE
-        WHEN subclass_input ~ '^bas'          THEN 'basin'
-        WHEN subclass_input ~ 'bayou'         THEN 'bayou'
-        WHEN subclass_input ~ 'can[ao]l'      THEN 'canal'
-        WHEN subclass_input ~ 'lake'          THEN 'lake'
-        WHEN subclass_input ~ 'pool'          THEN 'pool'
-        WHEN subclass_input ~ 'pond'          THEN 'pond'
-        WHEN subclass_input ~ 'res[eo]rvoir'  THEN 'reservoir'
-        WHEN subclass_input ~ 'cove'          THEN 'cove'
-        WHEN subclass_input ~ 'creek'         THEN 'creek'
-        WHEN subclass_input ~ 'spring'        THEN 'spring'
-        WHEN subclass_input ~ 'river'         THEN 'river'
-        WHEN subclass_input ~ 'ditch'         THEN 'ditch'
-        WHEN subclass_input ~ 'stream'        THEN 'stream'
-        WHEN subclass_input ~ '^est'          THEN 'estuary'
-        WHEN subclass_input ~ 'fall'          THEN 'falls'
-        WHEN subclass_input ~ '^fj[oi]'       THEN 'fjord'
-        WHEN subclass_input ~ '^ha[rv]bou?r'  THEN 'harbour'
-        WHEN subclass_input ~ 'lag[ou]'       THEN 'lagoon'
-        WHEN subclass_input ~ 'ocean'         THEN 'ocean'
-        WHEN subclass_input ~ '^rapi'         THEN 'rapids'
-        WHEN subclass_input ~ 'o[xs]bow'      THEN 'oxbow'
-        WHEN subclass_input ~ '^tidal'        THEN 'tidal'
-        WHEN subclass_input ~ '^waste'        THEN 'wastewater'
-        WHEN subclass_input = 'yes'           THEN 'water'
-        ELSE subclass_input
-    END;
-END;
-$$;
-COMMIT;
+-- water.classify_water_type(), which this script and 005b_water_line.sql both
+-- call, is created by 001_set_schema.sql.
 
 
 -- -----------------------------------------------------------------------------
@@ -133,7 +90,6 @@ CREATE UNLOGGED TABLE water.water_surface_parts (
     name        text,
     subclass    text,
     water_tag   text,
-    area        real,
     geometry    geometry(Geometry, 4326),
     intermittent text
 );
@@ -154,13 +110,12 @@ BEGIN
         PERFORM dblink_connect('wsurf_w' || i, connstr);
         PERFORM dblink_send_query('wsurf_w' || i, format($q$
             INSERT INTO water.water_surface_parts
-                (osm_id, name, subclass, water_tag, area, geometry, intermittent)
+                (osm_id, name, subclass, water_tag, geometry, intermittent)
             SELECT
                 osm_id,
                 COALESCE(NULLIF(name_en, ''), NULLIF(name, '')),
                 water.classify_water_type(subclass),
                 NULLIF(tags->'water', ''),
-                ST_Area(ST_Transform(geometry, 3857))::real,
                 water.safe_simplify_geometry(geometry, 0.000001),
                 intermittent
             FROM osm.osm_water_polygon
@@ -217,14 +172,12 @@ SELECT
         ELSE subclass
     END                                                         AS water_type,
     intermittent,
-    area,
     geometry
 FROM water.water_surface_parts;
 
 CREATE INDEX idx_water_surface_geometry ON water.water_surface USING gist(geometry);
 CREATE INDEX idx_water_surface_osm_id   ON water.water_surface USING btree(osm_id);
 CREATE INDEX idx_water_surface_subclass ON water.water_surface USING btree(subclass);
-CREATE INDEX idx_water_surface_area     ON water.water_surface USING btree(area);
 CREATE INDEX idx_water_surface_name     ON water.water_surface USING btree(name) WHERE name IS NOT NULL;
 COMMIT;
 
@@ -911,6 +864,12 @@ BEGIN
                       AND COALESCE(o.shard, abs(ws.osm_id) %% %s) = %s
                       AND geometry IS NOT NULL
                       AND NOT ST_IsEmpty(geometry)
+                    -- OFFSET 0 blocks subquery pullup (see water.cluster_src
+                    -- above). Without it area_m2 is not a column but an
+                    -- expression pasted into each WHEN of z_area, and z_area
+                    -- is evaluated per output row: ST_Area over the whole
+                    -- polygon up to seven times for every subdivided piece.
+                    OFFSET 0
                 ) src
                 LEFT JOIN water.cluster_membership cm ON cm.osm_id = src.osm_id
             ) t

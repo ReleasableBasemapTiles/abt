@@ -6,7 +6,7 @@ The walkthroughs use `~/abt/run-norway` and `~/abt/run-planet`; `init.sh` uses `
 
 ## Layout
 
-Every command except `vundler` creates the top-level folders below when it starts, and each fills in its own part:
+Every command except `vundler` and `publish --preflight` creates the top-level folders below when it starts, and each fills in its own part:
 
 ```text
 <working_dir>/
@@ -29,7 +29,7 @@ Every command except `vundler` creates the top-level folders below when it start
 │   ├── _tmp/                      bundler -z: the zoom-trimmed copies of its inputs, deleted after the join
 │   └── vundled/p12/               vundler: the Esri Compact Cache V2 tree, with a logs/ folder inside
 ├── tmp/                           export: scratch space for ogr2ogr and tippecanoe
-├── logs/<run_id>/                 every command except vundler: its logs and summary.json
+├── logs/<run_id>/                 its logs and summary.json (see Logs below for the exceptions)
 └── .init.lock                     init.sh only: the lock that keeps a second run off this directory
 ```
 
@@ -68,21 +68,22 @@ To redo one download or one layer, delete its file and rerun the command. Delete
 
 ## Logs
 
-Each command run (except `vundler`) writes into a new `logs/<run_id>/` folder, where `<run_id>` is the time it started, as `YYYY-MM-DD_HHMMSS`. A full build therefore leaves one folder per command, and two commands started in the same second share one.
+Each command run (except `vundler` and `publish --preflight`) writes into a new `logs/<run_id>/` folder, where `<run_id>` is the time it started, as `YYYY-MM-DD_HHMMSS`. A full build therefore leaves one folder per command, and two commands started in the same second share one.
 
-| Folder | Written by | Holds |
+| Where | Written by | Holds |
 |---|---|---|
 | `download/` | `download` | one log per source, including `planet_download.log` with every mirror a planet download queried |
 | `import/` | `import` | one log per source, and imposm's log |
-| `carto/` | `carto` | the connection log, and the group scheduler's log when groups run concurrently. A script's SQL error is in `summary.json` and on the console. |
-| `fgb/` | `export` | each layer's `ogr2ogr` log (`<layer_id>_export_to_fgb.log`) and its `tippecanoe` log (`<layer_id>_export_to_mbtiles.log`) |
-| `mbtiles/` | nothing yet | created for every run, but `export` writes its `tippecanoe` logs into `fgb/` |
+| `carto/` | `carto` | `<database>_pgconfig.log`, which records each script as it starts and ends, with the error of one that fails, and the group scheduler's log when groups run concurrently. The error is in `summary.json` and on the console too. |
+| `logs/<run_id>/` itself | `export`, `pmtiles` | each layer's `ogr2ogr` log (`<layer_id>_export_to_fgb.log`) and its `tippecanoe` log (`<layer_id>_export_to_mbtiles.log`), and `joined_pmtiles.log` |
+| `fgb/` | `export` | only its connection log, `<database>_pgconfig.log`. The folder's name is historical: no layer log goes here |
+| `mbtiles/` | nothing | created for every run and left empty |
 
-`bundler` writes `tile-join`'s log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. `pmtiles` writes `joined_pmtiles.log` straight into `logs/<run_id>/`.
+`bundler` writes `tile-join`'s log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](../reference/troubleshooting.md#start-here) has the same list by command.
 
 ## `summary.json`
 
-Every command except `vundler` ends by writing `logs/<run_id>/summary.json` and printing its path. It records every task the command ran, grouped by stage. An abridged example from an `export` run where one layer's `ogr2ogr` failed:
+Every command except `vundler`, `debug_aux_import` and `publish --preflight` ends by writing `logs/<run_id>/summary.json` and printing its path. It records every task the command ran, grouped by stage. An abridged example from an `export` run where one layer's `ogr2ogr` failed:
 
 ```json
 {
@@ -125,11 +126,20 @@ Every command except `vundler` ends by writing `logs/<run_id>/summary.json` and 
 | `carto` | `carto` (one task, `process_sql`) and `carto_scripts` (one task per script, which is where to look for the slow ones) |
 | `export` | `export_to_fgb` and `export_to_mbtiles` (one task per layer in each) |
 | `bundler` | `bundle` (one task, `tile_join`) |
+| `pmtiles` | `pmtiles` (one task, named after the input file, e.g. `joined.mbtiles`) |
+| `publish` | `plan` for a dry run, or `publish` with `--execute` (one task, named after the data version) |
 
 Every command exits non-zero when any of its tasks failed, so a script or `init.sh` running them stops at the first failed command. `carto` and `export` also print their ten slowest tasks.
+
+To see how a whole build went, print each run's `overall_status`. Every line should read `"overall_status": "SUCCESS"`:
+
+```bash
+grep -H '"overall_status"' <working_dir>/logs/*/summary.json
+```
 
 ## See also
 
 - [Pipeline](pipeline.md): what each command reads and writes.
-- [Troubleshooting](../reference/troubleshooting.md): finding the log for a failure.
+- [Troubleshooting](../reference/troubleshooting.md): finding the log for a failure, with a section for each stage and one for [memory and disk](../reference/troubleshooting.md#memory-and-disk).
+- [Performance & Sizing](../install/performance.md): what to tune once `duration_s` shows where the time went.
 - [Configuration](../install/configuration.md): the Postgres and environment settings the commands read.

@@ -3,6 +3,7 @@
 -- Schema:        export
 -- Sources:       osm.osm_builtup_area
 --                osm.osm_park_polygon
+--                osm.osm_landuse_polygon           (pitches)
 -- =============================================================================
 
 

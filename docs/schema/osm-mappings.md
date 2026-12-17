@@ -1,6 +1,6 @@
 # OSM Mappings
 
-`import/osm/` holds 38 [imposm3 mapping](https://imposm.org/docs/imposm3/latest/mapping.html)
+`import/osm/` holds the [imposm3 mapping](https://imposm.org/docs/imposm3/latest/mapping.html)
 fragments, one per output table.
 
 ## One file per table
@@ -52,7 +52,7 @@ Every mapping needs `type`, `columns`, and `mapping` — `ImposmMappingFile`
 
 | Key | Purpose |
 |---|---|
-| `type` | Table type: `point` (12 tables), `linestring` (10), `polygon` (13), or `relation_member` (3: `building_relation`, `highway_relation`, `waterway_relation`) |
+| `type` | Table type: `point`, `linestring`, `polygon`, or `relation_member` (the `building_relation`, `highway_relation` and `waterway_relation` tables) |
 | `columns` | Output columns for the table, each with a `name` and a `type` |
 | `mapping` | OSM tag keys/values that select which features load into this table |
 
@@ -108,7 +108,8 @@ tags:
 
 `tests/test_imposm_tags.py` (at the repo root) models imposm's tag filter
 and fails if a key read by `carto_sql` or used in a filter isn't loaded.
-Changes here only take effect on a fresh import (`imposm -read`).
+A change here, or to a mapping, takes effect only after a fresh import:
+`abt-tools.py import -d osm -f`.
 
 ## See also
 

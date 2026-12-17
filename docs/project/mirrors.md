@@ -172,7 +172,7 @@ env:
 - **Don't rename, move, or delete `abtv2-tools/` or `rbt-schema/`.** Publish stops with an error, and the mirror then has to be set up again by hand. Deleting a directory and restoring it later has the same effect.
 - **Keep links inside the directory.** A relative link that leaves it works in abt but 404s in the mirror. Link to abt's files with `https://github.com/ReleasableBasemapTiles/abt/blob/main/...` and to this site with `https://ReleasableBasemapTiles.github.io/abt/...`. The check flags any it finds.
 - **Keep the license files in step.** `abtv2-tools/LICENSE` and `rbt-schema/LICENSE` are exact copies of the root `LICENSE`. Each directory's `NOTICE` carries the parts of the root `NOTICE` that apply to it. Change them together.
-- **Squash merge is fine** for ordinary pull requests. Only a pull request that brings mirror history in needs **Create a merge commit**, and its check says so.
+- **Merge with a merge commit.** abt merges pull requests with a merge commit and doesn't squash (see [Contributing](contributing.md#merge-with-a-merge-commit)). The sync itself copes with a merge commit, a squash or a rebase for an ordinary pull request. A pull request that brings mirror history in is the exception: it needs **Create a merge commit**, because a squash or a rebase drops the mirror's commits. Its check says so.
 - **Mind file sizes.** Everything in a directory's history is pushed to its mirror, so GitHub's 100 MB file limit and any organization file rules apply there too.
 
 ## Running the check locally
@@ -186,7 +186,7 @@ Each command reports what the checked-out commit would publish compared with `or
 
 ## Known limitations
 
-- Commit messages that mention an abt pull request, such as a squash merge's `(#123)` or `Merge pull request #123`, link to the mirror's own #123 there, not abt's.
+- Commit messages that mention an abt pull request, such as `Merge pull request #123` or a `(#123)` suffix, link to the mirror's own #123 there, not abt's.
 - Tags and releases aren't mirrored.
-- GitHub disables scheduled workflows in a public repository after 60 days without activity. If abt were public and went idle, the nightly run would stop; pushes to `main` would still publish.
+- GitHub disables scheduled workflows in a public repository after 60 days without activity. abt is public, so if it went idle the nightly run would stop; pushes to `main` would still publish.
 - The sync relies on `git subtree split` producing the same commits on every run. If a future Git release changed that, publish would report the mirror as diverged and push nothing. Reconciling with `git merge -s ours` as above would fix it.

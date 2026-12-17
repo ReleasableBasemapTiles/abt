@@ -89,6 +89,10 @@ Environment variables (default in brackets):
   ABT_STYLES_VERSION    Styles version for the manifest; needed by --publish
   ABT_SCHEMA_VERSION    Schema version for the manifest [this checkout's
                         git tag]
+  ABT_IO_ENV_FILE       Tool I/O settings sourced before the first stage,
+                        where the file is there: what setup_ubuntu.sh
+                        writes for GDAL, SQLite and imposm. Set it empty to
+                        source nothing [/etc/profile.d/99-abt-io-tuning.sh]
   AWS_DEFAULT_REGION    Region for the AWS calls [us-east-1]
   PYTHON                Python interpreter [python]
   PG_HOST PG_PORT PG_USER PG_PASSWORD PG_DB
@@ -290,21 +294,22 @@ overture_for() {
     echo "$OVERTURE_DIR/building_polygon_$1.mbtiles"
 }
 
-# True when every listed projection's Overture buildings output already
-# exists (e.g. from an earlier --overture run) -- used below to skip
-# re-launching the multi-hour fetch+tile pipeline while still folding the
-# existing file into [5/7] via -q, exactly as a fresh run would. tile.sh
-# itself always runs tippecanoe with --force and has no such check, so
-# without this a re-run of --overture (e.g. alongside --from export) would
-# re-tile buildings from scratch every time. Existence is enough to go on:
-# tile.sh builds under .partial/ and moves the tileset to this name only
-# once it's finished, so a run cleanup_overture killed leaves nothing here.
-overture_already_tiled() {
+# Prints each listed projection whose Overture buildings output isn't there
+# yet -- used below to fetch and tile only those, while every projection's
+# file, old or new, is still folded into [5/7] via -q. tile.sh itself always
+# runs tippecanoe with --force and has no such check, so without this a
+# re-run of --overture (e.g. alongside --from export) would re-tile
+# buildings from scratch every time. Per projection rather than all or
+# nothing: a run that stopped with one projection tiled used to start all of
+# them again, and with --overture-clean had to shard the finished one again
+# too. Existence is enough to go on: tile.sh builds under .partial/ and
+# moves the tileset to this name only once it's finished, so a run
+# cleanup_overture killed leaves nothing here.
+overture_untiled() {
     local srs
     for srs in "${PROJECTIONS[@]}"; do
-        [[ -f "$(overture_for "$srs")" ]] || return 1
+        [[ -f "$(overture_for "$srs")" ]] || echo "$srs"
     done
-    return 0
 }
 
 contours_for() {
@@ -324,6 +329,35 @@ export PGDATABASE="${PG_DB:-rbt}"
 # already exported, else us-east-1. Both follow S3's redirect to a bucket in
 # another region.
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
+
+# The tool I/O settings setup_ubuntu.sh writes for login shells: ogr2ogr's
+# fetch size, GDAL's and SQLite's temp directory, imposm's cache config.
+# Sourced here because a build started from cron, a systemd unit or
+# `ssh host 'bash init.sh'` is not a login shell: it ran with ogr2ogr's
+# 500-row fetches and its temp files on the root disk, and nothing said so.
+# The file sets only what isn't set already, so a value exported for this
+# run wins (a file from an older setup_ubuntu.sh assigns outright, until
+# that script is re-run). `-` rather than `:-`, so ABT_IO_ENV_FILE set to nothing sources
+# nothing. Without nounset while it's read: /etc/profile sources it that
+# way, and a line added by hand that works there must not stop a build.
+IO_ENV_FILE="${ABT_IO_ENV_FILE-/etc/profile.d/99-abt-io-tuning.sh}"
+IO_SETTINGS=(OGR_PG_CURSOR_PAGE OGR_SQLITE_CACHE OGR_SQLITE_SYNCHRONOUS CPL_TMPDIR SQLITE_TMPDIR IMPOSM_CACHE_CONFIG PYTHON_JIT)
+if [[ -n "$IO_ENV_FILE" && -r "$IO_ENV_FILE" ]]; then
+    set +u
+    # shellcheck source=/dev/null
+    . "$IO_ENV_FILE"
+    set -u
+    io_settings_from="from $IO_ENV_FILE"
+elif [[ -n "$IO_ENV_FILE" ]]; then
+    io_settings_from="(no $IO_ENV_FILE on this host, so the tools' own defaults unless set here)"
+else
+    io_settings_from="(ABT_IO_ENV_FILE is empty, so none sourced)"
+fi
+io_settings=""
+for name in "${IO_SETTINGS[@]}"; do
+    io_settings+=" $name=${!name-(unset)}"
+done
+echo "[config] tool I/O settings $io_settings_from:$io_settings"
 
 # No AWS credential variables are checked here. [7/7] goes through boto3's
 # own credential chain (environment, profile, instance role), so long-lived
@@ -606,21 +640,25 @@ trap cleanup_overture EXIT INT TERM
 # failed Overture run aborts the script there instead of silently bundling
 # without buildings.
 if [[ "$RUN_OVERTURE" == true ]]; then
-    if overture_already_tiled; then
+    mapfile -t OVERTURE_TODO < <(overture_untiled)
+    if [[ "${#OVERTURE_TODO[@]}" -eq 0 ]]; then
         echo "[overture] skipping fetch+tile: building_polygon output already exists for every projection (${PROJECTIONS[*]})"
     else
+        if [[ "${#OVERTURE_TODO[@]}" -lt "${#PROJECTIONS[@]}" ]]; then
+            echo "[overture] building_polygon output already exists for some of ${PROJECTIONS[*]}: fetching and tiling only ${OVERTURE_TODO[*]}"
+        fi
         echo "[overture] starting in background (log: $OVERTURE_DIR/overture.log)"
         mkdir -p "$OVERTURE_DIR"
         # With --overture-clean, each tile.sh drops its own parts dir as it finishes,
         # so every shard set is gone well before [5/7]/[6/7] need room for the
-        # bundles and archives. Note it does not lower the *peak*: fetch.sh shards every listed
-        # projection before any tiling starts, so all of them still coexist during
-        # that phase. Interleaving fetch and tile per projection would be the fix
+        # bundles and archives. Note it does not lower the *peak*: fetch.sh shards every
+        # projection it is given before any tiling starts, so all of them still coexist
+        # during that phase. Interleaving fetch and tile per projection would be the fix
         # if peak, not tail, is what's tight.
         set -m    # own process group, so cleanup_overture (above) can signal the whole tree
         (
-            SRS_LIST="${PROJECTIONS[*]}" bash "$OVERTURE_SCRIPTS/fetch.sh" "$OVERTURE_DIR" "$JOBS"
-            for srs in "${PROJECTIONS[@]}"; do
+            SRS_LIST="${OVERTURE_TODO[*]}" bash "$OVERTURE_SCRIPTS/fetch.sh" "$OVERTURE_DIR" "$JOBS"
+            for srs in "${OVERTURE_TODO[@]}"; do
                 CLEAN_PARTS="$CLEAN_OVERTURE_PARTS" bash "$OVERTURE_SCRIPTS/tile.sh" "$OVERTURE_DIR" "$srs"
             done
         ) > "$OVERTURE_DIR/overture.log" 2>&1 &

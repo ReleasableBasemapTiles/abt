@@ -66,15 +66,18 @@ class PGConfig(BaseModel):
         Raises:
             ValueError: If any of the required environment variables are not set.
         """
-        env_vars = {
-            "host": os.getenv("PGHOST"),
-            "port": os.getenv("PGPORT"),
-            "user": os.getenv("PGUSER"),
-            "password": os.getenv("PGPASSWORD"),
-            "database": os.getenv("PGDATABASE"),
+        variables = {
+            "host": "PGHOST",
+            "port": "PGPORT",
+            "user": "PGUSER",
+            "password": "PGPASSWORD",
+            "database": "PGDATABASE",
         }
+        env_vars = {field: os.getenv(name) for field, name in variables.items()}
         if not all(env_vars.values()):
-            missing = [k.upper() for k, v in env_vars.items() if not v]
+            # By the variable's own name: the message used to print the field
+            # (HOST, PORT), which is not something an operator can export.
+            missing = [variables[field] for field, value in env_vars.items() if not value]
             raise ValueError(
                 f"Missing required environment variables: {', '.join(missing)}."
             )

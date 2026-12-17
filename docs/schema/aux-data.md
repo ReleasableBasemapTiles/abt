@@ -1,8 +1,10 @@
 # Auxiliary Data
 
-`import/aux_data/` holds 25 JSON configs, each describing one non-OSM
-dataset: where to get it, its format, and which layer(s) inside it to load
-into Postgres. Parsed by `AuxDataLayer` (`abtv2-tools/abt/aux_data_model.py`).
+`import/aux_data/` holds one JSON config per non-OSM dataset: where to get
+it, its format, and which layer(s) inside it to load into Postgres. Parsed by
+`AuxDataLayer` (`abtv2-tools/abt/aux_data_model.py`). The generated
+[Data Sources & Licensing](../overview/data-sources.md) page lists every
+config there is today.
 
 ## `import/aux_data/*.json` — source configs
 
@@ -10,11 +12,11 @@ into Postgres. Parsed by `AuxDataLayer` (`abtv2-tools/abt/aux_data_model.py`).
 |---|---|---|
 | `folder_name` | yes | Local download/extraction folder name |
 | `url` | one of `url`/`local_path` | Remote source |
-| `local_path` | one of `url`/`local_path` | Path relative to this directory's root (see [`static_data/`](#static_data-bundled-local-data-files) below) |
+| `local_path` | one of `url`/`local_path` | Path relative to the schema directory, such as `static_data/<file>` (see [`static_data/`](#static_data-bundled-local-data-files) below) |
 | `type` | yes | `gpkg`, `gdb`, `fgb`, `shp`, `csv`, `txt`, or `overture` |
-| `zipped` | yes | Whether the source is a zip archive |
+| `zipped` | no (default `false`) | Whether the source is a zip archive. Every config in this schema sets it. |
 | `overture_params` | no | `{theme, type}`, only for `type: overture` — unused in this schema today; see [Overture Buildings](../pipeline/overture.md) for how Overture data is actually loaded here |
-| `aux_load` | yes | List of layers to import from this source |
+| `aux_load` | no | List of layers to import from this source. A config without it is downloaded and nothing is imported. |
 | `verify_tls` | no (default `true`) | Set `false` to skip TLS certificate verification for this one source. Only for a host whose certificate chain is broken server-side; `download` logs a warning every time. Used today only by `disdi_mirta.json`: `www.acq.osd.mil` sends its certificate without the IdenTrust intermediate, which OpenSSL (and so Python and curl on Linux) can't complete on its own. `ABT_INSECURE_DOWNLOADS=1` turns verification off for every source. |
 | `cache` | no (default `true`) | Set `false` to keep this source out of the [aux cache](../pipeline/download.md#aux-cache): `download` then never uploads its file to S3 and never takes it from there when the source is down. For a source whose licence doesn't allow rehosting it. No source sets it today. |
 

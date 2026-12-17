@@ -35,11 +35,12 @@
 #     is its heaviest script's. The groups that start together split the CPU
 #     budget in proportion to their weights, and each group's share sets the
 #     abt.dissolve_shards / abt.parallel_workers_per_gather GUCs its
-#     connections get (read by 003, 005a, 009 and 022). Weight the scripts
-#     that fan out over dblink and run longest.
+#     connections get (003, 005a, 007, 009 and 022 read the workers setting;
+#     005a and 009 read the shard count). Weight the scripts that fan out
+#     over dblink and run longest.
 
 custom_schemas:
-  - water           # 005a_water_polygon.sql
+  - water           # 001_set_schema.sql, 005a_water_polygon.sql, 005b_water_line.sql
   - transportation  # 003_road.sql
   - landuse         # 007_builtup_area.sql
   - landcover       # 008_glacier.sql
@@ -66,10 +67,7 @@ groups:
   # times every carto run records (the carto_scripts stage of its
   # summary.json).
   - [009_land_cover.sql]
-
-  # 005b reads water.classify_water_type(), a function created by 005a --
-  # a real execution-order dependency, not just a shared schema name.
-  - [005a_water_polygon.sql, 005b_water_line.sql]
+  - [005a_water_polygon.sql]
 
   # Everything else only ever shared a *schema name* with another script
   # (e.g. 004_railway.sql creates transportation.railway_normalized, but
@@ -83,6 +81,13 @@ groups:
   - [007_builtup_area.sql, 009a_land_cover_small.sql]
   - [004_railway.sql]
   - [032_poi.sql]
+  # 005b used to run after 005a, in its group, because 005a created
+  # water.classify_water_type(). 001_set_schema.sql creates it now, so 005b
+  # no longer waits for the longest script in the plan. It is listed here,
+  # after the first eight groups, so that the groups that start together at
+  # the default --carto-concurrency, and the CPU budget they split, stay as
+  # they were.
+  - [005b_water_line.sql]
   - [006_geonames_hydrographic.sql]
   - [008_glacier.sql]
   - [010_park.sql]
@@ -124,7 +129,11 @@ weights:
 #      custom_schemas, add the script as its own group.
 #   3. New script that reads/writes a table (not just a schema name) created
 #      by another script: add it to that script's group, after it, in the
-#      same inner list.
+#      same inner list. A function that two scripts call goes in
+#      001_set_schema.sql instead, so that neither script waits for the
+#      other (water.classify_water_type() is there for 005a and 005b).
+#      `pytest tests` fails when a script reads, by its schema-qualified
+#      name, an object that a script in another group creates.
 #   4. Deleted/renamed script: remove/update its entry above (and in
 #      weights, if it has one).
 #   5. When in doubt, add it as a new single-item group and grep the rest of

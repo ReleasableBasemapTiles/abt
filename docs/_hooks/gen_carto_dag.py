@@ -62,7 +62,7 @@ def _build_diagram(plan: dict) -> str:
         prev_id = node
 
     if groups:
-        box_label = f"{len(groups)} independent groups -- concurrent, up to --carto-concurrency at a time"
+        box_label = f"{len(groups)} groups -- concurrent, up to --carto-concurrency at a time"
         lines.append(f'    subgraph groupsBox ["{box_label}"]')
         for i, group in enumerate(groups, start=1):
             node = f"group{i:02d}"
@@ -88,11 +88,12 @@ def _build_diagram(plan: dict) -> str:
 
     schema_bits = ", ".join(f"`{s}`" for s in custom_schemas + extensions)
     lines.append(
-        f"{len(groups)} independent groups (from `execution_plan.yml`) run "
+        f"{len(groups)} groups (from `execution_plan.yml`) run "
         "concurrently, up to `-n/--carto-concurrency` at a time, between a "
         f"{len(prefix)}-script sequential prefix and a {len(suffix)}-script "
-        "sequential suffix. Custom schemas/extensions are created once up "
-        f"front, before the prefix runs: {schema_bits}."
+        "sequential suffix. A group that lists more than one script runs "
+        "them in order (\"then\" in the diagram). Custom schemas/extensions "
+        f"are created once up front, before the prefix runs: {schema_bits}."
     )
     return "\n".join(lines) + "\n"
 

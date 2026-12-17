@@ -29,13 +29,13 @@ abt-vundler --mbtiles-path <PATH> --output-dir <PATH> --max-zoom <N> [--num-work
 
 ## Crate layout
 
-`abt-vundler` (`Cargo.toml`, edition 2024) has five dependencies: `anyhow`, `clap` (derive), `indicatif` (progress bars), `rayon` (parallelism), `rusqlite` (bundled SQLite), and `serde`/`serde_json`.
+`abt-vundler` (`Cargo.toml`, edition 2024) depends on `anyhow`, `clap` (derive), `indicatif` (progress bars), `rayon` (parallelism), `rusqlite` (bundled SQLite), `serde` and `serde_json`.
 
-| File | Lines (approx.) | Contents |
-|---|---|---|
-| `src/main.rs` | ~324 | CLI parsing (`clap::Parser`) and orchestration: builds the flattened work list, sets up the thread pool and progress bar, and writes `metadata.json`. |
-| `src/bundle.rs` | ~281 | The `.bundle` file writer — header, tile index, and payloads. |
-| `src/db.rs` | ~397 | All SQLite access: zoom-level/bundle-key enumeration, per-bundle tile fetches, and metadata lookup. |
+| File | Contents |
+|---|---|
+| `src/main.rs` | CLI parsing (`clap::Parser`) and orchestration: builds the flattened work list, sets up the thread pool and progress bar, and writes `metadata.json`. |
+| `src/bundle.rs` | The `.bundle` file writer — header, tile index, and payloads. |
+| `src/db.rs` | All SQLite access: zoom-level/bundle-key enumeration, per-bundle tile fetches, and metadata lookup. |
 
 All three files carry detailed module- and function-level doc comments; read them directly at `abtv2-tools/vundler-rs/src/` for more implementation detail than is summarized here.
 
@@ -63,8 +63,8 @@ The Tests workflow runs `cargo test` and `test_golden.py` on every change that t
 - **`abtv2-tools/vundler-rs/tests/`** — a golden-oracle regression suite:
     - `tests/reference/vundler_reference.py` — a frozen, dependency-free transcription of the pre-port Python `BundleWriter`/`_convert_level`, taken from a specific pinned git commit and never edited to match new output.
     - `tests/fixtures.py` — generates tiny, deterministic mbtiles fixtures at test time (dozens of tiles), covering edge cases: zooms narrower than one 128x128 bundle, exact 128/256-tile bundle-boundary zooms, sparse coverage, no metadata row, and zero tiles.
-    - `tests/test_golden.py` — a pytest suite (9 tests) comparing the frozen Python reference against the compiled Rust binary per fixture, via a semantic (per-tile, not byte-diff) comparison.
-    - `tests/cli.rs` — 6 Rust integration tests against the compiled binary: end-to-end conversion, `metadata.json` shape, empty input, `--max-zoom` truncation, `--num-workers` determinism, and missing-input failure.
+    - `tests/test_golden.py` — a pytest suite comparing the frozen Python reference against the compiled Rust binary per fixture, via a semantic (per-tile, not byte-diff) comparison.
+    - `tests/cli.rs` — Rust integration tests against the compiled binary: end-to-end conversion, `metadata.json` shape, empty input, `--max-zoom` truncation, `--num-workers` determinism, and missing-input failure.
 
   Run the Rust side with:
 
@@ -74,22 +74,7 @@ The Tests workflow runs `cargo test` and `test_golden.py` on every change that t
 
   The Python golden tests need only `pytest`: the fixtures, the frozen reference and the oracle use nothing but the standard library. Build the binary first (`cargo build`); `test_golden.py` skips if it can't find one.
 
-- **`abtv2-tools/vundler-rs/bench/`** — a separate wall-clock/RSS benchmark and semantic-diff harness, *not* a correctness test suite:
-    - `oracle.py` — an independent reader for the Esri Compact Cache V2 format, built from the documented byte layout rather than either implementation's own writer code. Its `compare_trees()` walks every `(zoom, row, col)` tile plus `metadata.json` and reports mismatches; bundle files aren't expected to be byte-identical since tile write order differs between implementations, so the comparison is semantic per-tile-payload equality.
-    - `make_fixtures.py` — generates synthetic fixtures into a gitignored `fixtures/` directory.
-    - `run_python.py` / `run_rust.py` — measure wall time and peak child RSS. Since `abt/vundler.py` now shells out to `abt-vundler`, `run_python.py` times the same binary through its Python wrapper, so the pair no longer compares two implementations; `test_golden.py`'s frozen reference is the check against the pre-port Python.
-    - `compare.py` — a CLI wrapper around `oracle.compare_trees`.
-
-  Usage:
-
-    ```bash
-    python3 -m venv /tmp/vundler_bench_venv
-    /tmp/vundler_bench_venv/bin/pip install pydantic
-    /tmp/vundler_bench_venv/bin/python3 make_fixtures.py
-    cargo build --release --manifest-path ../Cargo.toml
-    /tmp/vundler_bench_venv/bin/python3 run_python.py --mbtiles-path fixtures/boundary_zoom7_8.mbtiles --output-dir /tmp/py_out --max-zoom 13
-    ../target/release/abt-vundler --mbtiles-path fixtures/boundary_zoom7_8.mbtiles --output-dir /tmp/rust_out --max-zoom 13
-    ```
+- **`abtv2-tools/vundler-rs/bench/`** — a separate wall-clock/RSS benchmark and semantic-diff harness, *not* a correctness test suite. It times the binary (`run_rust.py`, and `run_python.py` through the Python wrapper) and compares two output trees tile by tile (`compare.py`, over the independent bundle reader in `oracle.py`). Since `abt/vundler.py` shells out to `abt-vundler`, the two runners no longer compare two implementations; `test_golden.py`'s frozen reference is the check against the pre-port Python. The harness's [README](https://github.com/ReleasableBasemapTiles/abt/blob/main/abtv2-tools/vundler-rs/bench/README.md) has the setup and the commands.
 
 ## See also
 

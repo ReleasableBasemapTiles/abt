@@ -1,9 +1,11 @@
 """Tests for the bundler command's data version: resolve_data_version (a given
 version, the UTC-date default, malformed values), init_bundler stamping it
 over anything in tile-metadata/metadata.py, and the --data-version option and
-ABT_DATA_VERSION variable. The schema, Postgres and the join itself are
-replaced. One test at the end covers how --additional-mbtiles reads in help."""
+ABT_DATA_VERSION variable. Also that the run summary records how long the
+join took. The schema, Postgres and the join itself are replaced. One test
+at the end covers how --additional-mbtiles reads in help."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -83,6 +85,38 @@ def test_init_bundler_rejects_a_malformed_version_before_creating_anything(run, 
     with pytest.raises(ValueError):
         run(data_version="v2")
     assert not (tmp_path / "work").exists()
+
+
+def _join_task(working_dir):
+    summary = json.loads(next((working_dir / "logs").glob("*/summary.json")).read_text())
+    (stage,) = summary["stages"]
+    (task,) = stage["tasks"]
+    return task
+
+
+def test_init_bundler_records_how_long_the_join_took(run, tmp_path, monkeypatch):
+    # tile-join is the whole of this stage and runs for hours on a planet
+    # bundle; without a duration the summary can't say how the bundler
+    # compares with the stages around it.
+    clock = iter([100.0, 103.5])
+    monkeypatch.setattr(bundler_cli.time, "monotonic", lambda: next(clock))
+    run()
+    task = _join_task(tmp_path / "work")
+    assert (task["task"], task["status"], task["duration_s"]) == ("tile_join", "SUCCESS", 3.5)
+
+
+def test_init_bundler_records_how_long_a_failed_join_ran(run, tmp_path, monkeypatch):
+    def fail(bundle):
+        raise RuntimeError("tile-join exited 1")
+
+    clock = iter([100.0, 7300.25])
+    monkeypatch.setattr(bundler_cli.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(bundler_cli, "export_bundled", fail)
+    with pytest.raises(RuntimeError):
+        init_bundler(working_dir=tmp_path / "work", schema_dir=tmp_path / "schema")
+    task = _join_task(tmp_path / "work")
+    assert (task["status"], task["duration_s"]) == ("FAILED", 7200.25)
+    assert "tile-join exited 1" in task["error"]
 
 
 # --- the command line -----------------------------------------------------

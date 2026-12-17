@@ -263,7 +263,8 @@ class CartoProcessingModel(BaseModel):
     def _group_pg_configs(self, plan: CartoExecutionPlan) -> List[PGConfig]:
         """One PGConfig per plan group, with the abt.dissolve_shards /
         abt.parallel_workers_per_gather custom GUCs (read by 003_road.sql,
-        005a_water_polygon.sql, 009_land_cover.sql, 022_dam.sql) sized from
+        005a_water_polygon.sql, 007_builtup_area.sql, 009_land_cover.sql,
+        022_dam.sql) sized from
         the group's weighted share of the host, so concurrently-running
         groups don't collectively oversubscribe it -- see group_guc_values.
         This is a starting heuristic, not a precisely-derived optimum --

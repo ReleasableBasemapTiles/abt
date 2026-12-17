@@ -54,17 +54,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
+        id: rust
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # target/ is reusable only by the rustc that wrote it, so the compiler
+      # version is in the key. Keyed on Cargo.lock alone, the first run
+      # after a stable release restored the old target/, rebuilt every
+      # crate, and saved nothing because its key had hit: so did every run
+      # after it until Cargo.lock changed. The restore key keeps the version
+      # too, so a Cargo.lock change reuses this compiler's target/ and no
+      # other's.
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             abtv2-tools/vundler-rs/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('abtv2-tools/vundler-rs/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-${{ runner.os }}-rustc${{ steps.rust.outputs.version }}-${{ hashFiles('abtv2-tools/vundler-rs/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-rustc${{ steps.rust.outputs.version }}-
       - name: cargo test
         run: cargo test --locked
       # test_golden.py runs the built binary against the frozen Python

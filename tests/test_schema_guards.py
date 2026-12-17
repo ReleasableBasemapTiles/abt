@@ -16,8 +16,23 @@ run time until hours into a build, or ever:
   whatever -n a build would use.
 - A group script may only create a schema or extension that the plan
   creates up front, so concurrent groups never race to create it first.
+- Groups run concurrently, so a script may read a table, view or function
+  that another script creates only if the plan orders the two: the creator
+  in the prefix, or earlier in the same group. Otherwise the reader races
+  the creator and fails, or reads the previous run's table, depending on
+  which group gets a connection first.
+- A layer script's `-- Sources:` header must list exactly the osm.* and
+  aux_data.* tables its SQL reads. docs/schema/database.md is generated from
+  the headers, so a table missing from one is missing from the lineage page,
+  and a table that is no longer read stays on it.
+- The lifecycle helpers in 001_set_schema.sql run once per row of the road,
+  rail, power and runway tables, hundreds of millions of times on the planet.
+  PostgreSQL inlines a SQL function into the calling query only when its body
+  is one SELECT of an expression; with a sub-SELECT or a FROM it runs the
+  function through the executor for every row and reports nothing.
 """
 
+import importlib.util
 import json
 import re
 import sys
@@ -46,6 +61,23 @@ LITERAL_MODULUS = re.compile(
 )
 CREATES_SCHEMA = re.compile(r"\bCREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", re.IGNORECASE)
 CREATES_EXTENSION = re.compile(r"\bCREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", re.IGNORECASE)
+# A schema-qualified function, table or view that a script creates.
+CREATES_OBJECT = re.compile(
+    r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|(?:UNLOGGED\s+)?TABLE|MATERIALIZED\s+VIEW|VIEW)\s+"
+    r"(?:IF\s+NOT\s+EXISTS\s+)?(\w+\.\w+)",
+    re.IGNORECASE,
+)
+# A table that `import` loads: imposm writes osm.*, ogr2ogr writes aux_data.*.
+SOURCE_TABLE = re.compile(r"\b((?:osm|aux_data)\.[a-z_][a-z_0-9]*)\b", re.IGNORECASE)
+# A LANGUAGE SQL function written the way 001_set_schema.sql writes them:
+# the options between RETURNS and AS, then a $func$-quoted body.
+SQL_FUNCTION = re.compile(
+    r"\bCREATE\s+OR\s+REPLACE\s+FUNCTION\s+(public\.\w+)\s*\([^)]*\)\s*"
+    r"RETURNS\s+(?P<options>[^$]*?)\bAS\s+\$func\$(?P<body>.*?)\$func\$",
+    re.IGNORECASE | re.DOTALL,
+)
+# Called once per input row by the line-layer scripts.
+PER_ROW_SQL_FUNCTIONS = ("public.lifecycle_type", "public.lifecycle_subject")
 
 
 def strip_comments_and_literals(text: str) -> str:
@@ -106,6 +138,145 @@ def test_dissolve_shard_readers_never_shard_by_a_literal_count():
         "modulus by a literal in a script that reads abt.dissolve_shards; use "
         f"COALESCE(current_setting('abt.dissolve_shards', true)::int, 16) instead: {offenders}"
     )
+
+
+def unordered_reads(scripts: dict[str, str], plan) -> list[str]:
+    """Each "<reader> reads <object> from <creator>" where the plan doesn't
+    run the creator first. `scripts` maps a filename to its code. Only
+    schema-qualified names are seen: an unqualified call such as zres() is
+    not, and neither is a name built at run time."""
+    position = {name: ("prefix", 0, i) for i, name in enumerate(plan.prefix)}
+    position |= {name: ("group", g, i) for g, group in enumerate(plan.groups) for i, name in enumerate(group)}
+    position |= {name: ("suffix", 0, i) for i, name in enumerate(plan.suffix)}
+
+    def runs_before(creator, reader):
+        (c_stage, c_group, c_index), (r_stage, r_group, r_index) = position[creator], position[reader]
+        if c_stage != r_stage:
+            return ("prefix", "group", "suffix").index(c_stage) < ("prefix", "group", "suffix").index(r_stage)
+        return (c_stage != "group" or c_group == r_group) and c_index < r_index
+
+    problems = []
+    for creator, code in scripts.items():
+        for created in sorted({name.lower() for name in CREATES_OBJECT.findall(code)}):
+            reads_it = re.compile(rf"(?<![\w.]){re.escape(created)}\b", re.IGNORECASE)
+            for reader, reader_code in scripts.items():
+                if reader != creator and reads_it.search(reader_code) and not runs_before(creator, reader):
+                    problems.append(f"{reader} reads {created} from {creator}")
+    return problems
+
+
+def test_unordered_read_detection():
+    class Plan:
+        prefix = ["001.sql"]
+        groups = [["a.sql", "b.sql"], ["c.sql"]]
+        suffix = ["099.sql"]
+
+    scripts = {
+        "001.sql": "CREATE OR REPLACE FUNCTION public.f(x text) RETURNS text",
+        "a.sql": "CREATE UNLOGGED TABLE s.t AS SELECT public.f(x) FROM osm.x",
+        "b.sql": "CREATE MATERIALIZED VIEW export.b AS SELECT * FROM s.t",
+        "c.sql": "CREATE MATERIALIZED VIEW export.c AS SELECT * FROM osm.y",
+        "099.sql": "SELECT * FROM export.b, export.c, s.t",
+    }
+    assert unordered_reads(scripts, Plan) == []
+    scripts["c.sql"] += " JOIN s.t USING (id)"
+    assert unordered_reads(scripts, Plan) == ["c.sql reads s.t from a.sql"]
+    # Reading it before the creator in the same group is no better.
+    scripts["c.sql"] = "CREATE MATERIALIZED VIEW export.c AS SELECT 1"
+    scripts["a.sql"] += " JOIN export.b USING (id)"
+    assert unordered_reads(scripts, Plan) == ["a.sql reads export.b from b.sql"]
+    # A longer name that merely ends with the created one is another object.
+    scripts["a.sql"] = "CREATE UNLOGGED TABLE s.t AS SELECT * FROM other.export.b, export.b_parts"
+    assert unordered_reads(scripts, Plan) == []
+
+
+def test_scripts_read_only_objects_the_plan_creates_first(plan):
+    scripts = {sql.name: sql_code(sql) for sql in carto_sql_scripts()}
+    problems = unordered_reads(scripts, plan)
+    assert not problems, (
+        "a script reads an object that a script in another group creates; put the reader after the "
+        f"creator in one group, or create the object in a prefix script: {problems}"
+    )
+
+
+def db_schema_hook():
+    """docs/_hooks/gen_db_schema.py, whose header parser decides what the
+    lineage page shows. Using it here keeps this check and the page in step."""
+    spec = importlib.util.spec_from_file_location("gen_db_schema", REPO_DIR / "docs" / "_hooks" / "gen_db_schema.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
+def test_sources_headers_list_exactly_the_tables_each_script_reads(plan):
+    hook = db_schema_hook()
+    intermediates = hook._build_intermediate_token_re(plan.custom_schemas)
+    wrong = {}
+    for sql in carto_sql_scripts():
+        header = hook._parse_script(sql, intermediates)
+        if header is None:  # 000, 001 and 099 build no layer and have no LAYER header
+            continue
+        listed = {table for table, _annotation in header["sources"]}
+        code = sql_code(sql)
+        # 027 creates two aux_data lookup tables of its own; those aren't sources.
+        own = {name.lower() for name in CREATES_OBJECT.findall(code)}
+        read = {name.lower() for name in SOURCE_TABLE.findall(code)} - own
+        if listed != read:
+            wrong[sql.name] = {"listed, not read": sorted(listed - read), "read, not listed": sorted(read - listed)}
+    assert not wrong, f"-- Sources: headers that disagree with the SQL below them: {wrong}"
+
+
+def why_not_inlinable(options: str, body: str) -> list[str]:
+    """The reasons PostgreSQL's inline_function() would refuse this SQL
+    function, of the ones a source check can see: more than one SELECT (a
+    sub-SELECT), a FROM clause, or a SET clause on the function."""
+    reasons = []
+    if len(re.findall(r"\bSELECT\b", body, re.IGNORECASE)) != 1:
+        reasons.append("body is not a single SELECT (a sub-SELECT stops inlining)")
+    if re.search(r"\bFROM\b", body, re.IGNORECASE):
+        reasons.append("body has a FROM clause")
+    if re.search(r"\bSET\s+\w+", options, re.IGNORECASE):
+        reasons.append("function has a SET clause")
+    return reasons
+
+
+@pytest.mark.parametrize(
+    "options, body, inlinable",
+    [
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT COALESCE(a, 'x');", True),
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT CASE WHEN a = ANY (public.f()) THEN a END;", True),
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT COALESCE(a, (SELECT s FROM unnest(b) AS u(s) LIMIT 1));", False),
+        ("text LANGUAGE SQL IMMUTABLE ", "SELECT s FROM unnest(b) AS u(s) LIMIT 1;", False),
+        ("text LANGUAGE SQL IMMUTABLE SET search_path = public ", "SELECT a;", False),
+    ],
+)
+def test_inlinable_detection(options, body, inlinable):
+    assert (not why_not_inlinable(options, strip_comments_and_literals(body))) == inlinable
+
+
+def test_per_row_sql_functions_can_be_inlined():
+    code = sql_code(CARTO_SQL_DIR / "001_set_schema.sql")
+    functions = {m.group(1).lower(): m for m in SQL_FUNCTION.finditer(code)}
+    missing = [name for name in PER_ROW_SQL_FUNCTIONS if name not in functions]
+    assert not missing, f"not found in 001_set_schema.sql; update PER_ROW_SQL_FUNCTIONS: {missing}"
+    blocked = {
+        name: reasons
+        for name in PER_ROW_SQL_FUNCTIONS
+        if (reasons := why_not_inlinable(functions[name].group("options"), functions[name].group("body")))
+    }
+    assert not blocked, f"PostgreSQL can't inline these per-row functions: {blocked}"
+
+
+def test_lifecycle_type_has_a_prefix_tag_arm_for_every_state_in_order():
+    """lifecycle_type() spells out one `<state>:<base_key>` arm per state so
+    that it stays inlinable. A state added to lifecycle_states() without an
+    arm would be detected as a key or value but never as a prefix tag."""
+    text = (CARTO_SQL_DIR / "001_set_schema.sql").read_text()
+    functions = {m.group(1).lower(): m.group("body") for m in SQL_FUNCTION.finditer(text)}
+    states = re.findall(r"'(\w+)'", functions["public.lifecycle_states"])
+    assert states, "lifecycle_states() lists no states"
+    arms = re.findall(r"'(\w+):'\s*\|\|\s*base_key", functions["public.lifecycle_type"])
+    assert arms == states
 
 
 def test_execution_plan_covers_every_carto_sql_script(plan, tmp_path):

@@ -7,6 +7,13 @@ Standard (EPSG:3857):
 # -> data_dir/building_polygon_3857.mbtiles
 ```
 
+`jobs` (default 128) is how many `shard.sh` workers run at once, and how many
+requests `aws s3 sync` makes at once while it downloads the parquet
+(`max_concurrent_requests`; the AWS CLI's own default is 10). `shard_threads`
+(default 1) is duckdb's thread count in each worker. Each worker may use up to
+`SHARD_MEM` of RAM, so size `jobs` to the host -- see "Tuning" below. `init.sh
+--overture` passes its own `ABT_JOBS` (12 by default) as `jobs`.
+
 Any other projected SRS (reprojected in `shard.sh` via the system `ogr2ogr`/PROJ,
 then tippecanoe is told with `--projection=EPSG:3857` to read the resulting
 metres as-is rather than reproject them again -- tippecanoe ignores a
@@ -73,7 +80,10 @@ has exited 0 and, for a reprojected build, `tag_crs.py` has tagged it. A
 `building_polygon_<srs>.mbtiles` in the data dir is therefore always a finished
 tileset: a `tile.sh` run that fails or is killed leaves the previous one (or
 none) in place, and the next run overwrites the partial. That matters because
-`init.sh` skips Overture, and bundles the file, whenever it exists.
+`init.sh --overture` decides by that file, one projection at a time: a
+projection whose file exists is skipped and its file is bundled as it is, and
+only the projections whose file is missing are passed to `fetch.sh` (as
+`SRS_LIST`) and tiled. To rebuild a projection's buildings, delete its file.
 
 `area` is always `ST_Area_Spheroid` off the source WGS84 geometry, so the zoom
 filters in `tile.sh` mean the same thing in every projection.
@@ -178,17 +188,19 @@ of them still coexist during that phase.
 ## Tuning
 
 `shard.sh` runs one single-file duckdb job per input; `xargs -P` sets how many run
-at once. Three env vars per worker:
+at once (`fetch.sh`'s `jobs` argument). Three env vars per worker:
 
 | var | default | notes |
 |---|---|---|
-| `SHARD_THREADS` | 4 | duckdb threads *per worker*. Keep at 1 when `-P` is high. |
+| `SHARD_THREADS` | 1 through `fetch.sh`, which sets it from its third argument; 4 when you run `shard.sh` yourself | duckdb threads *per worker*. Keep at 1 when `-P` is high. |
 | `SHARD_MEM` | 8GB | duckdb `memory_limit` *per worker*. |
 | `SHARD_TMP` | `<datadir>/duck_tmp` | duckdb spill dir, derived from the parts dir's parent. |
 
 `SHARD_MEM` matters: duckdb's own default is ~80% of **system** RAM, which every
 concurrent worker would claim in full, so they exhaust RAM before any of them
-spills. Budget roughly `RAM / -P` and leave headroom.
+spills. Budget roughly `RAM / -P` and leave headroom: `fetch.sh`'s default of 128
+jobs at 8 GB each allows for far more RAM than most hosts have, so pass a smaller
+`jobs` or set a smaller `SHARD_MEM`.
 
 `tile.sh` raises its own open-file limit (soft `ulimit -n`) before invoking
 tippecanoe, and logs the result to stderr. tippecanoe opens roughly ten
@@ -216,6 +228,10 @@ never reads Overture land cover.
 # -> data_dir/overture_land_cover.fgb (+ .release)
 #    data_dir/overture_land_cover_<release>.zip, to host
 ```
+
+`jobs` (default 32) is the number of concurrent S3 requests the download
+makes. The script needs the `aws` CLI and a `python3` with the `duckdb`
+module; set `PYTHON` to use another interpreter.
 
 The release defaults to the one the hosted zip was built from; set
 `OVERTURE_RELEASE` to extract another, then host its zip and update the aux

@@ -205,14 +205,16 @@ def postgis_values(epsg: int) -> EngineResult:
     pipeline's scripts independent of it -- see tag_crs.py's own "no
     abtv2-tools" note.
     """
-    env_vars = {
-        "host": os.environ.get("PGHOST"),
-        "port": os.environ.get("PGPORT"),
-        "user": os.environ.get("PGUSER"),
-        "password": os.environ.get("PGPASSWORD"),
-        "dbname": os.environ.get("PGDATABASE"),
+    variables = {
+        "host": "PGHOST",
+        "port": "PGPORT",
+        "user": "PGUSER",
+        "password": "PGPASSWORD",
+        "dbname": "PGDATABASE",
     }
-    missing = [k.upper() for k, v in env_vars.items() if not v]
+    env_vars = {keyword: os.environ.get(name) for keyword, name in variables.items()}
+    # Named as they are exported, not by psycopg2's keyword (HOST, DBNAME).
+    missing = [variables[keyword] for keyword, value in env_vars.items() if not value]
     if missing:
         return None, None, f"PG* environment variables not set: {', '.join(missing)}"
 

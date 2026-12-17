@@ -12,7 +12,7 @@ Full documentation for this directory lives under the workspace [`docs/`](https:
 - [OSM Mappings](https://ReleasableBasemapTiles.github.io/abt/schema/osm-mappings/), [Auxiliary Data](https://ReleasableBasemapTiles.github.io/abt/schema/aux-data/), [Carto SQL](https://ReleasableBasemapTiles.github.io/abt/schema/carto-sql/), [Tile Metadata](https://ReleasableBasemapTiles.github.io/abt/schema/tile-metadata/).
 - [Layer Registry](https://ReleasableBasemapTiles.github.io/abt/schema/layers/) — every tile layer, generated from `export/*.json`.
 - [Adding a Layer](https://ReleasableBasemapTiles.github.io/abt/schema/adding-a-layer/) — the workflow for adding, changing, or disabling a layer.
-- [Overture Buildings](https://ReleasableBasemapTiles.github.io/abt/pipeline/overture/) — the standalone `scripts/overture/` pipeline.
+- [Overture Buildings](https://ReleasableBasemapTiles.github.io/abt/pipeline/overture/) — the standalone `scripts/overture/` scripts: the buildings pipeline, and the land cover extract.
 - [Data Sources & Licensing](https://ReleasableBasemapTiles.github.io/abt/overview/data-sources/) — every source and its license terms, generated from `import/aux_data/*.json` and `tile-metadata/metadata.py`.
 
 To run the pipeline, start from the quick start in the workspace [`README.md`](https://github.com/ReleasableBasemapTiles/abt/blob/main/README.md); the [Norway](https://ReleasableBasemapTiles.github.io/abt/walkthroughs/norway/) and [Planet](https://ReleasableBasemapTiles.github.io/abt/walkthroughs/planet/) walkthroughs explain each step. Every command and flag is in the [`abt-tools` CLI Reference](https://ReleasableBasemapTiles.github.io/abt/reference/cli/).
@@ -26,7 +26,8 @@ static_data/       Raw data files checked into git, referenced by import/aux_dat
 carto_sql/         SQL transform scripts that turn osm.*/aux_data.* into export.* materialized views
 export/            Per-layer tippecanoe/ogr2ogr export configs, one JSON file per tile layer
 tile-metadata/     metadata.py — descriptive metadata written into the final bundled mbtiles
-scripts/overture/  Standalone Overture buildings pipeline; bypasses abt-tools.py/Postgres entirely
+scripts/overture/  Standalone Overture scripts, run outside abt-tools.py/Postgres: the buildings
+                   pipeline, and the one-off extract behind the overture_land_cover aux source
 ```
 
 `import/`, `import/osm/`, `import/aux_data/`, `export/`, and `carto_sql/` are required — [`DataSchema`](https://github.com/ReleasableBasemapTiles/abt/blob/main/abtv2-tools/abt/schema.py) validates their existence before anything runs. See [Schema Reference](https://ReleasableBasemapTiles.github.io/abt/schema/) for the full data-flow diagram and file-format documentation of each directory above.

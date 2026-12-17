@@ -1,26 +1,6 @@
 # Performance & Sizing
 
-This page covers how much hardware you need, how `setup_ubuntu.sh` sizes Postgres, the kernel and the storage stack for it, how the pipeline tunes itself to it, and how `carto`'s aggressive session-level Postgres tuning interacts with the rest of the box.
-
-## Why `carto` is expensive even for a small extract
-
-The `carto_sql` scripts set aggressive session tuning of their own, most visibly the water/land-cover dissolve scripts (`005a_water_polygon.sql`, `009_land_cover.sql`; `003_road.sql` and `022_dam.sql` set the same `work_mem`/`maintenance_work_mem`):
-
-```sql
-SET work_mem = '2GB';
-SET maintenance_work_mem = '16GB';
-SELECT set_config('max_parallel_workers_per_gather',
-                   COALESCE(current_setting('abt.parallel_workers_per_gather', true), '10'),
-                   false);
-SET parallel_setup_cost = 100;
-SET parallel_tuple_cost = 0.01;
-SET jit = off;
-SET synchronous_commit = off;
-```
-
-These scripts also open up to **16 parallel `dblink` worker connections** (`abt.dissolve_shards`) to dissolve water and land-cover polygons. The land-cover dissolve reads only `osm.osm_landcover_polygon`, so it shrinks with the extract. The water script also dissolves the global `aux_data.osm_ocean` polygons, the same size for every extract unless `import --clip-aux` (`-c`) clipped them to its bounding box.
-
-`carto` scales `max_parallel_workers_per_gather` and the dissolve's shard count down automatically (via the `abt.parallel_workers_per_gather`/`abt.dissolve_shards` custom GUCs referenced above) when several concurrent script groups share the box — see [Carto concurrency and its GUCs](#carto-concurrency-and-its-gucs) below.
+This page covers how much hardware you need, how `setup_ubuntu.sh` sizes Postgres, the kernel and the storage stack for it, how the pipeline tunes itself to it, and how `carto`'s aggressive session-level Postgres tuning interacts with the rest of the box. To see where a build of your own spent its time, read the `duration_s` values in each run's [`summary.json`](../overview/working-directory.md#summaryjson); for a build that ran out of memory or disk, see [Troubleshooting](../reference/troubleshooting.md#memory-and-disk).
 
 ## Two documented hardware tiers
 
@@ -33,7 +13,7 @@ A host between or beyond the two is sized the same way. The examples below add a
 
 ## How `setup_ubuntu.sh` sizes Postgres
 
-`PG_TIER=auto` (the default) computes each setting from the host's own cores and RAM. Postgres itself should still get a much smaller share of RAM than the host has, since the `carto_sql` scripts' own per-session `work_mem`/`maintenance_work_mem` overrides are additive per concurrent `dblink` worker rather than shared, and what Postgres doesn't take is page cache for imposm, tippecanoe and its own reads.
+`PG_TIER=auto` (the default) computes each setting from the host's own cores and RAM. Postgres itself should still get a much smaller share of RAM than the host has, since the `carto_sql` scripts' own per-session `work_mem`/`maintenance_work_mem` overrides (see [Why `carto` is expensive](#why-carto-is-expensive-even-for-a-small-extract)) are additive per concurrent `dblink` worker rather than shared, and what Postgres doesn't take is page cache for imposm, tippecanoe and its own reads.
 
 | Setting | Formula | 8 vCPU / 32 GB | 48 vCPU / 384 GB | 64 vCPU / 512 GB |
 |---|---|---|---|---|
@@ -126,7 +106,12 @@ On a filesystem other than ext4, or an md array that isn't RAID0, the script lea
 
 ## Tool I/O settings
 
-`setup_ubuntu.sh` writes `/etc/profile.d/99-abt-io-tuning.sh`, which every login shell sources (`TOOL_ENV_TUNE=false` skips it). A build started from cron or a systemd unit has to source the file itself.
+`setup_ubuntu.sh` writes `/etc/profile.d/99-abt-io-tuning.sh` (`TOOL_ENV_TUNE=false` skips it). Two things read it:
+
+- Every login shell sources it.
+- [`init.sh`](../walkthroughs/init-sh.md) sources it itself when the file is readable, and prints the values in effect as it starts. A build started from cron or a systemd unit therefore gets the settings too.
+
+A stage run by hand outside a login shell still has to source the file. The file sets only the variables that aren't already set, so a value you export yourself wins. A file written by a `setup_ubuntu.sh` from before this behaviour assigns each variable outright and replaces your value; re-run `setup_ubuntu.sh` once to rewrite it.
 
 | Tool | Setting | Why |
 |---|---|---|
@@ -193,22 +178,51 @@ On a big single box, both the CLI and `carto_sql` itself scale up automatically 
 
 Each divisor leaves more headroom for tasks that already spawn their own multi-threaded subprocess per worker (e.g. `tippecanoe` in `export`). All of these remain fully overridable via their `-n` flag; the auto-scaled value is only the default. On the documented 48 vCPU planet tier, `--carto-concurrency` computes to 8, and on a 64 vCPU host to 10; on the 8 vCPU small-extract tier, it computes to 1 (fully sequential, matching pre-concurrency behavior).
 
+## Why `carto` is expensive even for a small extract
+
+The `carto_sql` scripts set aggressive session tuning of their own, most visibly the water/land-cover dissolve scripts (`005a_water_polygon.sql`, `009_land_cover.sql`; `003_road.sql` and `022_dam.sql` set the same `work_mem`/`maintenance_work_mem`):
+
+```sql
+SET work_mem = '2GB';
+SET maintenance_work_mem = '16GB';
+SELECT set_config('max_parallel_workers_per_gather',
+                   COALESCE(current_setting('abt.parallel_workers_per_gather', true), '10'),
+                   false);
+SET parallel_setup_cost = 100;
+SET parallel_tuple_cost = 0.01;
+SET jit = off;
+SET synchronous_commit = off;
+```
+
+These scripts also open up to **16 parallel `dblink` worker connections** (`abt.dissolve_shards`) to dissolve water and land-cover polygons. The land-cover dissolve reads only `osm.osm_landcover_polygon`, so it shrinks with the extract. The water script also dissolves the global `aux_data.osm_ocean` polygons, the same size for every extract unless `import --clip-aux` (`-c`) clipped them to its bounding box.
+
+`carto` scales `max_parallel_workers_per_gather` and the dissolve's shard count down automatically (via the `abt.parallel_workers_per_gather`/`abt.dissolve_shards` custom GUCs referenced above) when several concurrent script groups share the box — see [Carto concurrency and its GUCs](#carto-concurrency-and-its-gucs) below.
+
 ## Carto concurrency and its GUCs
 
-`carto` runs `carto_sql/*.sql` in three phases when `carto_sql/execution_plan.yml` is present and `--carto-concurrency` is greater than 1:
+When `carto_sql/execution_plan.yml` is present and `--carto-concurrency` is greater than 1, `carto` runs independent groups of scripts at once, between a sequential prefix and suffix. [Carto](../pipeline/carto.md#phases) describes the phases, and [Carto SQL](../schema/carto-sql.md) how `execution_plan.yml` groups the scripts.
 
-1. **Setup and prefix** — `carto` creates the plan's custom schemas and extensions, then runs the prefix scripts sequentially (aux geometry normalization, the `export` schema).
-2. **Groups** — independent groups of scripts run concurrently with each other, up to `--carto-concurrency` at a time, started in the order `execution_plan.yml` lists them (longest first). A group's scripts run one after another, each on its own Postgres connection.
-3. **Suffix** — runs sequentially, only once every group has succeeded.
-
-See [Carto SQL](../schema/carto-sql.md) for the SQL-script-level mechanics of how `execution_plan.yml` groups scripts.
-
-Because several groups can now share the box at once, `carto` scales down two custom Postgres GUCs for the duration of the groups phase, rather than leaving every group free to claim the same fixed dissolve/parallel-worker counts:
+Because several groups share the box at once, `carto` scales down two custom Postgres GUCs for the duration of the groups phase, rather than leaving every group free to claim the same fixed dissolve/parallel-worker counts:
 
 - `abt.dissolve_shards` — the number of `dblink` worker connections a water/land-cover-style dissolve opens (read via `COALESCE(current_setting('abt.dissolve_shards', true)::int, 16)`, falling back to the historical hardcoded `16` if unset).
 - `abt.parallel_workers_per_gather` — native Postgres parallel workers per query (same `COALESCE` fallback pattern, historically `10`).
 
-Both come from each group's share of a core budget of `max(cpu_count - 4, cpu_count // 2)`. The groups that start together (the first `--carto-concurrency` groups in the plan) split the budget in proportion to their `weights:` in `execution_plan.yml` (default 1; a group's weight is its heaviest script's), and a group that starts later gets the share its weight would have had among them. `abt.dissolve_shards` is the share and `abt.parallel_workers_per_gather` a quarter of it, each at least 2 and at most the scripts' own sequential defaults (16 and 10). Today `009_land_cover.sql` and `005a_water_polygon.sql` are weighted 2: on the 48 vCPU tier at the default concurrency of 8 they get 8 shards each and every other group 4, where an unweighted plan gives every group 5. This is a starting heuristic, not a precisely-derived optimum — tune via the weights, `--carto-concurrency` and the host's own `postgresql.conf` if a particular run under- or over-subscribes. Each run's `summary.json` records every script's duration in its `carto_scripts` stage, which shows where the long poles are. Scripts that don't read these GUCs are unaffected either way, since every read falls back to its original hardcoded value.
+`carto` sizes both for each group like this:
+
+1. The core budget is `max(cpu_count - 4, cpu_count // 2)`.
+2. The groups that start together, which are the first `--carto-concurrency` groups in the plan, split the budget in proportion to their `weights:` in `execution_plan.yml`. A weight defaults to 1, and a group's weight is its heaviest script's. A group that starts later gets the share its weight would have had among them.
+3. `abt.dissolve_shards` is the group's share, rounded down, and never below 2 or above 16.
+4. `abt.parallel_workers_per_gather` is a quarter of the share, never below 2 or above 10.
+
+The upper limits are the scripts' own sequential defaults. Today `009_land_cover.sql` and `005a_water_polygon.sql` are weighted 2. On the 48 vCPU tier at the default concurrency of 8, the budget is 44 cores and the eight groups that start together weigh 10 in all:
+
+| Group | Share of the budget | `abt.dissolve_shards` | `abt.parallel_workers_per_gather` |
+|---|---|---|---|
+| `009_land_cover.sql` or `005a_water_polygon.sql` (weight 2) | 44 × 2 / 10 | 8 | 2 |
+| Any other group (weight 1) | 44 × 1 / 10 | 4 | 2 |
+| Every group, if the plan had no weights | 44 / 8 | 5 | 2 |
+
+This is a starting heuristic, not a precisely-derived optimum. If a run under- or over-subscribes the host, tune the weights, `--carto-concurrency` and the host's own `postgresql.conf`. Each run's `summary.json` records every script's duration in its `carto_scripts` stage, which shows where the long poles are. A script that reads neither GUC is unaffected.
 
 ## Where to go next
 

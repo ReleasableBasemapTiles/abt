@@ -1,10 +1,10 @@
 # Vundler
 
-`vundler` is the final, optional pipeline stage. It converts the bundled mbtiles
-file [`bundler`](bundler.md) produced into Esri Compact Cache V2 tile bundles —
-`.bundle` files per zoom level, plus a bare `metadata.json` — with zoom levels
-converted concurrently. It is **not** a complete `.vtpk`: no `conf.xml`, `root.json`,
-or styles are produced.
+`vundler` is an optional stage after [`bundler`](bundler.md). It converts the bundled
+mbtiles file `bundler` produced into Esri Compact Cache V2 tile bundles —
+`.bundle` files of up to 128×128 tiles under one folder per zoom level, plus a bare
+`metadata.json` — with the bundles converted concurrently. It is **not** a complete
+`.vtpk`: no `conf.xml`, `root.json`, or styles are produced.
 
 ```bash
 python abt-tools.py vundler -w <working_dir> [-i input_path] [-o output_dir] [-z max_zoom] [-n workers]
@@ -22,8 +22,14 @@ python abt-tools.py vundler -w <working_dir> [-i input_path] [-o output_dir] [-z
 
 ## Notable behavior & edge cases
 
-- **Always rebuilds from scratch**, like `import`/`carto`/`bundler` — there's no
-  incremental conversion.
+- **Converts every bundle again, but never clears the output tree.** There's no
+  incremental conversion: each run rewrites every bundle it covers. A bundle that
+  only an earlier run wrote stays where it is, so delete `bundled/vundled/p12/`
+  before converting at a lower `-z`, or the old higher zoom levels are still in the
+  tree. See [What reruns skip](../overview/working-directory.md#what-reruns-skip).
+- **Writes its log beside its output and no `summary.json`.** The log is in
+  `<output dir>/logs/`, not under `logs/<run_id>/`. The command exits 1 if the
+  conversion fails.
 - **Delegates the actual conversion to a Rust binary, `abt-vundler`**, built from
   `abtv2-tools/vundler-rs/`, rather than converting in pure Python. The Python
   `vundler` command here just builds the `abt-vundler` subprocess invocation and
@@ -47,6 +53,8 @@ python abt-tools.py vundler -w <working_dir> [-i input_path] [-o output_dir] [-z
   delegates to: its own flags, internals, and test/benchmark harness.
 - [Bundler](bundler.md) — the previous, required stage that produces this
   command's input.
+- [Troubleshooting](../reference/troubleshooting.md#bundler-and-vundler) — no bundle
+  found, or `abt-vundler` not on `PATH`.
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `vundler` in context as part
   of a full run.

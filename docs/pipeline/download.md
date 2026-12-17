@@ -3,9 +3,8 @@
 `download` is the first pipeline stage. It fetches the raw OpenStreetMap PBF extract
 and/or the auxiliary source files listed under `--schema-dir`'s `import/aux_data/`,
 staging them under `--working-dir` for the [`import`](import.md) stage to load into
-PostgreSQL. It's one of only two `abt-tools.py` commands (the other is
-[`export`](export.md)) that skip work it's already done — a file already present on
-disk is left alone rather than re-downloaded.
+PostgreSQL. A rerun leaves alone every file that's already in place: see
+[What reruns skip](../overview/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n workers] [-k osm_key] \
@@ -33,9 +32,9 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
 
 ## Notable behavior & edge cases
 
-- **Skips existing files.** `download` (like `export`) only ever fills in what's
-  missing under `--working-dir`; re-running it after a partial or interrupted run
-  resumes rather than restarting.
+- **Skips existing files.** `download` only fills in what's missing under
+  `--working-dir`, so re-running it after a partial or interrupted run resumes
+  rather than restarting. To fetch one file again, delete it and rerun.
 - **Each zipped aux source is extracted as soon as it downloads**, by the same
   worker. If its download fails, the run summary records its extraction as
   `not attempted (download failed)`.
@@ -44,7 +43,7 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
 - **`-k planet` goes through `aria2c`, not a plain HTTP GET.** Geofabrik extracts
   publish exactly one URL each, so any non-`planet` key keeps using the original
   single-stream `requests` downloader. For `planet` specifically,
-  `abt/download/planet_mirrors.py` queries the ~11 known public planet mirrors
+  `abt/download/planet_mirrors.py` queries the public planet mirrors it knows
   concurrently, cross-checks their reported MD5/date/size to agree on one current
   file, and hands every URL serving it to `aria2c` at once — which downloads
   segments from all of them in parallel, aggregating their bandwidth instead of
@@ -68,7 +67,8 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
     The full set of valid `-k`/`--osm-key` values is Geofabrik's live index at
     `https://download.geofabrik.de/index-v1.json` (each entry's `id` field is a
     valid key); the corresponding PBF is published at
-    `https://download.geofabrik.de/<id>-latest.osm.pbf`.
+    `https://download.geofabrik.de/<id>-latest.osm.pbf`. For the error an unknown
+    key gives, see [Troubleshooting](../reference/troubleshooting.md#geofabrik-keys).
 
 ## Aux cache
 
@@ -160,4 +160,8 @@ Pays, as the [release bucket](publish.md#the-release-layout) needs.
   needs for `-k planet`.
 - [Auxiliary Data](../schema/aux-data.md) — the `import/aux_data/*.json` config
   format this stage downloads sources for.
+- [Working Directory](../overview/working-directory.md) — where the downloads land,
+  and what a rerun skips.
+- [Troubleshooting](../reference/troubleshooting.md#download-and-import) — a planet
+  download by accident, a failed source, a cached copy to replace.
 - [Import](import.md) — the next pipeline stage, which loads what `download` fetched.

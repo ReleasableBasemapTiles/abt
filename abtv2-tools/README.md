@@ -2,7 +2,7 @@
 
 > **Source of truth:** this directory is developed in [ReleasableBasemapTiles/abt](https://github.com/ReleasableBasemapTiles/abt/tree/main/abtv2-tools) and mirrored to [ReleasableBasemapTiles/abtv2-tools](https://github.com/ReleasableBasemapTiles/abtv2-tools) on every merge to `main`. Open issues and pull requests against abt.
 
-Modular pipeline for building vector tilesets from OpenStreetMap and other open data. Chains together open-source utilities (imposm3, GDAL/`ogr2ogr`, tippecanoe, `tile-join`, and a Rust `vundler`) to produce Mapbox vector tilesets (`.mbtiles`) and Esri Vector Tile Package-like bundles.
+Modular pipeline for building vector tilesets from OpenStreetMap and other open data. Chains together open-source utilities (imposm3, GDAL/`ogr2ogr`, tippecanoe, `tile-join`, the `pmtiles` CLI, and a Rust `vundler`) to produce Mapbox vector tilesets (`.mbtiles`), PMTiles archives and Esri Compact Cache V2 tile bundles, and to publish a three-projection build to an S3 release layout.
 
 Entry point: `python abt-tools.py <command> [options]`
 
@@ -21,7 +21,9 @@ Full documentation for this directory lives under the workspace [`docs/`](https:
 
 ## Dependencies
 
-Python 3.15, PostgreSQL >=16 / PostGIS >=3.4, GDAL (`ogr2ogr`) >=3.9.2, imposm3 >=0.14, tippecanoe >=2.76, `aria2` (`aria2c`, only needed for `download -k planet`). Python packages: [`env.yaml`](env.yaml) (conda/micromamba) or [`requirements-dev.txt`](requirements-dev.txt) (pip). For a from-scratch Ubuntu 26.04 host, [`setup_ubuntu.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/setup_ubuntu.sh) automates all of this — see [Ubuntu Setup](https://ReleasableBasemapTiles.github.io/abt/install/ubuntu/).
+Python 3.15, PostgreSQL >=16 / PostGIS >=3.4, GDAL (`ogr2ogr`) >=3.9.2 with PROJ >=9.8, imposm3 >=0.14, tippecanoe >=2.76, `aria2` (`aria2c`, only needed for `download -k planet`). Two stages need a tool of their own: `vundler` runs the `abt-vundler` binary, built from [`vundler-rs/`](vundler-rs/) with a Rust toolchain, and `pmtiles` runs the `pmtiles` CLI ([protomaps/go-pmtiles](https://github.com/protomaps/go-pmtiles)). [Prerequisites](https://ReleasableBasemapTiles.github.io/abt/install/prerequisites/) has the full list.
+
+Python packages: [`env.yaml`](env.yaml) (conda/micromamba) is the environment the pipeline runs in, GDAL included. [`requirements-dev.txt`](requirements-dev.txt) (pip) covers the tests and CI, and has no GDAL. For a from-scratch Ubuntu 26.04 host, [`setup_ubuntu.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/setup_ubuntu.sh) automates all of this — see [Ubuntu Setup](https://ReleasableBasemapTiles.github.io/abt/install/ubuntu/).
 
 ## Tests
 

@@ -1,3 +1,4 @@
+import time
 import typer
 from datetime import datetime, timezone
 from typing import Annotated, List, Optional
@@ -106,12 +107,18 @@ def init_bundler(
     )
     print("--- Bundling tile layers ---")
     print(f"--- Log directory: {bundle.bundled_dir} ---")
+    # Timed like every other stage's tasks. The join is this command's only
+    # task and runs for hours on a planet bundle; without a duration its
+    # summary can't show where the bundler stands among the stages.
+    started = time.monotonic()
     try:
         export_bundled(bundle)
-        reporter.record(stage="bundle", task="tile_join", status="SUCCESS")
+        reporter.record(stage="bundle", task="tile_join", status="SUCCESS", duration_s=time.monotonic() - started)
         print("--- Bundler complete ---")
     except Exception as e:
-        reporter.record(stage="bundle", task="tile_join", status="FAILED", error=str(e))
+        reporter.record(
+            stage="bundle", task="tile_join", status="FAILED", error=str(e), duration_s=time.monotonic() - started
+        )
         raise
     finally:
         reporter.write_summary(processing_directory.summary_file)

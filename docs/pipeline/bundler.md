@@ -2,9 +2,8 @@
 
 `bundler` joins every per-layer `mbtiles/*.mbtiles` (or `.btis`) file
 [`export`](export.md) produced into a single package via `tile-join`, and stamps
-descriptive metadata into the result. Like [`import`](import.md) and
-[`carto`](carto.md), it always rebuilds from scratch rather than incrementally
-updating an existing bundle.
+descriptive metadata into the result. Every run joins the full set of inputs
+again: see [What reruns skip](../overview/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q path ...] [-o output_name] [-z max_zoom] [--data-version YYYY-MM-DD.N]
@@ -16,7 +15,7 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
 |---|---|---|---|
 | `-w`, `--working-dir` | yes | — | Root directory; reads `mbtiles/*` from here, writes to `bundled/`. |
 | `-s`, `--schema-dir` | yes | — | Schema/config directory; reads `tile-metadata/metadata.py` from here (required — see below). |
-| `-p`, `--pg-config` | no | `env` | PostgreSQL connection — `env` or `<host>,<port>,<user>,<password>,<dbname>`. |
+| `-p`, `--pg-config` | no | `env` | PostgreSQL connection — `env` or `<host>,<port>,<user>,<password>,<dbname>`. `bundler` runs no query of its own, but it reads the setting the way `export` does, and an explicit string is still test-connected: see [Configuration](../install/configuration.md#postgresql-connection). |
 | `-q`, `--additional-mbtiles` | no | none | Path to an externally-produced mbtiles file to fold into the bundle (e.g. contours, or [Overture buildings](overture.md)). Repeatable for more than one. |
 | `-o`, `--output-name` | no | `joined.mbtiles` | Overrides the output filename; used exactly as given. |
 | `-z`, `--max-zoom` | no | none (no cap) | Caps the bundle at a given zoom level by pre-trimming every input with SQLite before `tile-join` runs — e.g. for a smaller "RBT Small" package. |
@@ -24,8 +23,6 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
 
 ## Notable behavior & edge cases
 
-- **Always rebuilds from scratch.** There's no incremental bundling — every run
-  re-joins the full set of inputs.
 - **Keeps the previous bundle until the new one is finished.** `tile-join`
   writes to `bundled/.partial/<output name>`, the metadata is rewritten there,
   and the file is moved to `bundled/<output name>` last. A run that fails or is
@@ -88,6 +85,8 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> [-p pg_config] [-q 
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `bundler` in context as part
   of a full run.
+- [Troubleshooting](../reference/troubleshooting.md#bundler-and-vundler) — the
+  errors this stage gives.
 - [Export](export.md) — the previous stage. [Vundler](vundler.md),
   [PMTiles](pmtiles.md) and [Publish](publish.md) — the stages that read the
   bundle.

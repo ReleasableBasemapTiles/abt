@@ -3,8 +3,8 @@
 This is background for anyone, human or agent, who is about to change this repo. It covers what
 the project produces, its vocabulary, how the pieces fit together, and why they are built the way
 they are. Operational rules and commands are in [CLAUDE.md](CLAUDE.md), and step-by-step guides
-are in `docs/`. Everything here was checked against the code on 2026-09-29. Where the prose docs
-and the code disagree, the code wins; see [Known doc drift](#known-doc-drift).
+are in `docs/`. It was last reviewed against the code on 2026-12-17. Where the prose docs
+and the code disagree, the code wins; `docs/project/known-issues.md` lists the drift that's known.
 
 ## What the project produces
 
@@ -158,7 +158,7 @@ except `vundler`'s. `docs/overview/working-directory.md` lists every file:
 
 ```text
 abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFILE, then it
-                             mounts one sub-app per command (9 in all)
+                             mounts one sub-app per command
   abt/cli_funcs/<stage>.py   parses flags (from utils/fields.py), calls init_*(), sets the exit code
     engine module            builds command lines or SQL from the schema config
       run_subprocess()       runs ogr2ogr, tippecanoe, tile-join, imposm, abt-vundler, or
@@ -230,12 +230,14 @@ abt-tools.py                 the root Typer app. Its callback raises RLIMIT_NOFI
 
 ### Failure semantics
 
-Every command except `vundler` records each task's outcome and `duration_s` in `RunReporter`.
-When a step fails, the task's later steps are recorded `FAILED` as `not attempted (<stage>
-failed)`, and `carto` also records every script under `carto_scripts`. A command exits with code
-1 if it raises an exception or if `overall_status` isn't `SUCCESS`; `vundler` exits 1 only if it
-raises. When something fails, read `logs/<run_id>/summary.json` first, then the failed task's
-`*.log`.
+Every command except `vundler` and `debug_aux_import` records each task's outcome and
+`duration_s` in a `RunReporter`, which writes `logs/<run_id>/summary.json`. `publish --preflight`
+reads no build and writes none. When a step fails, the task's later steps are recorded `FAILED`
+as `not attempted (<stage> failed)`, and `carto` also records every script under
+`carto_scripts`. A command exits with code 1 if it raises an exception or if `overall_status`
+isn't `SUCCESS`; `vundler` and `debug_aux_import` exit 1 only if they raise. When something
+fails, read `logs/<run_id>/summary.json` first, then the failed task's `*.log`.
+`docs/reference/troubleshooting.md` says where each command writes its logs.
 
 Some failures are quiet, or show up only a stage later:
 
@@ -343,7 +345,7 @@ The script runs seven steps:
 | Flag | Effect |
 |---|---|
 | `--projections "3857 3395 4087"` | Sets which projections to build. |
-| `--overture [list]` | Adds the Overture buildings. |
+| `--overture [list]` | Adds the Overture buildings. On a rerun it tiles only the projections whose `building_polygon_<srs>.mbtiles` is missing. |
 | `--overture-clean` | Like `--overture`, and also deletes each projection's `.fgb` shards once that projection is tiled. |
 | `--contours <dir>` | Adds contours from `<dir>`. |
 | `--from export` | Skips steps 1–3. A preflight first runs `ogrinfo` to confirm that every `.fgb` exists and is readable. |
@@ -395,7 +397,8 @@ The scripts in `rbt-schema/scripts/overture/` build the buildings layer without 
 2. `tile.sh` runs tippecanoe on the shards, writing to `<data_dir>/.partial/`.
 3. `tag_crs.py` writes `crs` into each non-3857 output. It uses only the standard library.
    Only then does `tile.sh` move the file to `<data_dir>/building_polygon_<srs>.mbtiles`, so a
-   killed run leaves nothing there for `init.sh`'s `overture_already_tiled` check to skip on.
+   killed run leaves nothing there. That matters because `init.sh --overture` takes a file at
+   that path as finished: on a rerun it tiles only the projections that have none.
 
 `lock.sh` takes an `flock` on the data dir so that two runs can't write to it at the same time.
 The pipeline needs `duckdb` and the AWS CLI. That's why `setup_ubuntu.sh` installs both, even
@@ -448,10 +451,11 @@ The tests, from narrowest to widest scope:
     holds `abtv2-tools@eeb8f4a`, the only reconciliation so far.
   - Publishing runs on every push to `main` and nightly at 06:37 UTC. It uses a token stored in
     the `subtree-sync` environment.
-- **Releases.** git-cliff builds `CHANGELOG.md` from Conventional Commits on every push to `main`
-  and on every `v*` tag. Every PR so far has been merged with a merge commit, which git-cliff
-  skips, so each commit on a PR branch becomes its own changelog line. Version 2.0.0 was cut on
-  2026-09-17. GitHub Releases are created by hand.
+- **Releases.** git-cliff builds `CHANGELOG.md` from Conventional Commits on every push to
+  `main`, on every `v*` tag, and when a GitHub release is published. PRs are merged with a merge
+  commit and never squashed (`CONTRIBUTING.md` has the rule). git-cliff skips the merge commit,
+  so each commit on a PR branch becomes its own changelog line. Version 2.0.0 was
+  cut on 2026-09-17. GitHub Releases are created by hand.
   Commits from before 2026-09-17 don't follow Conventional Commits, so older `git log` subjects
   look inconsistent.
 - **Design history.** `.cursor/plans/*.plan.md` holds the design plan for each major change. Read
@@ -473,7 +477,10 @@ The tests, from narrowest to widest scope:
   the root `tests/` suite, and added the Tests workflow, which runs every suite in CI. The
   November 2026 review (`docs/project/code-review-2026-11.md`) made the bundle, the Overture
   tileset and `summary.json` appear only when complete, added the `init.sh` lock, and left 32
-  of its 43 findings as recommendations.
+  of its 43 findings as recommendations. The December 2026 review
+  (`docs/project/code-review-2026-12.md`) made four SQL changes that leave every row the same,
+  had `init.sh` source the tool I/O settings itself, regrouped the docs navigation, and moved
+  the list of open items to `docs/project/known-issues.md`.
 
 ## Hosts and sizing
 
@@ -494,7 +501,8 @@ cover:
 - the Rust toolchain and `abt-vundler`
 - a micromamba environment built from `env.yaml`
 - `/etc/profile.d/99-abt-io-tuning.sh`, the I/O settings GDAL, SQLite and imposm read from the
-  environment
+  environment. Every login shell sources it, and `init.sh` sources it itself when it can read
+  it, so a build started from cron or a systemd unit gets the settings too.
 
 A fresh cluster gets a stock Ubuntu cluster's authentication: `peer` on the local socket and
 `scram-sha-256` over TCP (`PG_AUTH_LOCAL` and `PG_AUTH_HOST`; `trust` for both restores the rules
@@ -517,46 +525,15 @@ Minimum tool versions: PostgreSQL 16 with PostGIS 3.4, GDAL 3.9.2, imposm3 0.14,
 
 ## Known issues and open decisions
 
-These findings from the code review (`docs/project/code-review-findings.md`) are still open. The
-September 2026 review fixed R4 and R6 and says R1–R3 stand by design, though the findings table
-still marks them Open. The rest wait on a decision.
+`docs/project/known-issues.md` is the one list of what is still open from the four code reviews,
+with each item's status. Its "Don't fix in passing" section holds the items that wait on a
+decision or change what a tile holds: R5 and R7-R10, L6 and L13, P30 and P32, and the SQL that
+changes output. Raise those rather than fixing them. The review pages themselves
+(`docs/project/code-review-*.md`) are records of their dates and aren't kept current.
 
-| # | Issue |
-|---|---|
-| R1 | For an orphaned `map` row, Rust writes an empty `.bundle` file; Python writes nothing. |
-| R2 | At zoom 17 and above, bundle filenames grow past `R####C####` (in both implementations). |
-| R3 | A missing `metadata` table makes both implementations fail. |
-| R5 | `with self.conn as conn:` doesn't close psycopg2 connections, so `osm_populated`, `reset_aux_schema`, `test_sql`, and `execute_sql` (which `runSQLScript` calls) each leak one connection per call. `table_sizes` closes its own. |
-| R7 | Flag strings are split on spaces instead of with `shlex.split`. |
-| R8 | `layer_id` and attribute names go into SQL identifiers unescaped. The risk is low because the config is static. |
-| R9 | Loggers don't create their log directories, so every caller has to. |
-| R10 | Loggers are cached for the whole process by stage and name, so a later call with a different directory keeps writing to the first one. |
-
-The "Report only" section of `docs/project/code-review-2026-09.md` holds newer open decisions.
-Among them: sequential `carto` never creates the plan's extensions (`004` and `014` need
-`pg_trgm`); the `dblink` connection strings name no user; `init.sh --from` can't restart between
-download and export; the Overture scripts have shellcheck findings, so CI skips them; and several
-SQL behaviors change the output.
-
-`docs/project/code-review-2026-11.md` lists 32 more recommendations (L, P and O numbers). Two of
-them wait on a decision and shouldn't be changed in passing: whether `import -f` should drop the
-`backup` schema imposm leaves (L6), and the licence entries missing from the tile metadata (L13).
-L4, the upload default, was settled by the `publish` stage: nothing is written to S3 without
-`--publish`.
-
-### Known doc drift
-
-Two items are known as of 2026-11-19. If you find prose that disagrees with the code and can't
-fix it in the same change, list it here.
-
-- The `-- Sources:` header lines of `carto_sql/003`, `006`, `023`, `025`, and `026` don't match
-  the `osm.*` and `aux_data.*` tables those scripts read. `docs/schema/database.md` is generated
-  from the headers, so its source lists for those layers are wrong too (finding L19 in
-  `docs/project/code-review-2026-11.md`).
-- The comment above `ABT_REPO` in `setup_ubuntu.sh` says the repository is private. It's public,
-  and the default is still the deploy-key SSH alias `git@abt:…`, which a host without that alias
-  can't clone from. The README quick start clones over HTTPS and runs the script from the
-  checkout instead.
+When you close an item, update its row on that page in the same change. Prose that disagrees
+with the code, and that you can't fix in the same change, goes in that page's "Known doc drift"
+section.
 
 ## Where to start
 

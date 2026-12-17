@@ -43,9 +43,29 @@ if [[ -s "$OUTDIR/RELEASE" ]]; then
 fi
 echo "$RELEASE" > "$OUTDIR/RELEASE"
 
-aws s3 sync --no-sign-request \
+# aws s3 sync makes 10 requests at once unless told otherwise, on any host:
+# $JOBS sized only the sharding below, so the download ran at the CLI's
+# default while the cores it was about to use sat idle. A throwaway config
+# file raises that for this one command without touching the operator's own
+# ~/.aws/config (same block as land_cover_extract.sh).
+#
+# xargs takes 0 jobs to mean "as many as you can"; the CLI has no such value
+# and fails the sync on it, so anything but a positive count leaves the
+# download at the CLI's own 10.
+SYNC_REQUESTS="$JOBS"
+[[ "$SYNC_REQUESTS" =~ ^[1-9][0-9]*$ ]] || SYNC_REQUESTS=10
+SYNC_CONFIG="$(mktemp "${TMPDIR:-/tmp}/abt-overture-aws.XXXXXX")"
+trap 'rm -f "$SYNC_CONFIG"' EXIT
+printf '[default]\ns3 =\n  max_concurrent_requests = %s\n  multipart_chunksize = 64MB\n' "$SYNC_REQUESTS" > "$SYNC_CONFIG"
+
+# The throwaway file holds only [default]. A profile named in AWS_PROFILE is
+# defined in the operator's own config, so with it set the CLI stops on "The
+# config profile (...) could not be found" before it makes a request. The
+# sync is unsigned and needs no profile: run it without one.
+env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE AWS_CONFIG_FILE="$SYNC_CONFIG" aws s3 sync --no-sign-request \
   s3://overturemaps-us-west-2/release/$RELEASE/theme=buildings/type=building/ \
   "$OUTDIR/overture-buildings/"
+rm -f "$SYNC_CONFIG"
 
 # One shard.sh pass per requested projection. "3857" means shard.sh's own
 # identity path (no reprojection, TARGET_SRS left at its 4326 default) into

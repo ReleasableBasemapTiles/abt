@@ -118,6 +118,50 @@ def test_execute_publishes_and_records_it(build, s3, git_tag):
     assert [(s["stage"], s["status"]) for s in summary["stages"]] == [("publish", "SUCCESS")]
 
 
+def _only_task(build):
+    summary = json.loads(next((build / "logs").glob("*/summary.json")).read_text())
+    (stage,) = summary["stages"]
+    (task,) = stage["tasks"]
+    return stage["stage"], task
+
+
+@pytest.mark.parametrize("execute, stage", [(True, "publish"), (False, "plan")])
+def test_the_summary_records_how_long_the_run_took(build, s3, git_tag, monkeypatch, execute, stage):
+    # The uploads are tens of gigabytes; the duration is what lets a run be
+    # compared with the last one, and a dry run with its publish.
+    clock = iter([50.0, 95.25])
+    monkeypatch.setattr(publish_cli.time, "monotonic", lambda: next(clock))
+    run(build, styles_version="1.4.0", execute=execute)
+    assert _only_task(build) == (stage, {"task": NEW, "status": "SUCCESS", "duration_s": 45.25})
+
+
+def test_a_dry_run_that_cannot_reach_s3_still_records_its_duration(build, monkeypatch):
+    def no_credentials():
+        raise NoCredentialsError()
+
+    clock = iter([10.0, 10.5])
+    monkeypatch.setattr(publish_cli.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(publish_cli, "make_s3_client", lambda: FakeS3())
+    monkeypatch.setattr(publish_cli, "caller_identity", no_credentials)
+    run(build)
+    assert _only_task(build) == ("plan", {"task": NEW, "status": "SUCCESS", "duration_s": 0.5})
+
+
+def test_a_failed_publish_records_how_long_it_ran(build, monkeypatch, git_tag):
+    class FailingS3(FakeS3):
+        def upload_file(self, *args, **kwargs):
+            raise RuntimeError("connection reset")
+
+    clock = iter([0.0, 600.0])
+    monkeypatch.setattr(publish_cli.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(publish_cli, "make_s3_client", lambda: FailingS3(published_release(OLD)))
+    monkeypatch.setattr(publish_cli, "caller_identity", lambda: "arn")
+    with pytest.raises(RuntimeError):
+        run(build, styles_version="1.4.0", execute=True)
+    stage, task = _only_task(build)
+    assert (stage, task["status"], task["duration_s"]) == ("publish", "FAILED", 600.0)
+
+
 def test_execute_without_a_styles_version_writes_nothing(build, s3, git_tag):
     with pytest.raises(PublishError, match="styles"):
         run(build, execute=True)

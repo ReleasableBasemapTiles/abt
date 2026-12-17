@@ -9,6 +9,7 @@ doesn't know is ignored without an error, so a typo here would tune nothing.
 
 import json
 import os
+import re
 import subprocess
 
 import pytest
@@ -29,12 +30,16 @@ IMPOSM_COORDS_OPTIONS = IMPOSM_OPTIONS | {"BunchSize", "BunchCacheCapacity"}
 
 
 def _exports(text: str) -> dict:
+    """Each variable the file exports, with the value it gets when nothing
+    set it first: the file writes NAME="${NAME:-value}"."""
     exports = {}
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("export "):
             name, value = line[len("export "):].split("=", 1)
-            exports[name] = value.strip('"')
+            value = value.strip('"')
+            default = re.fullmatch(r"\$\{%s:-(.*)\}" % re.escape(name), value)
+            exports[name] = default.group(1) if default else value
     return exports
 
 
@@ -101,6 +106,32 @@ def test_the_env_file_is_valid_posix_sh(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"{tmp_path} /etc/abt/imposm-cache.json 1"
+
+
+def test_a_value_exported_before_the_file_is_sourced_survives(tmp_path):
+    # init.sh sources the file on every start, so a build started as
+    # `OGR_PG_CURSOR_PAGE=50000 bash init.sh` to try another fetch size would
+    # otherwise be put back to the file's value without a word.
+    env_file = tmp_path / "io.sh"
+    env_file.write_text(call("io_tuning_env", str(tmp_path), "/etc/abt/imposm-cache.json", "true") + "\n")
+    names = (
+        "OGR_PG_CURSOR_PAGE", "OGR_SQLITE_CACHE", "OGR_SQLITE_SYNCHRONOUS", "CPL_TMPDIR", "SQLITE_TMPDIR",
+        "IMPOSM_CACHE_CONFIG", "PYTHON_JIT",
+    )
+    probe = '. "$1" && echo "' + " ".join(f"${name}" for name in names) + '"'
+    clean = {k: v for k, v in os.environ.items() if k not in names}
+
+    def sourced(**preset: str) -> list:
+        result = subprocess.run(
+            ["sh", "-c", probe, "_", str(env_file)],
+            capture_output=True, text=True, timeout=30, env={**clean, **preset},
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout.split()
+
+    assert sourced() == ["10000", "1024", "OFF", str(tmp_path), str(tmp_path), "/etc/abt/imposm-cache.json", "1"]
+    mine = {name: f"mine-{index}" for index, name in enumerate(names)}
+    assert sourced(**mine) == list(mine.values())
 
 
 def test_a_large_host_gets_an_imposm_cache_config_with_keys_imposm_reads():

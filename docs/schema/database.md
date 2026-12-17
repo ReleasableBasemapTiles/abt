@@ -20,8 +20,8 @@ schema supports.
 
 | Schema | Loaded by | Contents |
 |---|---|---|
-| `osm` | `import` (imposm3) | 26 distinct OSM source tables referenced below |
-| `aux_data` | `import` (ogr2ogr) | 38 distinct auxiliary source tables referenced below (Natural Earth, NGA GeoNames, OurAirports, FieldMaps, USGS, DoS LSIB, DISDI/MIRTA, OSM coastline/ocean extracts, and any bundled `static_data/` file) — see [Auxiliary Data](aux-data.md) |
+| `osm` | `import` (imposm3) | 30 distinct OSM source tables referenced below |
+| `aux_data` | `import` (ogr2ogr) | 40 distinct auxiliary source tables referenced below (Natural Earth, NGA GeoNames, OurAirports, FieldMaps, USGS, DoS LSIB, DISDI/MIRTA, OSM coastline/ocean extracts, and any bundled `static_data/` file) — see [Auxiliary Data](aux-data.md) |
 | `water` | `carto` (SQL transforms) | Intermediate staging tables/views for the `water`-owned layer(s) below |
 | `transportation` | `carto` (SQL transforms) | Intermediate staging tables/views for the `transportation`-owned layer(s) below |
 | `landuse` | `carto` (SQL transforms) | Intermediate staging tables/views for the `landuse`-owned layer(s) below |
@@ -76,6 +76,7 @@ flowchart LR
         aux_data_nga_geonames_hydrographic["aux_data.nga_geonames_hydrographic"]
         aux_data_usgs_domestic_names["aux_data.usgs_domestic_names"]
         aux_data_ne_10m_geography_marine_polys["aux_data.ne_10m_geography_marine_polys"]
+        aux_data_ne_10m_lakes["aux_data.ne_10m_lakes"]
         aux_data_ne_10m_bathymetry_k_200["aux_data.ne_10m_bathymetry_k_200"]
         aux_data_ne_10m_bathymetry_j_1000["aux_data.ne_10m_bathymetry_j_1000"]
         aux_data_ne_10m_bathymetry_i_2000["aux_data.ne_10m_bathymetry_i_2000"]
@@ -120,6 +121,7 @@ flowchart LR
     aux_data_nga_geonames_hydrographic -->|"global coverage minus US"| script_006_geonames_hydrographic
     aux_data_usgs_domestic_names -->|"US coverage"| script_006_geonames_hydrographic
     aux_data_ne_10m_geography_marine_polys -->|"curated major water bodies"| script_006_geonames_hydrographic
+    aux_data_ne_10m_lakes -->|"curated lakes"| script_006_geonames_hydrographic
     export_hydrographic_label["export.hydrographic_label"]
     script_006_geonames_hydrographic --> export_hydrographic_label
     script_033_culvert["Culvert Points<br/>(033_culvert.sql)"]
@@ -152,7 +154,7 @@ flowchart LR
 | `export.ocean_polygon` | `005a_water_polygon.sql` | `osm.osm_water_polygon`<br/>`aux_data.osm_ocean`<br/>`aux_data.ne_50m_ocean`<br/>`aux_data.ne_50m_lakes` | `water.water_surface`<br/>`water.valid_ocean`<br/>`water.water_surface_parts`<br/>`water.inland_water_intermittent_parts`<br/>`water.water_polygon_parts` | polygon | 0–13 | Yes |
 | `export.water_polygon` | `005a_water_polygon.sql` | `osm.osm_water_polygon`<br/>`aux_data.osm_ocean`<br/>`aux_data.ne_50m_ocean`<br/>`aux_data.ne_50m_lakes` | `water.water_surface`<br/>`water.valid_ocean`<br/>`water.water_surface_parts`<br/>`water.inland_water_intermittent_parts`<br/>`water.water_polygon_parts` | polygon | 0–13 | Yes |
 | `export.water_line` | `005b_water_line.sql` | `osm.osm_waterway_relation`<br/>`osm.osm_waterway_linestring` | `water.waterway_relation_union` | linestring | 6–13 | Yes |
-| `export.hydrographic_label` | `006_geonames_hydrographic.sql` | `aux_data.nga_geonames_hydrographic` (global coverage minus US)<br/>`aux_data.usgs_domestic_names` (US coverage)<br/>`aux_data.ne_10m_geography_marine_polys` (curated major water bodies) | — | point | 0–13 | Yes |
+| `export.hydrographic_label` | `006_geonames_hydrographic.sql` | `aux_data.nga_geonames_hydrographic` (global coverage minus US)<br/>`aux_data.usgs_domestic_names` (US coverage)<br/>`aux_data.ne_10m_geography_marine_polys` (curated major water bodies)<br/>`aux_data.ne_10m_lakes` (curated lakes) | — | point | 0–13 | Yes |
 | `export.culvert_point` | `033_culvert.sql` | `osm.osm_water_point` | — | point | 9–13 | Yes |
 | `export.bathymetry_polygon` | `035_bathymetry.sql` | `aux_data.ne_10m_bathymetry_k_200`<br/>`aux_data.ne_10m_bathymetry_j_1000`<br/>`aux_data.ne_10m_bathymetry_i_2000`<br/>`aux_data.ne_10m_bathymetry_h_3000`<br/>`aux_data.ne_10m_bathymetry_g_4000`<br/>`aux_data.ne_10m_bathymetry_f_5000`<br/>`aux_data.ne_10m_bathymetry_e_6000`<br/>`aux_data.ne_10m_bathymetry_d_7000`<br/>`aux_data.ne_10m_bathymetry_c_8000`<br/>`aux_data.ne_10m_bathymetry_b_9000`<br/>`aux_data.ne_10m_bathymetry_a_10000` | `water.bathymetry_depth`<br/>`water.bathymetry_small` | polygon | 0–8 | Yes |
 
@@ -235,10 +237,13 @@ flowchart LR
 flowchart LR
     subgraph src_osm ["osm"]
         osm_osm_city_point["osm.osm_city_point"]
+        osm_osm_island_polygon["osm.osm_island_polygon"]
+        osm_osm_island_point["osm.osm_island_point"]
     end
     subgraph src_aux ["aux_data"]
         aux_data_nga_geonames_populated_places["aux_data.nga_geonames_populated_places"]
         aux_data_ne_10m_populated_places["aux_data.ne_10m_populated_places"]
+        aux_data_ne_10m_geography_regions_polys["aux_data.ne_10m_geography_regions_polys"]
         aux_data_fieldmaps_adm0_lines["aux_data.fieldmaps_adm0_lines"]
         aux_data_fieldmaps_adm0_points["aux_data.fieldmaps_adm0_points"]
         aux_data_fieldmaps_adm0_polygon["aux_data.fieldmaps_adm0_polygon"]
@@ -254,6 +259,9 @@ flowchart LR
     osm_osm_city_point --> script_026_places
     aux_data_nga_geonames_populated_places --> script_026_places
     aux_data_ne_10m_populated_places --> script_026_places
+    osm_osm_island_polygon -->|"island labels"| script_026_places
+    osm_osm_island_point -->|"island labels"| script_026_places
+    aux_data_ne_10m_geography_regions_polys -->|"island groups"| script_026_places
     export_place_labels["export.place_labels"]
     script_026_places --> export_place_labels
     script_027_admin["Admin Boundaries and Labels<br/>(027_admin.sql)"]
@@ -283,7 +291,7 @@ flowchart LR
 
 | Export view | Built by | Sources | Intermediates | Geometry | Zoom | Tiled |
 |---|---|---|---|---|---|---|
-| `export.place_labels` | `026_places.sql` | `osm.osm_city_point`<br/>`aux_data.nga_geonames_populated_places`<br/>`aux_data.ne_10m_populated_places` | — | point | 3–13 | Yes |
+| `export.place_labels` | `026_places.sql` | `osm.osm_city_point`<br/>`aux_data.nga_geonames_populated_places`<br/>`aux_data.ne_10m_populated_places`<br/>`osm.osm_island_polygon` (island labels)<br/>`osm.osm_island_point` (island labels)<br/>`aux_data.ne_10m_geography_regions_polys` (island groups) | — | point | 3–13 | Yes |
 | `export.adm0_line` | `027_admin.sql` | `aux_data.fieldmaps_adm0_lines` (adm0 boundary lines)<br/>`aux_data.fieldmaps_adm0_points` (adm0 label points — edge-matched)<br/>`aux_data.fieldmaps_adm0_polygon` (adm0 polygons — area calc only)<br/>`aux_data.fieldmaps_adm1_lines` (adm1 boundary lines)<br/>`aux_data.fieldmaps_adm1_points` (adm1 label points — edge-matched)<br/>`aux_data.fieldmaps_adm2_lines` (adm2 boundary lines)<br/>`aux_data.fieldmaps_adm2_points` (adm2 label points — edge-matched)<br/>`aux_data.ne_10m_admin_0_countries` (adm0 label enrichment)<br/>`aux_data.nga_geonames_administrative_regions` (adm0 label enrichment)<br/>`aux_data.dos_lsib` (LSIB attestation + QA geometry) | — | linestring | 0–13 | Yes |
 | `export.adm0_label` | `027_admin.sql` | `aux_data.fieldmaps_adm0_lines` (adm0 boundary lines)<br/>`aux_data.fieldmaps_adm0_points` (adm0 label points — edge-matched)<br/>`aux_data.fieldmaps_adm0_polygon` (adm0 polygons — area calc only)<br/>`aux_data.fieldmaps_adm1_lines` (adm1 boundary lines)<br/>`aux_data.fieldmaps_adm1_points` (adm1 label points — edge-matched)<br/>`aux_data.fieldmaps_adm2_lines` (adm2 boundary lines)<br/>`aux_data.fieldmaps_adm2_points` (adm2 label points — edge-matched)<br/>`aux_data.ne_10m_admin_0_countries` (adm0 label enrichment)<br/>`aux_data.nga_geonames_administrative_regions` (adm0 label enrichment)<br/>`aux_data.dos_lsib` (LSIB attestation + QA geometry) | — | point | 0–13 | Yes |
 | `export.adm1_line` | `027_admin.sql` | `aux_data.fieldmaps_adm0_lines` (adm0 boundary lines)<br/>`aux_data.fieldmaps_adm0_points` (adm0 label points — edge-matched)<br/>`aux_data.fieldmaps_adm0_polygon` (adm0 polygons — area calc only)<br/>`aux_data.fieldmaps_adm1_lines` (adm1 boundary lines)<br/>`aux_data.fieldmaps_adm1_points` (adm1 label points — edge-matched)<br/>`aux_data.fieldmaps_adm2_lines` (adm2 boundary lines)<br/>`aux_data.fieldmaps_adm2_points` (adm2 label points — edge-matched)<br/>`aux_data.ne_10m_admin_0_countries` (adm0 label enrichment)<br/>`aux_data.nga_geonames_administrative_regions` (adm0 label enrichment)<br/>`aux_data.dos_lsib` (LSIB attestation + QA geometry) | — | linestring | 3–13 | Yes |
@@ -297,6 +305,8 @@ flowchart LR
 flowchart LR
     subgraph src_osm ["osm"]
         osm_osm_highway_linestring["osm.osm_highway_linestring"]
+        osm_osm_highway_relation["osm.osm_highway_relation"]
+        osm_osm_highway_polygon["osm.osm_highway_polygon"]
         osm_osm_railway_linestring["osm.osm_railway_linestring"]
         osm_osm_transportation_polygon["osm.osm_transportation_polygon"]
         osm_osm_transportation_point["osm.osm_transportation_point"]
@@ -307,11 +317,13 @@ flowchart LR
         osm_osm_pier_polygon["osm.osm_pier_polygon"]
     end
     subgraph src_aux ["aux_data"]
-        aux_data_fieldmaps_adm0_polygon["aux_data.fieldmaps_adm0_polygon"]
+        aux_data_ne_10m_admin_0_countries["aux_data.ne_10m_admin_0_countries"]
     end
     script_003_road["Road<br/>(003_road.sql)"]
     osm_osm_highway_linestring --> script_003_road
-    aux_data_fieldmaps_adm0_polygon --> script_003_road
+    osm_osm_highway_relation -->|"US route networks"| script_003_road
+    osm_osm_highway_polygon -->|"road_polygon"| script_003_road
+    aux_data_ne_10m_admin_0_countries -->|"USA boundary"| script_003_road
     inter_transportation_usa_boundary["transportation.usa_boundary"]
     script_003_road --> inter_transportation_usa_boundary
     export_road_line["export.road_line"]
@@ -354,8 +366,8 @@ flowchart LR
 
 | Export view | Built by | Sources | Intermediates | Geometry | Zoom | Tiled |
 |---|---|---|---|---|---|---|
-| `export.road_line` | `003_road.sql` | `osm.osm_highway_linestring`<br/>`aux_data.fieldmaps_adm0_polygon` | `transportation.usa_boundary` | linestring | 6–13 | Yes |
-| `export.road_polygon` | `003_road.sql` | `osm.osm_highway_linestring`<br/>`aux_data.fieldmaps_adm0_polygon` | `transportation.usa_boundary` | polygon | 12–13 | Yes |
+| `export.road_line` | `003_road.sql` | `osm.osm_highway_linestring`<br/>`osm.osm_highway_relation` (US route networks)<br/>`osm.osm_highway_polygon` (road_polygon)<br/>`aux_data.ne_10m_admin_0_countries` (USA boundary) | `transportation.usa_boundary` | linestring | 6–13 | Yes |
+| `export.road_polygon` | `003_road.sql` | `osm.osm_highway_linestring`<br/>`osm.osm_highway_relation` (US route networks)<br/>`osm.osm_highway_polygon` (road_polygon)<br/>`aux_data.ne_10m_admin_0_countries` (USA boundary) | `transportation.usa_boundary` | polygon | 12–13 | Yes |
 | `export.yard_label` | `004_railway.sql` | `osm.osm_railway_linestring`<br/>`osm.osm_transportation_polygon`<br/>`osm.osm_transportation_point` | `transportation.railway_normalized` | point | 10–13 | Yes |
 | `export.rail_line` | `004_railway.sql` | `osm.osm_railway_linestring`<br/>`osm.osm_transportation_polygon`<br/>`osm.osm_transportation_point` | `transportation.railway_normalized` | linestring | 7–13 | Yes |
 | `export.transportation_station_polygon` | `004_railway.sql` | `osm.osm_railway_linestring`<br/>`osm.osm_transportation_polygon`<br/>`osm.osm_transportation_point` | `transportation.railway_normalized` | polygon | 11–13 | Yes |
@@ -461,6 +473,7 @@ flowchart LR
     script_025_sports["Sports and Recreation<br/>(025_sports.sql)"]
     osm_osm_builtup_area --> script_025_sports
     osm_osm_park_polygon --> script_025_sports
+    osm_osm_landuse_polygon -->|"pitches"| script_025_sports
     export_stadium_polygon["export.stadium_polygon"]
     script_025_sports --> export_stadium_polygon
     export_stadium_label["export.stadium_label"]
@@ -476,10 +489,10 @@ flowchart LR
 | `export.builtup_polygon` | `007_builtup_area.sql` | `osm.osm_builtup_area`<br/>`aux_data.overture_land_cover` | `landuse.builtuparea_osm`<br/>`landuse.builtuparea_overture`<br/>`landuse.bua_ov_opened`<br/>`landuse.bua_ov_final` | polygon | 4–13 | Yes |
 | `export.cemetery_polygon` | `024_cemetery.sql` | `osm.osm_landuse_polygon` | `landuse.tmp_cemetery_ranked` | polygon | 9–13 | Yes |
 | `export.cemetery_label` | `024_cemetery.sql` | `osm.osm_landuse_polygon` | `landuse.tmp_cemetery_ranked` | point | 9–13 | Yes |
-| `export.stadium_polygon` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon` | — | polygon | 9–13 | Yes |
-| `export.stadium_label` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon` | — | point | 9–13 | Yes |
-| `export.sports_ground` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon` | — | — | — | No — see [Carto SQL](carto-sql.md) |
-| `export.golf_course` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon` | — | — | — | No — see [Carto SQL](carto-sql.md) |
+| `export.stadium_polygon` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon`<br/>`osm.osm_landuse_polygon` (pitches) | — | polygon | 9–13 | Yes |
+| `export.stadium_label` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon`<br/>`osm.osm_landuse_polygon` (pitches) | — | point | 9–13 | Yes |
+| `export.sports_ground` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon`<br/>`osm.osm_landuse_polygon` (pitches) | — | — | — | No — see [Carto SQL](carto-sql.md) |
+| `export.golf_course` | `025_sports.sql` | `osm.osm_builtup_area`<br/>`osm.osm_park_polygon`<br/>`osm.osm_landuse_polygon` (pitches) | — | — | — | No — see [Carto SQL](carto-sql.md) |
 
 ## Infrastructure & utilities
 
@@ -600,7 +613,6 @@ flowchart LR
     subgraph src_osm ["osm"]
         osm_osm_utility_point["osm.osm_utility_point"]
         osm_osm_building_polygon["osm.osm_building_polygon"]
-        osm_osm_builtup_area["osm.osm_builtup_area"]
     end
     subgraph src_aux ["aux_data"]
         aux_data_mirtalocations_a["aux_data.mirtalocations_a"]
@@ -609,7 +621,6 @@ flowchart LR
     osm_osm_utility_point --> script_023_military
     osm_osm_building_polygon --> script_023_military
     aux_data_mirtalocations_a --> script_023_military
-    osm_osm_builtup_area --> script_023_military
     export_radar_label["export.radar_label"]
     script_023_military --> export_radar_label
     export_us_military_installations_polygon["export.us_military_installations_polygon"]
@@ -620,9 +631,9 @@ flowchart LR
 
 | Export view | Built by | Sources | Intermediates | Geometry | Zoom | Tiled |
 |---|---|---|---|---|---|---|
-| `export.radar_label` | `023_military.sql` | `osm.osm_utility_point`<br/>`osm.osm_building_polygon`<br/>`aux_data.mirtalocations_a`<br/>`osm.osm_builtup_area` | — | point | 8–13 | Yes |
-| `export.us_military_installations_polygon` | `023_military.sql` | `osm.osm_utility_point`<br/>`osm.osm_building_polygon`<br/>`aux_data.mirtalocations_a`<br/>`osm.osm_builtup_area` | — | polygon | 9–13 | Yes |
-| `export.us_military_installations_label` | `023_military.sql` | `osm.osm_utility_point`<br/>`osm.osm_building_polygon`<br/>`aux_data.mirtalocations_a`<br/>`osm.osm_builtup_area` | — | point | 9–13 | Yes |
+| `export.radar_label` | `023_military.sql` | `osm.osm_utility_point`<br/>`osm.osm_building_polygon`<br/>`aux_data.mirtalocations_a` | — | point | 8–13 | Yes |
+| `export.us_military_installations_polygon` | `023_military.sql` | `osm.osm_utility_point`<br/>`osm.osm_building_polygon`<br/>`aux_data.mirtalocations_a` | — | polygon | 9–13 | Yes |
+| `export.us_military_installations_label` | `023_military.sql` | `osm.osm_utility_point`<br/>`osm.osm_building_polygon`<br/>`aux_data.mirtalocations_a` | — | point | 9–13 | Yes |
 
 ## Points of interest
 

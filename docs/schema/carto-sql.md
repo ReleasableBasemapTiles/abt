@@ -1,14 +1,17 @@
 # Carto SQL
 
-`carto_sql/` holds 33 numbered SQL scripts, `000_update_aux_geom.sql` to
+`carto_sql/` holds the numbered SQL scripts, `000_update_aux_geom.sql` to
 `099_update_geometry.sql`, that read `osm.*`/`aux_data.*` and build every
 `export.*` table — always as a
 `CREATE MATERIALIZED VIEW` (zero plain `CREATE VIEW` objects under `export`;
 every layer's data is materialized at [Carto](../pipeline/carto.md) time, not
 read live at export time). Every script's own header comment (`LAYER`/
-`Sources`/`Intermediates`, see below) is parsed to build the
-[Database Schema](database.md) page — a by-theme, source-to-view trace
-through all 60 `export.*` views.
+`Sources`/`Intermediates`, see [Script headers](adding-a-layer.md#script-headers))
+is parsed to build the [Database Schema](database.md) page — a by-theme,
+source-to-view trace through every `export.*` view. The
+[execution graph](#execution-graph) at the end of this page lists every script.
+
+To add or change a script, follow [Adding a Layer](adding-a-layer.md).
 
 Each script follows the same shape: a header comment naming the
 layer/schema/sources, then one or more
@@ -35,9 +38,11 @@ or `016`, `031` only exists as `.skip`'d — see
 `000_update_aux_geom.sql`/`001_set_schema.sql` (prefix) and
 `099_update_geometry.sql` (suffix) always run first/last, sequentially. The
 prefix normalizes every `aux_data.*` table's geometry column (renames to
-`geometry`, reprojects 3857→4326, indexes) and (re)creates the `export`
-schema; the suffix does the same normalization pass over `export.*` once
-every layer has been built.
+`geometry`, reprojects 3857→4326, indexes), creates the helper functions
+that more than one script calls, and (re)creates the `export` schema; the
+suffix does the same normalization pass over `export.*` once every layer has
+been built. A function that two scripts share belongs in the prefix: defined
+in one layer script, it would tie the other script to that script's group.
 
 Example (`001_set_schema.sql`, abridged):
 
@@ -55,27 +60,19 @@ COMMIT;
 ## `execution_plan.yml`
 
 Declares which of the remaining scripts can run concurrently against
-Postgres — 32 groups today, all independent except one real dependency.
-`abt-tools.py carto` uses it only when `-n/--carto-concurrency` is above 1.
-Without the file, or at `-n 1` (the default below 12 vCPUs), it runs every
-script in strict filename order. Groups start in the order listed, so the
-list puts the longest-running scripts first:
+Postgres. `abt-tools.py carto` uses it only when `-n/--carto-concurrency` is
+above 1. Without the file, or at `-n 1` (the default below 12 vCPUs), it runs
+every script in strict filename order.
 
-```yaml
-groups:
-  - [009_land_cover.sql]
-
-  # 005b reads water.classify_water_type(), a function created by 005a --
-  # a real execution-order dependency, not just a shared schema name.
-  - [005a_water_polygon.sql, 005b_water_line.sql]
-
-  # Everything else only ever shared a *schema name* with another script
-  # (e.g. 004_railway.sql creates transportation.railway_normalized, but
-  # never reads 003_road.sql's transportation.usa_boundary) -- now that
-  # custom_schemas above are created up front, each of these is independent.
-  - [003_road.sql]
-  - [017_utility_point.sql]
-```
+Under `groups`, each inner list is one group. Different groups run
+concurrently; the scripts inside a group run one after another. Nearly every
+script is a group of its own, because it reads only `osm.*` and `aux_data.*`
+and writes its own tables. The one ordered group is `007_builtup_area.sql`
+then `009a_land_cover_small.sql`: `009a` clips its land cover by
+`landuse.builtuparea_overture`, which `007` creates. Groups start in the
+order listed, so the list puts the longest-running scripts first. The
+[execution graph](#execution-graph) below is generated from the file and
+shows every group as it is today.
 
 It also lists every custom schema (`water`, `transportation`, `landuse`,
 `landcover`, `infrastructure`, `aeroway`, `dam`, `poi`) and extension
@@ -94,23 +91,18 @@ weights:
   005a_water_polygon.sql: 2
 ```
 
-Its own header documents exactly how to update it when `carto_sql` changes:
+Update the file whenever `carto_sql` changes. The comments at the end of the
+file give the rules in full; in short:
 
-```text
-# How to update this file when carto_sql changes:
-#   1. New script with no custom schema, reading only osm.*/aux_data.* and
-#      writing its own export.* tables: add it as its own single-item group.
-#   2. New script that creates a *new* custom schema: add the schema name to
-#      custom_schemas, add the script as its own group.
-#   3. New script that reads/writes a table (not just a schema name) created
-#      by another script: add it to that script's group, after it, in the
-#      same inner list.
-#   4. Deleted/renamed script: remove/update its entry above (and in
-#      weights, if it has one).
-#   5. When in doubt, add it as a new single-item group and grep the rest of
-#      carto_sql for its schema/table names to confirm nothing else depends
-#      on it.
-```
+- A new script that reads only `osm.*`/`aux_data.*` and writes its own
+  tables gets a group of its own.
+- A new script that reads or writes a table or function another script
+  creates goes in that script's group, after it. Sharing only a schema name
+  doesn't count.
+- A new custom schema goes in `custom_schemas`, and a new extension in
+  `extensions`.
+- A deleted, renamed or `.skip`'d script comes out of its group, and out of
+  `weights` if it has an entry there.
 
 When `carto` runs the groups, it first checks `execution_plan.yml` against
 the `*.sql` files present. A script on disk but missing from the plan, a
@@ -126,15 +118,17 @@ mode a build would use.
 
 **`carto_sql` can produce more `export.*` views than are actually tiled.**
 `025_sports.sql` builds `export.golf_course` and `export.sports_ground`, but
-neither has a matching `export/*.json`. Every one of the 62 files in
-`export/` does have a matching `CREATE MATERIALIZED VIEW export.<layer_id>`
-somewhere in `carto_sql`, but the reverse isn't guaranteed.
+neither has a matching `export/*.json`. Every file in `export/` does have a
+matching `CREATE MATERIALIZED VIEW export.<layer_id>` somewhere in
+`carto_sql`, but the reverse isn't guaranteed. The
+[Database Schema](database.md) overview counts both.
 
-!!! note "The binding is purely by naming convention"
-    `export/<layer_id>.json` ↔ `export.<layer_id>` — nothing enforces it, so
-    a typo in either place just makes a layer silently fail to
-    export/tile. See the [Layer Registry](layers.md) and
-    [Export](../pipeline/export.md).
+!!! note "The binding is by name, and checked in one direction"
+    An `export/*.json` file's `layer_id` field names the `export.<layer_id>`
+    view it tiles. `pytest tests` (see [Testing](../project/testing.md)),
+    which CI runs, fails if a `layer_id` has no view. The reverse isn't
+    checked: a view with no config is built and simply never tiled. See the
+    [Layer Registry](layers.md) and [Export](../pipeline/export.md).
 
 ## `carto_sql/static_data/`
 
@@ -162,45 +156,46 @@ flowchart TD
     setupSchemas --> prefix01
     prefix02["001_set_schema"]
     prefix01 --> prefix02
-    subgraph groupsBox ["31 independent groups -- concurrent, up to --carto-concurrency at a time"]
+    subgraph groupsBox ["32 groups -- concurrent, up to --carto-concurrency at a time"]
         group01["009_land_cover (weight 2)"]
-        group02["005a_water_polygon then 005b_water_line (weight 2)"]
+        group02["005a_water_polygon (weight 2)"]
         group03["003_road"]
         group04["017_utility_point"]
         group05["023_military"]
         group06["007_builtup_area then 009a_land_cover_small"]
         group07["004_railway"]
         group08["032_poi"]
-        group09["006_geonames_hydrographic"]
-        group10["008_glacier"]
-        group11["010_park"]
-        group12["011_lock"]
-        group13["012_port"]
-        group14["013_pipeline"]
-        group15["014_energy"]
-        group16["015_grain_storage"]
-        group17["018_powerline"]
-        group18["019_power_station"]
-        group19["020_pumping_station"]
-        group20["021_aeroway"]
-        group21["022_dam"]
-        group22["024_cemetery"]
-        group23["025_sports"]
-        group24["026_places"]
-        group25["027_admin"]
-        group26["028_ferry"]
-        group27["029_physical_labels"]
-        group28["030_pier"]
-        group29["033_culvert"]
-        group30["034_barrier"]
-        group31["035_bathymetry"]
+        group09["005b_water_line"]
+        group10["006_geonames_hydrographic"]
+        group11["008_glacier"]
+        group12["010_park"]
+        group13["011_lock"]
+        group14["012_port"]
+        group15["013_pipeline"]
+        group16["014_energy"]
+        group17["015_grain_storage"]
+        group18["018_powerline"]
+        group19["019_power_station"]
+        group20["020_pumping_station"]
+        group21["021_aeroway"]
+        group22["022_dam"]
+        group23["024_cemetery"]
+        group24["025_sports"]
+        group25["026_places"]
+        group26["027_admin"]
+        group27["028_ferry"]
+        group28["029_physical_labels"]
+        group29["030_pier"]
+        group30["033_culvert"]
+        group31["034_barrier"]
+        group32["035_bathymetry"]
     end
     prefix02 --> groupsBox
     suffix01["099_update_geometry"]
     groupsBox --> suffix01
 ```
 
-31 independent groups (from `execution_plan.yml`) run concurrently, up to `-n/--carto-concurrency` at a time, between a 2-script sequential prefix and a 1-script sequential suffix. Custom schemas/extensions are created once up front, before the prefix runs: `water`, `transportation`, `landuse`, `landcover`, `infrastructure`, `aeroway`, `dam`, `poi`, `dblink`, `pg_trgm`.
+32 groups (from `execution_plan.yml`) run concurrently, up to `-n/--carto-concurrency` at a time, between a 2-script sequential prefix and a 1-script sequential suffix. A group that lists more than one script runs them in order ("then" in the diagram). Custom schemas/extensions are created once up front, before the prefix runs: `water`, `transportation`, `landuse`, `landcover`, `infrastructure`, `aeroway`, `dam`, `poi`, `dblink`, `pg_trgm`.
 <!-- CARTO_DAG_END -->
 
 ## See also

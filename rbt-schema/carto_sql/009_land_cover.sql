@@ -97,6 +97,13 @@ WITH leafcycle AS (
     FROM osm.osm_landcover_polygon
     WHERE ST_GeometryType(geometry) IN ('ST_Polygon', 'ST_MultiPolygon')
       AND geometry IS NOT NULL
+    -- OFFSET 0 blocks subquery pullup. PostgreSQL inlines a CTE that is read
+    -- once, and classified reads this geometry three times (the area column,
+    -- the geometry column and the area test in WHERE), so without the fence
+    -- it runs ST_Transform three times per kept row. The cost is one
+    -- ST_Transform for each row classified then drops by subclass: the few
+    -- mapped values missing from its list.
+    OFFSET 0
 ),
 classified AS (
     SELECT
@@ -468,6 +475,12 @@ COMMIT;
 
 -- -----------------------------------------------------------------------------
 -- export.landcover_polygon — thin MV over landcover.leveled
+--
+-- Each OFFSET 0 blocks subquery pullup. Without them PostgreSQL flattens the
+-- three levels into one scan and re-evaluates each expression wherever its
+-- column is referenced: ST_Transform three times and the geodesic ST_Area
+-- twice for every row that passes the filter (once each in WHERE, then again
+-- for the area and geometry columns). Fenced, each runs once per row.
 -- -----------------------------------------------------------------------------
 
 BEGIN;
@@ -482,7 +495,9 @@ FROM (
         SELECT subclass, leaf_type, leaf_cycle, intermittent, z_level,
                ST_Transform(geometry, 4326)                             AS geometry
         FROM landcover.leveled
+        OFFSET 0
     ) t
+    OFFSET 0
 ) a
 WHERE area > 1;
 

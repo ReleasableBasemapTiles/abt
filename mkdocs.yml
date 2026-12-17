@@ -34,6 +34,8 @@ theme:
     - navigation.sections
     - navigation.expand
     - navigation.path
+    - navigation.indexes
+    - navigation.footer
     - navigation.top
     - navigation.tracking
     - search.suggest
@@ -46,7 +48,6 @@ theme:
     - content.tabs.link
     - content.tooltips
     - toc.follow
-    - toc.integrate
   icon:
     repo: fontawesome/brands/git-alt
     edit: material/pencil
@@ -54,6 +55,19 @@ theme:
   font:
     text: Roboto
     code: Roboto Mono
+
+# Files under docs/ that aren't pages. _snippets/ holds text that pages include
+# with pymdownx.snippets, and _hooks/ the build hooks below; without this both
+# were copied into the published site.
+exclude_docs: |
+  _snippets/
+  _hooks/
+
+# A link to a heading that doesn't exist is a warning, which --strict (as CI
+# builds) turns into a failure. Needs MkDocs 1.6.
+validation:
+  links:
+    anchors: warn
 
 # Build hooks -- regenerate reference pages from code/config at build time so
 # they can never drift from the source of truth. See each hook's own
@@ -95,6 +109,9 @@ markdown_extensions:
   - pymdownx.snippets:
       base_path: [".", "docs"]
       check_paths: true
+      # Appended to every page, so each abbreviation in it gets a hover
+      # definition wherever it appears in prose.
+      auto_append: ["docs/_snippets/abbreviations.md"]
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -119,25 +136,36 @@ extra:
     deprecated: Deprecated
 
 # Page tree
+#
+# Each tab opens on its own index.md (navigation.indexes), listed first and
+# without a title. The grouping is only here: no page has moved, so "Operate"
+# draws its pages from three directories and every published URL is unchanged.
 nav:
   - Home: index.md
   - Overview:
+    - overview/index.md
     - Pipeline: overview/pipeline.md
     - Architecture: overview/architecture.md
     - Repository Tour: overview/repo-tour.md
-    - Working Directory: overview/working-directory.md
     - Glossary: overview/glossary.md
     - Data Sources & Licensing: overview/data-sources.md
-  - Install & Deploy:
+  - Install:
+    - install/index.md
     - Prerequisites: install/prerequisites.md
     - Ubuntu Setup: install/ubuntu.md
     - Configuration: install/configuration.md
-    - Performance & Sizing: install/performance.md
   - Walkthroughs:
+    - walkthroughs/index.md
     - Norway (small extract): walkthroughs/norway.md
-    - Planet (full build): walkthroughs/planet.md
     - init.sh Orchestrator: walkthroughs/init-sh.md
+    - Planet (stage by stage): walkthroughs/planet.md
+  - Operate:
+    - operate/index.md
+    - Working Directory: overview/working-directory.md
+    - Troubleshooting: reference/troubleshooting.md
+    - Performance & Sizing: install/performance.md
   - Pipeline Stages:
+    - pipeline/index.md
     - Download: pipeline/download.md
     - Import: pipeline/import.md
     - Carto: pipeline/carto.md
@@ -146,25 +174,30 @@ nav:
     - Vundler: pipeline/vundler.md
     - PMTiles: pipeline/pmtiles.md
     - Publish: pipeline/publish.md
-    - Overture Buildings: pipeline/overture.md
+    - Overture (buildings and land cover): pipeline/overture.md
   - Schema Reference:
-    - Overview: schema/index.md
+    - schema/index.md
+    - Adding a Layer: schema/adding-a-layer.md
+    - Layer Registry: schema/layers.md
     - Database Schema: schema/database.md
     - OSM Mappings: schema/osm-mappings.md
     - Auxiliary Data: schema/aux-data.md
     - Carto SQL: schema/carto-sql.md
-    - Layer Registry: schema/layers.md
     - Tile Metadata: schema/tile-metadata.md
-    - Adding a Layer: schema/adding-a-layer.md
   - Reference:
-    - abt-tools CLI: reference/cli.md
+    - reference/index.md
+    - abt-tools CLI Reference: reference/cli.md
     - vundler-rs: reference/vundler-rs.md
-    - Troubleshooting: reference/troubleshooting.md
   - Project:
+    - project/index.md
     - Contributing: project/contributing.md
     - Testing: project/testing.md
-    - Code Review Findings: project/code-review-findings.md
-    - Code Review, September 2026: project/code-review-2026-09.md
-    - Code Review, November 2026: project/code-review-2026-11.md
-    - Security: project/security.md
     - Upstream Mirrors: project/mirrors.md
+    - Security: project/security.md
+    - Known Issues: project/known-issues.md
+    - Rust Assessment: project/rust-assessment.md
+    - Code reviews:
+      - December 2026: project/code-review-2026-12.md
+      - November 2026: project/code-review-2026-11.md
+      - September 2026: project/code-review-2026-09.md
+      - First review (findings R1-R10): project/code-review-findings.md
