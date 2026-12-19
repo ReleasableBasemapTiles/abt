@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use the whole open-file limit on Linux and stop early when a join needs more
 - Find the styles version when ABT_STYLES_VERSION is unset
 - Install duckdb's spatial extension before the PROJ check
+- [**breaking**] Keep the Postgres cluster under ABT_WORKSPACE_DIR
 
 ### Changed
 
