@@ -14,6 +14,7 @@ This page provisions a fresh **Ubuntu 26.04** ("resolute") host with every depen
 - the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database;
 - `imposm3` and `tippecanoe` built from source (`master`/`main` by default), imposm with the newest Go from go.dev and tippecanoe against the newest SQLite from sqlite.org;
 - the AWS CLI, duckdb and the `pmtiles` CLI, Rust, `abt-vundler` and `abt-tilejoin`, and a `micromamba`-managed Python env from `env.yaml`;
+- the CA intermediates in `rbt-schema/import/aux_data/certs/`, added to the system trust store, for wget and curl on aux source hosts that leave them out;
 - kernel, ulimit, huge-page, block-layer and ext4 tuning for high-throughput I/O, and Postgres settings sized from the host's cores and RAM (see [Performance & Sizing](../operate/performance.md));
 - optionally, a clone of the monorepo.
 
@@ -271,6 +272,15 @@ command -v tile-join   # built and installed alongside tippecanoe; it has no --v
 ```bash
 git clone https://github.com/ReleasableBasemapTiles/abt.git ~/abt
 cd ~/abt
+```
+
+Some aux source hosts send their certificate without the intermediate that signed it. `www.acq.osd.mil` is one. wget and curl then fail with "unable to get local issuer certificate". `download` trusts the intermediates in `rbt-schema/import/aux_data/certs/` on its own (see [Auxiliary Data](../schema/aux-data.md)). To make the host's other tools trust them too, as `setup_ubuntu.sh` does:
+
+```bash
+for pem in ~/abt/rbt-schema/import/aux_data/certs/*.pem; do
+  sudo openssl x509 -in "$pem" -out "/usr/local/share/ca-certificates/$(basename "${pem%.pem}").crt"
+done
+sudo update-ca-certificates
 ```
 
 The repository is public, so the HTTPS URL needs no credentials. To clone over SSH instead, to push from the host for example, use `git@github.com:ReleasableBasemapTiles/abt.git`. With a deploy key rather than an account-wide SSH key, add a `Host` alias to `~/.ssh/config`:

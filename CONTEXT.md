@@ -246,8 +246,10 @@ Some failures are quiet, or show up only a stage later:
   `carto_sql` and the mapping filters read.
 - A failed aux download or import fails its stage, which exits 1. If you run the next stage
   anyway, the gap shows up only when `carto` can't find that `aux_data.*` table. MIRTA is the
-  likeliest: its host, `www.acq.osd.mil`, may be unreachable from some networks, and its config
-  sets `"verify_tls": false` because that host omits an intermediate certificate.
+  likeliest: its host, `www.acq.osd.mil`, may be unreachable from some networks. That host also
+  omits its intermediate certificate, so its config names the intermediate as its `ca_cert`
+  (`import/aux_data/certs/`), and `setup_ubuntu.sh` adds it to the host's trust store for wget
+  and curl.
 - With `--aux-cache`, an aux source that is down doesn't fail `download`: its file comes from the
   aux cache, the task is `SUCCESS` with a `message`, and the stage exits 0 after a warning. The
   build then holds older data for that source, and keeps it on every rerun until the file is

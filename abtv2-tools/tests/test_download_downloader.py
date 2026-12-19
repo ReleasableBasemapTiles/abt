@@ -5,6 +5,7 @@ calls or S3 access -- the HTTP session is faked."""
 
 import datetime
 import logging
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -268,4 +269,70 @@ def test_extractor_failure_leaves_no_complete_marker(tmp_path):
 
 def test_get_file_per_source_opt_out_turns_verification_off(tmp_path, fake_session):
     get_file("https://example.com/data.zip", tmp_path / "data.zip", LOGGER, verify_tls=False)
+    assert fake_session[0]["verify"] is False
+
+
+INTERMEDIATE = b"-----BEGIN CERTIFICATE-----\nintermediate\n-----END CERTIFICATE-----\n"
+
+
+@pytest.fixture
+def bundle_session(tmp_path, monkeypatch):
+    """A session that records the CA file each get() is given, as it was at
+    the time: get_file removes it afterwards. Default CAs are a stand-in."""
+    seen = []
+
+    class Session:
+        def get(self, url, **kwargs):
+            seen.append({"path": Path(kwargs["verify"]), "bundle": Path(kwargs["verify"]).read_bytes()})
+            return FakeResponse()
+
+    default = tmp_path / "default-cas.pem"
+    default.write_bytes(b"DEFAULT ROOTS\n")
+    monkeypatch.setattr(downloader_module, "get_retry_session", lambda: Session())
+    monkeypatch.setattr(downloader_module.requests.certs, "where", lambda: str(default))
+    for name in (downloader_module.INSECURE_DOWNLOADS_ENV, "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        monkeypatch.delenv(name, raising=False)
+    return seen
+
+
+def test_get_file_trusts_a_sources_ca_cert_on_top_of_the_default_cas(tmp_path, bundle_session):
+    cert = tmp_path / "intermediate.pem"
+    cert.write_bytes(INTERMEDIATE)
+
+    get_file("https://example.com/data.zip", tmp_path / "data.zip", LOGGER, ca_cert=cert)
+
+    (call,) = bundle_session
+    assert call["bundle"] == b"DEFAULT ROOTS\n\n" + INTERMEDIATE
+    assert not call["path"].exists()
+    assert (tmp_path / "data.zip").exists()
+
+
+def test_get_file_adds_the_ca_cert_to_the_bundle_requests_is_told_to_use(tmp_path, bundle_session, monkeypatch):
+    own = tmp_path / "corporate.pem"
+    own.write_bytes(b"CORPORATE ROOTS\n")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(own))
+    cert = tmp_path / "intermediate.pem"
+    cert.write_bytes(INTERMEDIATE)
+
+    get_file("https://example.com/data.zip", tmp_path / "data.zip", LOGGER, ca_cert=cert)
+
+    assert bundle_session[0]["bundle"] == b"CORPORATE ROOTS\n\n" + INTERMEDIATE
+
+
+def test_get_file_with_a_missing_ca_cert_fails_before_downloading(tmp_path, bundle_session):
+    missing = tmp_path / "certs" / "gone.pem"
+
+    with pytest.raises(FileNotFoundError, match="gone.pem"):
+        get_file("https://example.com/data.zip", tmp_path / "data.zip", LOGGER, ca_cert=missing)
+
+    assert bundle_session == []
+    assert not (tmp_path / "data.zip").exists()
+
+
+@pytest.mark.parametrize("insecure", ["env", "source"])
+def test_turning_verification_off_still_wins_over_a_ca_cert(tmp_path, fake_session, monkeypatch, insecure):
+    if insecure == "env":
+        monkeypatch.setenv(downloader_module.INSECURE_DOWNLOADS_ENV, "1")
+    get_file("https://example.com/data.zip", tmp_path / "data.zip", LOGGER,
+             verify_tls=insecure != "source", ca_cert=tmp_path / "not-read.pem")
     assert fake_session[0]["verify"] is False

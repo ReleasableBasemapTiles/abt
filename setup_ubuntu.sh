@@ -2535,6 +2535,29 @@ ENV_YAML="$ABT_TOOLS_DIR/env.yaml"
 VUNDLER_CRATE_DIR="$ABT_TOOLS_DIR/vundler-rs"
 TILEJOIN_CRATE_DIR="$ABT_TOOLS_DIR/tilejoin-rs"
 
+# --- 8b. CA intermediates that aux source hosts leave out -----------------------
+#
+# A host that sends its certificate without the intermediate that signed it
+# fails every OpenSSL client on this host (wget, curl, the AWS CLI) with
+# "unable to get local issuer certificate", where a browser fetches the
+# intermediate itself. www.acq.osd.mil, the DISDI/MIRTA host, is one.
+# `download` trusts each through its source's ca_cert; this adds the same
+# files to the system store for the other tools. Each is a public CA
+# certificate, trusted only because it chains to a root the store already
+# holds. Written through openssl x509 to drop the files' comment headers, and
+# as .crt, the only name update-ca-certificates reads. Rerunning changes
+# nothing.
+CA_CERTS_DIR="$ABT_SCHEMA_DIR/import/aux_data/certs"
+if compgen -G "$CA_CERTS_DIR/*.pem" >/dev/null; then
+    stage "Adding the aux hosts' missing CA intermediates to the system trust store"
+    for pem in "$CA_CERTS_DIR"/*.pem; do
+        sudo openssl x509 -in "$pem" -out "/usr/local/share/ca-certificates/$(basename "${pem%.pem}").crt"
+    done
+    sudo update-ca-certificates
+else
+    stage "No CA intermediates to add (nothing in ${CA_CERTS_DIR})"
+fi
+
 # --- 9. Rust toolchain + abt-vundler + abt-tilejoin ------------------------------
 #
 # Placed after the monorepo clone (section 8) rather than alongside

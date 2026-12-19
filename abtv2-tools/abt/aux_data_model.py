@@ -119,6 +119,11 @@ class AuxDataLayer(BaseModel):
             (default True). Set `"verify_tls": false` only for a host whose
             certificate chain is broken server-side; the download logs a
             warning every time.
+        ca_cert: A PEM certificate the download trusts on top of the
+            default CAs, given in the config relative to its own directory
+            (import/aux_data/). For a host that sends its certificate without
+            the intermediate that signed it: name that intermediate here
+            rather than turning verify_tls off.
         cache: Whether `download` may keep this source in the S3 cache and
             take it from there when the source is down (default True). Set
             `"cache": false` for a source that must not be rehosted.
@@ -131,6 +136,7 @@ class AuxDataLayer(BaseModel):
     overture_params: Optional[dict] = None
     aux_load: Optional[List[AuxLayer]] = None
     verify_tls: bool = True
+    ca_cert: Optional[Path] = None
     cache: bool = True
 
     @model_validator(mode='after')
@@ -153,6 +159,7 @@ class AuxDataLayer(BaseModel):
             zipped=d.get('zipped', False),
             overture_params=d.get('overture_params', None),
             verify_tls=d.get('verify_tls', True),
+            ca_cert=d.get('ca_cert', None),
             cache=d.get('cache', True),
             aux_load=[
                 AuxLayer(
@@ -174,6 +181,8 @@ class AuxDataLayer(BaseModel):
             # f is at schema_dir/import/aux_data/<name>.json
             schema_dir = f.parent.parent.parent
             d['local_path'] = str(schema_dir / d['local_path'])
+        if 'ca_cert' in d:
+            d['ca_cert'] = str(f.parent / d['ca_cert'])
         return cls.from_dict(d)
 
     @property
@@ -187,7 +196,7 @@ class AuxDataLayer(BaseModel):
         if self.is_local:
             raise ValueError(f"Layer '{self.folder_name}' uses a local_path — download is not applicable.")
         if self.type != FormatType.OVERTURE:
-            return DownloadFile(url=self.url, verify_tls=self.verify_tls)
+            return DownloadFile(url=self.url, verify_tls=self.verify_tls, ca_cert=self.ca_cert)
         else:
             return DownloadOverture(theme=self.overture_params.get('theme'), type=self.overture_params.get('type'))
 
