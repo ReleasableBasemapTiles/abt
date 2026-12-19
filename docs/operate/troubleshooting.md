@@ -306,13 +306,15 @@ The unit file is `/etc/systemd/system/postgresql-rbt.service` unless the service
 
 **Cause.** The unit names a data directory that holds no cluster, which is what an array that isn't mounted looks like. The script stops before it installs or stops anything: carrying on would create an empty cluster on whatever disk is there and point the unit at it.
 
-**Fix.** Check with `findmnt /rbt` and `cat /proc/mdstat`, mount the filesystem, and rerun. If the cluster really is gone, rerun with `PG_DATA_DIR` set to where a new one should go, or with `FORCE_REINIT_POSTGRES=true` for the default location.
+Only a data directory under the workspace (`ABT_WORKSPACE_DIR`) stops the run. When the unit names one outside it, the script starts a new cluster under the workspace whatever that directory holds.
+
+**Fix.** Check with `findmnt /rbt` and `cat /proc/mdstat`, mount the filesystem, and rerun. If the cluster really is gone, rerun with `PG_DATA_DIR` set to where a new one should go, or with `FORCE_REINIT_POSTGRES=true` for the default location, `$ABT_WORKSPACE_DIR/pgdata/<major>`.
 
 For the same reason the unit won't start at boot without that filesystem (`RequiresMountsFor=`). `systemctl status postgresql-rbt` then shows a failed dependency, not a Postgres error.
 
-### `This host has a postgresql-common 18/main cluster at /var/lib/postgresql/18/main.` { #packaged-main-cluster }
+### `This host has a postgresql-common 18/main cluster at /rbt/pgdata/18.` { #packaged-main-cluster }
 
-**Cause.** That is the cluster Ubuntu's `postgresql` package creates, as in the [manual steps](../install/ubuntu.md), and `pg_lsclusters` lists it. The script runs its own cluster on the same port under `postgresql-rbt`, so the packaged one has to go, and `pg_dropcluster` deletes its data directory. The script stops before it installs, stops or drops anything.
+**Cause.** That is a cluster of the kind Ubuntu's `postgresql` package creates, as in the [manual steps](../install/ubuntu.md), and `pg_lsclusters` lists it. The script runs its own cluster on the same port under `postgresql-rbt`, so the packaged one has to go, and `pg_dropcluster` deletes its data directory. One outside the workspace (`ABT_WORKSPACE_DIR`), such as the usual `/var/lib/postgresql/18/main`, is dropped without asking: see [`PG_DATA_DIR`](../install/configuration.md#postgresql-role-database). One under the workspace was put there on purpose, so for that one the script stops before it installs, stops or drops anything.
 
 **Fix.** If that cluster holds a database you need, dump it first (`pg_dump`). Then drop it yourself with `sudo pg_dropcluster --stop 18 main` and rerun, or rerun with `FORCE_REINIT_POSTGRES=true`, which drops it and also initializes the script's own cluster from empty.
 

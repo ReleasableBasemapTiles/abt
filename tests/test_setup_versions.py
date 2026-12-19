@@ -143,14 +143,68 @@ def test_systemd_gives_pg_ctl_longer_than_pg_ctl_gives_postgres():
         ("", "", "false", "false", False),                         # a fresh host: no unit yet
         ("/data/pg", "/rbt/pgdata/18", "false", "false", False),   # the operator named a directory
         ("", "/rbt/pgdata/18", "false", "true", False),            # and here asked for a new cluster
+        # Outside the workspace, where no cluster is kept: the new one goes
+        # under the workspace whatever this directory holds.
+        ("", "/var/lib/postgresql/18/main", "false", "false", False),
     ],
 )
 def test_a_unit_whose_data_directory_holds_no_cluster_stops_the_run(named, unit_dir, has_cluster, force, refused):
     # Read as a fresh host, it got the newest major and an empty cluster on
     # the root disk, and the unit was rewritten to run that one.
-    result = run("pg_cluster_missing", named, unit_dir, has_cluster, force)
+    result = run("pg_cluster_missing", named, unit_dir, has_cluster, force, "/rbt", uses=["path_under"])
 
     assert (result.returncode == 0) is refused
+
+
+@pytest.mark.parametrize(
+    "workspace, path, under",
+    [
+        ("/rbt", "/rbt/pgdata/18", True),
+        ("/rbt/", "/rbt/pgdata/18", True),
+        ("/rbt", "/rbt/pgdata/18/", True),
+        ("/rbt", "/rbt", True),
+        ("/rbt", "/rbt2/pgdata/18", False),     # a sibling that shares the prefix
+        ("/rbt", "/var/lib/postgresql/18/main", False),
+        ("/rbt", "", False),
+    ],
+)
+def test_a_path_is_under_the_workspace_only_below_its_own_directory(workspace, path, under):
+    assert (run("path_under", workspace, path).returncode == 0) is under
+
+
+@pytest.mark.parametrize(
+    "named, unit_dir, has_cluster, replaced",
+    [
+        # The cluster an earlier run put on the root disk.
+        ("", "/var/lib/postgresql/18/main", "true", True),
+        ("", "/rbt/pgdata/18", "true", False),
+        # PG_DATA_DIR names it on this run: the operator wants it there.
+        ("/var/lib/postgresql/18/main", "/var/lib/postgresql/18/main", "true", False),
+        # PG_DATA_DIR names the new place: the unit's old cluster still goes.
+        ("/rbt/pgdata/18", "/var/lib/postgresql/18/main", "true", True),
+        ("", "/var/lib/postgresql/18/main", "false", False),  # nothing there to delete
+        ("", "", "false", False),                             # a fresh host: no unit yet
+    ],
+)
+def test_the_units_cluster_is_replaced_when_it_is_outside_the_workspace(named, unit_dir, has_cluster, replaced):
+    result = run("pg_cluster_to_replace", named, unit_dir, has_cluster, "/rbt", uses=["path_under"])
+
+    assert (result.returncode == 0) is replaced
+    assert result.stdout == (f"{unit_dir}\n" if replaced else "")
+
+
+@pytest.mark.parametrize(
+    "workspace, major, existing_dir, existing_major, expected",
+    [
+        ("/rbt", "19", "", "", "/rbt/pgdata/19"),                          # a fresh host
+        ("/rbt/", "19", "", "", "/rbt/pgdata/19"),
+        ("/rbt", "18", "/rbt/pgdata/18", "18", "/rbt/pgdata/18"),          # a re-run keeps it
+        ("/rbt", "18", "/rbt/custom", "18", "/rbt/custom"),
+        ("/rbt", "19", "/rbt/pgdata/18", "18", "/rbt/pgdata/19"),          # a new major, a new directory
+    ],
+)
+def test_a_new_cluster_goes_under_the_workspace(workspace, major, existing_dir, existing_major, expected):
+    assert call("pg_default_data_dir", workspace, major, existing_dir, existing_major) == expected
 
 
 @pytest.mark.parametrize(
@@ -177,21 +231,38 @@ PG_LSCLUSTERS = """\
 """
 
 
-def test_a_packaged_main_cluster_is_not_dropped_unasked():
-    # It was dropped on sight, to free the port for the script's own cluster.
-    # On a host set up by hand from the install guide, that cluster is the
-    # one holding the import.
-    result = run("pg_main_cluster_to_drop", "18", "false", stdin=PG_LSCLUSTERS)
+def drop(major: str, force: str, listing: str):
+    return run("pg_main_cluster_to_drop", major, force, "/rbt", stdin=listing, uses=["path_under"])
+
+
+@pytest.mark.parametrize("force", ["false", "true"])
+def test_a_packaged_main_cluster_outside_the_workspace_is_dropped(force):
+    # The cluster belongs under the workspace, so one outside it goes, even
+    # on a host set up by hand from the install guide, where it holds the
+    # import: the guide's own steps put it there.
+    result = drop("18", force, PG_LSCLUSTERS)
+
+    assert result.returncode == 0
+    assert result.stdout == "/var/lib/postgresql/18/main\n"
+
+
+IN_WORKSPACE = PG_LSCLUSTERS.replace("/var/lib/postgresql/18/main", "/rbt/pgdata/18")
+
+
+def test_a_packaged_main_cluster_under_the_workspace_is_not_dropped_unasked():
+    # Only one an operator put under the workspace on purpose is kept, and
+    # the script still can't share its port.
+    result = drop("18", "false", IN_WORKSPACE)
 
     assert result.returncode != 0
     assert result.stdout == ""
-    assert "/var/lib/postgresql/18/main" in result.stderr
+    assert "/rbt/pgdata/18" in result.stderr
     assert "FORCE_REINIT_POSTGRES=true" in result.stderr
     assert "pg_dropcluster --stop 18 main" in result.stderr
 
 
-def test_a_reinit_drops_the_packaged_main_cluster():
-    assert call("pg_main_cluster_to_drop", "18", "true", stdin=PG_LSCLUSTERS) == "/var/lib/postgresql/18/main"
+def test_a_reinit_drops_the_packaged_main_cluster_under_the_workspace():
+    assert drop("18", "true", IN_WORKSPACE).stdout == "/rbt/pgdata/18\n"
 
 
 @pytest.mark.parametrize(
@@ -204,7 +275,7 @@ def test_a_reinit_drops_the_packaged_main_cluster():
 )
 @pytest.mark.parametrize("force", ["false", "true"])
 def test_without_a_packaged_main_cluster_of_this_major_there_is_nothing_to_drop(major, listing, force):
-    result = run("pg_main_cluster_to_drop", major, force, stdin=listing)
+    result = drop(major, force, listing)
 
     assert result.returncode == 0
     assert result.stdout == ""

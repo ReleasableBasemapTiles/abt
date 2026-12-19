@@ -34,7 +34,10 @@ The script is safe to re-run, and a re-run is an upgrade:
 - **The AWS CLI and micromamba are downloaded again each time.** Each publishes only a "latest" download, with no version to compare.
 - **`UPGRADE_TOOLS=false` turns the upgrade off.** Installed tools and apt packages stay at the versions they have.
 - **An existing cluster keeps its PostgreSQL major.** Moving it to a newer one takes `PG_MAJOR` and `FORCE_REINIT_POSTGRES=true`, which start an empty cluster.
-- **A packaged `main` cluster stops the script.** On a host where the [manual steps](#manual-setup) created Ubuntu's `main` cluster of the major the script installs, the script stops rather than drop it: see [Troubleshooting](../operate/troubleshooting.md#setup_ubuntush).
+- **The cluster lives under the workspace.** A new one goes to `$ABT_WORKSPACE_DIR/pgdata/<major>`, on the same disks as the downloads.
+
+!!! danger "A cluster outside the workspace is deleted"
+    The script stops and deletes any Postgres cluster it finds outside `ABT_WORKSPACE_DIR`, then starts a new, empty one under it, unless `PG_DATA_DIR` names the old one on that run. That covers a cluster an older version of the script put in `/var/lib/postgresql/<major>/main`, and Ubuntu's packaged `main` cluster that the [manual steps](#manual-setup) create. `import` and `carto` then have to run again. Dump anything you need from it first. See [`PG_DATA_DIR`](configuration.md#postgresql-role-database).
 
 !!! warning "A re-run restarts Postgres"
     Every run re-applies the tuning and restarts Postgres, and with `UPGRADE_TOOLS=true` it also upgrades the host's apt packages. Never run it while a build is using the database.
@@ -51,7 +54,7 @@ The role, database and extensions, and Postgres authentication are the same on b
 |---|---|---|
 | Postgres version | Ubuntu's PostgreSQL 18 and PostGIS 3.6 | The newest major in PGDG that has a PostGIS build (`PG_APT_SOURCE`, `PG_MAJOR`): PostgreSQL 19 and PostGIS 3.7 at the time of writing. `PG_MAJOR=18` keeps 18 |
 | Postgres cluster | Ubuntu's packaged cluster and `postgresql` service, tuned in `postgresql.conf` | Its own `initdb` cluster in `PG_DATA_DIR`, run by a `postgresql-rbt` unit (`PG_SERVICE_NAME`), tuned with `ALTER SYSTEM`. Restart it with `sudo systemctl restart postgresql-rbt` |
-| Postgres data directory | `/var/lib/postgresql/18/main` | On the workspace's md RAID0 array when there is one (`$ABT_WORKSPACE_DIR/pgdata/<major>`), else `/var/lib/postgresql/<major>/main` |
+| Postgres data directory | `/var/lib/postgresql/18/main` | `$ABT_WORKSPACE_DIR/pgdata/<major>` (`/rbt/pgdata/19`), with the downloads and extracts. A cluster anywhere else is deleted |
 | Postgres sizing | You pick one of the two blocks in step 2 | `PG_TIER=auto` computes it from the host's cores and RAM, with `work_mem`, huge pages and asynchronous I/O settings the blocks don't have |
 | imposm | The v0.14.2 release binary | Built from source, `master` by default (`IMPOSM_REF`), with the newest Go release (`GO_VERSION`) |
 | tippecanoe | The 2.79.0 tag, built from source against Ubuntu's SQLite | `main` by default (`TIPPECANOE_REF`), built from source against the newest SQLite, itself built with a larger page cache (`SQLITE_FROM_SOURCE`) |

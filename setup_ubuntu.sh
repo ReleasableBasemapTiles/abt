@@ -167,16 +167,19 @@ fi
 
 # Data directory for the cluster, initialized by `initdb` directly. Unset
 # (the default) means the existing cluster's directory, read from
-# PG_SERVICE_NAME's unit. On a host with no cluster it is
-# $ABT_WORKSPACE_DIR/pgdata/<major> when the workspace is on an md RAID0
-# array that /var/lib isn't on, so the database gets the fast disks without
-# being asked to, and otherwise /var/lib/postgresql/<major>/main (the
-# standard Debian/Ubuntu path, just not populated by Debian's own tooling).
+# PG_SERVICE_NAME's unit, when that is under ABT_WORKSPACE_DIR, and
+# otherwise $ABT_WORKSPACE_DIR/pgdata/<major>: the database is most of a
+# build's I/O, and it goes on the disks the downloads and extracts are on
+# (the NVMe RAID0 array on a build host). A cluster outside the workspace,
+# the unit's or the postgresql-common <major>/main one Ubuntu's package
+# creates, is stopped and deleted, and a new, empty one initialized there;
+# only a PG_DATA_DIR set on this run keeps a cluster elsewhere. See section 3.
 PG_DATA_DIR="${PG_DATA_DIR:-}"
 
 # Set to "true" to allow wiping a non-empty PG_DATA_DIR before running
 # initdb fresh. Left "false" by default so the script fails loudly instead
-# of silently deleting data that happens to already live at that path.
+# of silently deleting data that happens to already live at that path. A
+# cluster outside ABT_WORKSPACE_DIR is deleted without it: see PG_DATA_DIR.
 FORCE_REINIT_POSTGRES="${FORCE_REINIT_POSTGRES:-false}"
 
 # How long, in seconds, pg_ctl waits for Postgres to start and to stop; the
@@ -749,6 +752,52 @@ pg_service_ensure_running() {
     fi
 }
 
+# The cluster outside the workspace that section 3 replaces: PostgreSQL
+# PG_REPLACE_MAJOR in PG_REPLACE_DIR (see pg_cluster_to_replace). Its own
+# major's pg_ctl when that is still installed, since the new cluster's major
+# may be another.
+pg_replaced_ctl() {
+    local bin="/usr/lib/postgresql/${PG_REPLACE_MAJOR}/bin"
+    if [[ ! -x "$bin/pg_ctl" ]]; then
+        bin="$PG_BIN_DIR"
+    fi
+    sudo -u postgres env "PATH=${bin}:/usr/bin:/bin" pg_ctl "$@"
+}
+
+# pg_service_stop stops the replaced cluster while the unit still runs it.
+# This also stops one started with pg_ctl directly, and fails if it is
+# still up: the new cluster takes the same port.
+pg_replaced_stop() {
+    if pg_replaced_ctl status -D "$PG_REPLACE_DIR" >/dev/null 2>&1; then
+        echo "Stopping the postmaster running against ${PG_REPLACE_DIR}"
+        pg_replaced_ctl stop -D "$PG_REPLACE_DIR" -m fast -w -t "$PG_CTL_TIMEOUT" || true
+    fi
+    ! pg_replaced_ctl status -D "$PG_REPLACE_DIR" >/dev/null 2>&1
+}
+
+# Deletes the replaced cluster once the new one is running, so a run that
+# fails before then leaves it intact, and the unit still pointing at it.
+# The checks repeat what chose it: whatever else, never the cluster this run
+# set up, one under the workspace, or one that is running. The contents go
+# first, as the FORCE_REINIT_POSTGRES wipe does them, then the directory,
+# which stays when it is a mount point.
+pg_replaced_delete() {
+    # pg_dropcluster has already removed it when it was also the
+    # postgresql-common <major>/main cluster's directory.
+    if ! sudo test -d "$PG_REPLACE_DIR"; then
+        return 0
+    fi
+    if [[ -z "$PG_REPLACE_DIR" || "$PG_REPLACE_DIR" == "$PG_DATA_DIR" ]] \
+        || path_under "$ABT_WORKSPACE_DIR" "$PG_REPLACE_DIR" \
+        || pg_replaced_ctl status -D "$PG_REPLACE_DIR" >/dev/null 2>&1; then
+        echo "Warning: not deleting ${PG_REPLACE_DIR:-the replaced cluster}: it is running, or it is this run's cluster." >&2
+        return 0
+    fi
+    echo "Deleting the PostgreSQL ${PG_REPLACE_MAJOR} cluster at ${PG_REPLACE_DIR}, outside ${ABT_WORKSPACE_DIR}"
+    sudo find "${PG_REPLACE_DIR:?}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    sudo rmdir "$PG_REPLACE_DIR" 2>/dev/null || true
+}
+
 # Everything below, down to section 1, reads its arguments or stdin and
 # prints its answer: no sudo, no network, nothing written. That is what lets
 # tests/test_setup_*.py lift each function out with sed and call it with a
@@ -983,31 +1032,70 @@ unit_pgdata() {
     sed -n 's/^Environment=PGDATA=//p' | head -n1
 }
 
+# Succeeds when the path $2 is the directory $1 or below it. A sibling that
+# shares the prefix (/rbt2 beside /rbt) isn't.
+path_under() {
+    [[ -n "$2" && "${2%/}/" == "${1%/}/"* ]]
+}
+
 # Succeeds when the run has to stop: PG_SERVICE_NAME's unit names the data
 # directory $2, no cluster is in it ($3 is "true" when PG_VERSION is there),
 # and the operator neither named a directory ($1, PG_DATA_DIR) nor asked for
 # a new cluster ($4, FORCE_REINIT_POSTGRES). That is what a host looks like
 # while the filesystem its cluster is on isn't mounted. Read as a fresh
 # host, it would get the newest major and an empty cluster on whatever disk
-# is there, and the unit would be rewritten to run that one.
+# is there, and the unit would be rewritten to run that one. Only a
+# directory under the workspace $5 counts: one outside it would be replaced
+# by a new cluster under the workspace even if its cluster were there.
 pg_cluster_missing() {
-    [[ -z "$1" && -n "$2" && "$3" != "true" && "$4" != "true" ]]
+    [[ -z "$1" && -n "$2" && "$3" != "true" && "$4" != "true" ]] && path_under "$5" "$2"
+}
+
+# Prints the data directory $2 that PG_SERVICE_NAME's unit runs, and
+# succeeds, when that cluster is to be stopped and deleted: there is one
+# ($3 is "true" when PG_VERSION is there), it is outside the workspace $4,
+# and PG_DATA_DIR ($1) doesn't name it on this run. The cluster belongs on
+# the disks the downloads are on; an operator who wants one elsewhere sets
+# PG_DATA_DIR every run.
+pg_cluster_to_replace() {
+    local named="$1" unit_dir="$2" has_cluster="$3" workspace="$4"
+    if [[ -n "$unit_dir" && "$has_cluster" == "true" && "$unit_dir" != "$named" ]] \
+        && ! path_under "$workspace" "$unit_dir"; then
+        echo "$unit_dir"
+        return 0
+    fi
+    return 1
+}
+
+# Prints the data directory to use when PG_DATA_DIR is unset: the existing
+# cluster's ($3) when its major ($4) is the one to run ($2), else
+# <workspace $1>/pgdata/<major>. A cluster outside the workspace never gets
+# here as the existing one: pg_cluster_to_replace has marked it for deletion.
+pg_default_data_dir() {
+    local workspace="$1" major="$2" existing_dir="$3" existing_major="$4"
+    if [[ -n "$existing_dir" && "$existing_major" == "$major" ]]; then
+        echo "$existing_dir"
+    else
+        echo "${workspace%/}/pgdata/${major}"
+    fi
 }
 
 # Reads `pg_lsclusters -h` on stdin. $1 is the major being installed, $2
 # FORCE_REINIT_POSTGRES. A postgresql-common "main" cluster of that major is
 # on the port this script's own cluster takes, so one of the two has to go.
 # Prints its data directory when it is to be dropped, and nothing when there
-# is none. Without FORCE_REINIT_POSTGRES it fails instead: pg_dropcluster
-# deletes the data directory, and on a host set up by hand (Ubuntu's
-# postgresql package, then an import) that cluster is the database.
+# is none. pg_dropcluster deletes the data directory, and on a host set up
+# by hand (Ubuntu's postgresql package, then an import) that cluster is the
+# database. Outside the workspace $3 it goes all the same, like any cluster
+# there (see PG_DATA_DIR). Under it, it was put there on purpose, and
+# without FORCE_REINIT_POSTGRES this fails instead.
 pg_main_cluster_to_drop() {
-    local major="$1" force="$2" dir
+    local major="$1" force="$2" workspace="$3" dir
     dir="$(awk -v v="$major" '$1 == v && $2 == "main" { print $6; exit }')"
     if [[ -z "$dir" ]]; then
         return 0
     fi
-    if [[ "$force" != "true" ]]; then
+    if [[ "$force" != "true" ]] && path_under "$workspace" "$dir"; then
         echo "This host has a postgresql-common ${major}/main cluster at ${dir}. This script runs its own" >&2
         echo "cluster on the same port, so that one has to be dropped, and its data goes with it. Nothing has" >&2
         echo "been dropped or stopped. Dump anything you need from it, then drop it yourself" >&2
@@ -1295,8 +1383,7 @@ fi
 # is printed as a command to run instead.
 #
 # The detection runs even with STORAGE_TUNE=false. It only reads, and
-# section 3 uses it to put a new cluster's data directory on the array, and
-# section 5 to size io_combine_limit.
+# section 5 uses it to size io_combine_limit.
 
 WORKSPACE_SOURCE="$(findmnt -n -o SOURCE -T "$ABT_WORKSPACE_DIR" 2>/dev/null || true)"
 # A bind mount or subvolume is listed as /dev/md0[/path].
@@ -1656,7 +1743,7 @@ EOF
         EXISTING_HAS_CLUSTER=true
     fi
     # Before anything is installed or stopped: see pg_cluster_missing.
-    if pg_cluster_missing "$PG_DATA_DIR" "$UNIT_PG_DATA_DIR" "$EXISTING_HAS_CLUSTER" "$FORCE_REINIT_POSTGRES"; then
+    if pg_cluster_missing "$PG_DATA_DIR" "$UNIT_PG_DATA_DIR" "$EXISTING_HAS_CLUSTER" "$FORCE_REINIT_POSTGRES" "$ABT_WORKSPACE_DIR"; then
         echo "${PG_UNIT_FILE} runs a cluster at ${UNIT_PG_DATA_DIR}, and none is there (no PG_VERSION)." >&2
         echo "If its filesystem isn't mounted, mount it and rerun; Postgres has not been touched. To start a" >&2
         echo "new, empty cluster instead, set PG_DATA_DIR to where it should go, or FORCE_REINIT_POSTGRES=true" >&2
@@ -1668,6 +1755,25 @@ EOF
         EXISTING_PG_MAJOR="$(sudo cat "$EXISTING_PG_DATA_DIR/PG_VERSION")"
     else
         EXISTING_PG_DATA_DIR=""
+    fi
+
+    # The unit's cluster, when it is outside the workspace, is replaced: it
+    # is stopped, and deleted once a new one runs. See pg_cluster_to_replace.
+    # When it was the existing cluster, the host is read as having none. The
+    # new cluster keeps its major unless PG_MAJOR names another, which then
+    # needs no FORCE_REINIT_POSTGRES: no data is kept either way.
+    UNIT_HAS_CLUSTER=false
+    if [[ -n "$UNIT_PG_DATA_DIR" ]] && sudo test -f "$UNIT_PG_DATA_DIR/PG_VERSION"; then
+        UNIT_HAS_CLUSTER=true
+    fi
+    PG_REPLACE_MAJOR=""
+    if PG_REPLACE_DIR="$(pg_cluster_to_replace "$PG_DATA_DIR" "$UNIT_PG_DATA_DIR" "$UNIT_HAS_CLUSTER" "$ABT_WORKSPACE_DIR")"; then
+        PG_REPLACE_MAJOR="$(sudo cat "$PG_REPLACE_DIR/PG_VERSION")"
+        if [[ "$EXISTING_PG_DATA_DIR" == "$PG_REPLACE_DIR" ]]; then
+            EXISTING_PG_DATA_DIR=""
+            EXISTING_PG_MAJOR=""
+            PG_MAJOR="${PG_MAJOR:-$PG_REPLACE_MAJOR}"
+        fi
     fi
 
     # The major used to be read back from `psql --version` after installing
@@ -1695,7 +1801,7 @@ EOF
     # failing pg_lsclusters would otherwise read as a refusal.
     PG_PACKAGED_MAIN_DIR=""
     if command -v pg_lsclusters >/dev/null 2>&1; then
-        if ! PG_PACKAGED_MAIN_DIR="$({ pg_lsclusters -h 2>/dev/null || true; } | pg_main_cluster_to_drop "$PG_MAJOR" "$FORCE_REINIT_POSTGRES")"; then
+        if ! PG_PACKAGED_MAIN_DIR="$({ pg_lsclusters -h 2>/dev/null || true; } | pg_main_cluster_to_drop "$PG_MAJOR" "$FORCE_REINIT_POSTGRES" "$ABT_WORKSPACE_DIR")"; then
             exit 1
         fi
     fi
@@ -1707,7 +1813,12 @@ EOF
         "postgresql-${PG_MAJOR}" "postgresql-client-${PG_MAJOR}" "postgresql-${PG_MAJOR}-postgis-3"
 
     if [[ -n "$PG_PACKAGED_MAIN_DIR" ]]; then
-        echo "FORCE_REINIT_POSTGRES=true: dropping the postgresql-common ${PG_MAJOR}/main cluster at ${PG_PACKAGED_MAIN_DIR}"
+        if path_under "$ABT_WORKSPACE_DIR" "$PG_PACKAGED_MAIN_DIR"; then
+            echo "FORCE_REINIT_POSTGRES=true: dropping the postgresql-common ${PG_MAJOR}/main cluster at ${PG_PACKAGED_MAIN_DIR}"
+        else
+            echo "Dropping the postgresql-common ${PG_MAJOR}/main cluster at ${PG_PACKAGED_MAIN_DIR}, outside ${ABT_WORKSPACE_DIR}."
+            echo "Its database goes with it: import and carto have to run again."
+        fi
         sudo pg_dropcluster --stop "$PG_MAJOR" main
     fi
 
@@ -1737,22 +1848,20 @@ EOF
     sudo chmod 644 /etc/profile.d/99-abt-postgresql-path.sh
 
     if [[ -z "$PG_DATA_DIR" ]]; then
-        if [[ -n "$EXISTING_PG_DATA_DIR" && "$EXISTING_PG_MAJOR" == "$PG_MAJOR" ]]; then
-            PG_DATA_DIR="$EXISTING_PG_DATA_DIR"
-        elif [[ "$WORKSPACE_ON_ARRAY" == "true" && "$(findmnt -n -o SOURCE -T /var/lib 2>/dev/null || true)" != "$WORKSPACE_SOURCE" ]]; then
-            # A fresh host whose workspace is on the array and whose /var/lib
-            # is not: the database is most of the build's I/O, and the root
-            # disk is the slowest device on the host.
-            PG_DATA_DIR="$ABT_WORKSPACE_DIR/pgdata/${PG_MAJOR}"
-        else
-            PG_DATA_DIR="/var/lib/postgresql/${PG_MAJOR}/main"
-        fi
+        # The database is most of a build's I/O: a new cluster goes on the
+        # disks the downloads and extracts are on. See pg_default_data_dir.
+        PG_DATA_DIR="$(pg_default_data_dir "$ABT_WORKSPACE_DIR" "$PG_MAJOR" "$EXISTING_PG_DATA_DIR" "$EXISTING_PG_MAJOR")"
         if [[ -n "$EXISTING_PG_DATA_DIR" && "$EXISTING_PG_DATA_DIR" != "$PG_DATA_DIR" ]]; then
             # A move to another major wipes only a PG_DATA_DIR the operator
             # named. The old major's directory was never named, so it stays.
             echo "The PostgreSQL ${EXISTING_PG_MAJOR} cluster at ${EXISTING_PG_DATA_DIR} is left in place; the ${PG_MAJOR} cluster goes to"
             echo "${PG_DATA_DIR}. Remove the old directory by hand once nothing needs it."
         fi
+    fi
+    if [[ -n "$PG_REPLACE_DIR" ]]; then
+        echo "The PostgreSQL ${PG_REPLACE_MAJOR} cluster at ${PG_REPLACE_DIR} is outside ${ABT_WORKSPACE_DIR}. It is stopped now, and"
+        echo "deleted once the cluster at ${PG_DATA_DIR} runs. Its database goes with it: import and carto have to"
+        echo "run again."
     fi
     PG_LOG_FILE="${PG_LOG_FILE:-/var/log/postgresql/postgresql-${PG_MAJOR}-main.log}"
     stage "Initializing PostgreSQL ${PG_MAJOR} data directory at ${PG_DATA_DIR} (initdb)"
@@ -1766,7 +1875,8 @@ EOF
     done
     if [[ "$(findmnt -n -o TARGET -T "$PG_DATA_ANCESTOR" 2>/dev/null || true)" == "/" ]]; then
         echo "Warning: ${PG_DATA_DIR} is on the root filesystem. If the database is meant to live on" >&2
-        echo "dedicated NVMe storage, mount that and set PG_DATA_DIR to a path on it before re-running." >&2
+        echo "dedicated NVMe storage, mount that at ${ABT_WORKSPACE_DIR} (or set PG_DATA_DIR to a path on it)" >&2
+        echo "before re-running." >&2
     fi
 
     # PG_VERSION is the canonical marker initdb leaves behind; its presence
@@ -1802,6 +1912,11 @@ EOF
     # changed PG_PORT or unit file when the cluster starts again.
     echo "Stopping any server already running against ${PG_DATA_DIR} before (re)initializing it"
     pg_service_stop
+    if [[ -n "$PG_REPLACE_DIR" ]] && ! pg_replaced_stop; then
+        echo "The PostgreSQL ${PG_REPLACE_MAJOR} cluster at ${PG_REPLACE_DIR} is still running, and the new cluster takes" >&2
+        echo "its port (${PG_PORT}). Stop it and rerun; nothing has been deleted." >&2
+        exit 1
+    fi
 
     if sudo test -f "$PG_DATA_DIR/PG_VERSION" && [[ "$FORCE_REINIT_POSTGRES" != "true" ]]; then
         echo "Data directory already initialized (found ${PG_DATA_DIR}/PG_VERSION), leaving it in place"
@@ -1862,6 +1977,9 @@ EOF
 
     sudo systemctl daemon-reload
     sudo systemctl enable --now "$PG_SERVICE_NAME"
+    if [[ -n "$PG_REPLACE_DIR" ]]; then
+        pg_replaced_delete
+    fi
 else
     stage "Skipping PostgreSQL install (INSTALL_POSTGRES=false)"
     # Nothing is installed here, so the cluster is asked what it is: the one
