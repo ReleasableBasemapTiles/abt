@@ -89,9 +89,12 @@ def test_a_plain_run_plans_the_publish_and_writes_nothing(tmp_path):
     assert "dry run" in result.stdout
 
 
-def test_a_plain_run_needs_no_aws_credentials(tmp_path):
+def test_a_plain_run_asks_for_no_aws_variables(tmp_path):
     # init_harness strips every AWS_* variable; the run used to stop here
     # asking for AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN.
+    # A plain run does need credentials now, to download the contours, but
+    # they are the AWS CLI's to find (environment, profile, instance role)
+    # and are proved by that download: init.sh still checks no variable.
     result = run_init(tmp_path, RELEASE)
 
     assert result.returncode == 0, result.stderr

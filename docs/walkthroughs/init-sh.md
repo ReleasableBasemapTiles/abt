@@ -7,7 +7,7 @@ It runs `download`, `import` and `carto` once, then `export` and `bundler` for e
 It always builds the planet, with data under `/rbt` by default, and runs for hours to days. Environment variables override the paths, the worker count, the release destination and versions, and the Postgres connection (see [Configuration](#configuration)). `./init.sh --help` lists them with the flags, and is the only way to run the script that does nothing.
 
 !!! tip "When to use this vs. the manual walkthroughs"
-    `init.sh` is the all-in-one production path: multi-projection, publishes to S3 when asked, and optionally folds in Overture buildings and/or contours. The [Norway](norway.md) and [Planet](planet.md) walkthroughs are the manual, single-projection, stage-by-stage path — reach for those when you're iterating on schema/SQL changes or debugging one stage in isolation, and reach for `init.sh` when you want the whole production build in one command.
+    `init.sh` is the all-in-one production path: multi-projection, publishes to S3 when asked, bundles in the contours, and optionally folds in Overture buildings. The [Norway](norway.md) and [Planet](planet.md) walkthroughs are the manual, single-projection, stage-by-stage path — reach for those when you're iterating on schema/SQL changes or debugging one stage in isolation, and reach for `init.sh` when you want the whole production build in one command.
 
 ## What it does
 
@@ -19,9 +19,11 @@ It always builds the planet, with data under `/rbt` by default, and runs for hou
 | `[2/7] import` | `abt-tools.py import` | Skipped entirely if `--from export` |
 | `[3/7] carto` | `abt-tools.py carto` | Skipped entirely if `--from export` |
 | `[4/7] export` | `abt-tools.py export`, once per projection | Runs every listed projection **in parallel** |
-| `[5/7] bundler` | `abt-tools.py bundler`, once per projection | Runs in parallel; folds in Overture buildings and/or contours via `-q` when enabled |
+| `[5/7] bundler` | `abt-tools.py bundler`, once per projection | Runs in parallel; folds in the [contours](#contours), and Overture buildings when enabled, via `-q` |
 | `[6/7] pmtiles` | [`abt-tools.py pmtiles`](../pipeline/pmtiles.md), for 3857 and 4087 | Runs in parallel once every bundler has finished. Skipped when neither projection is listed |
 | `[7/7] publish` | [`abt-tools.py publish`](../pipeline/publish.md), once | A dry run: it checks the build and prints what publishing would do. Writes to S3 only with `--publish`. Skipped with `--no-upload`, and when the projections aren't `3857 3395 4087` |
+
+Before `[1/7]`, a run downloads the [contours](#contours) every `[5/7]` bundler folds in, unless `--contours` names local ones.
 
 `3857` (Web Mercator, the default) is the one case every derived path special-cases: it uses the unsuffixed `$WORKSPACE`, while every other listed projection gets its own `$WORKSPACE-<srs>` tree (via the script's `workspace_for()` helper) and is run through `--projection-override EPSG:<srs>` at `[4/7]`.
 
@@ -42,6 +44,7 @@ The values at the top of the script come from the environment where there's a va
 | `OVERTURE_DIR` | `ABT_OVERTURE_DIR` | `$ABT_WORKSPACE_DIR/overture` (only read when `--overture` is passed) |
 | `JOBS` | `ABT_JOBS` | `12` |
 | `S3_BUCKET_PREFIX` | `ABT_S3_BUCKET_PREFIX` | `s3://releasable-basemap-tiles`, the root of the release layout |
+| `CONTOURS_S3` | `ABT_CONTOURS_S3` | none. The S3 root the [contours](#contours) are downloaded from, as `<root>/<srs>/contours_<srs>.mbtiles`. Required unless `--contours` is passed |
 | `AUX_CACHE` | `ABT_AUX_CACHE` | `$ABT_S3_BUCKET_PREFIX/aux-cache`, the [aux cache](../pipeline/download.md#aux-cache). Set it empty to run without one |
 | `ABT_DATA_VERSION` | `ABT_DATA_VERSION` | the UTC date `init.sh` starts on, plus `.0` (e.g. `2026-12-16.0`) |
 | — | `ABT_STYLES_VERSION` | for the manifest, with `--publish`: the `styles` in the bucket's `latest/manifest.json`, else the version the published RBT-GRAY style gives itself (see [the bucket check](#fail-fast-preflight-checks)) |
@@ -70,7 +73,7 @@ The published names don't depend on what the bundler names its output on disk (`
 | `--overture [EPSG list]` | Also fetches and tiles Overture buildings in the background; folds the result into each projection's bundle. |
 | `--overture-clean [EPSG list]` | Same as `--overture`, and additionally deletes each projection's FlatGeobuf shards as soon as it's tiled. |
 | `--projections "<space-separated EPSG codes>"` | Overrides which EPSG codes `[4/7]`–`[6/7]` run for. Default: `3857 3395 4087`. |
-| `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle. |
+| `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle, in place of the contours downloaded from `ABT_CONTOURS_S3`. |
 | `--from {download\|export}` | Where to start the pipeline. Default: `download`. |
 | `--join-tool {tile-join\|tilejoin-rs}` | What each `[5/7]` bundler joins the layers with. Default: `tile-join`. `tilejoin-rs` runs [`abt-tilejoin`](../reference/tilejoin-rs.md), which is experimental. |
 | `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and a styles version, which `init.sh` finds when `ABT_STYLES_VERSION` isn't set. Also makes `[1/7]` save the aux downloads to the aux cache (`download --update-aux-cache`). |
@@ -93,7 +96,7 @@ Overrides which EPSG codes `[4/7]`–`[6/7]` run for (default `3857 3395 4087`).
 
 ### `--contours`
 
-Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle via `-q`, alongside Overture buildings if `--overture` is also enabled. `3857` contours must carry no `crs` metadata row; non-3857 contours are tagged in place via Overture's own `tag_crs.py` if untagged, or rejected outright if already tagged with a different EPSG code than the one being requested.
+Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle, in place of the contours a run otherwise downloads (see [Contours](#contours)). Nothing is downloaded, so the run needs neither `ABT_CONTOURS_S3` nor the AWS CLI. Every listed projection's file has to be in the directory, and each gets the same `crs` check as a downloaded one.
 
 ### `--from {download|export}`
 
@@ -104,9 +107,29 @@ Folds `contours_<srs>.mbtiles` from the given directory into each projection's b
 
 The whole preflight runs, and can abort, **before** touching Postgres or launching `--overture`'s background pipeline, so a missing/unreadable `.fgb` fails immediately rather than hours into `[4/7]`.
 
-`[4/7]` then skips every `.fgb`, and every finished `.mbtiles`, already in place (see [Export](../pipeline/export.md)), so `--from export` after a complete run only re-bundles, reconverts and plans the publish again, for example to fold in Overture buildings or contours.
+`[4/7]` then skips every `.fgb`, and every finished `.mbtiles`, already in place (see [Export](../pipeline/export.md)), so `--from export` after a complete run only re-bundles, reconverts and plans the publish again, for example to fold in Overture buildings or newer contours.
 
 The default, `download`, runs the full pipeline from the top.
+
+## Contours
+
+Every build has the contours in it. They are standalone tilesets, one per projection, built outside this repository, and each `[5/7]` bundler is given its projection's file with `-q`, alongside Overture buildings if `--overture` is enabled. No flag builds without them: a run that is given no contours stops before it starts any work.
+
+A run gets them in one of two ways:
+
+- **From S3**, unless told otherwise. Set `ABT_CONTOURS_S3` to the root that holds them as `<root>/<srs>/contours_<srs>.mbtiles`:
+
+    ```bash
+    ABT_CONTOURS_S3=s3://<your-contours-bucket> ./init.sh
+    ```
+
+    The variable has no default, because the bucket is private and this repository isn't: export it on the build host. Once the run holds [its lock](#one-run-at-a-time), and before `[1/7]`, `init.sh` downloads every listed projection's file at once with `aws s3 cp`, into `contours/` in the run directory. That needs the AWS CLI on `PATH` and credentials that can read the objects, which the CLI finds as it always does (environment, profile, instance role). Every run downloads them again, a `--from export` rerun included, and replaces the copies an earlier run left.
+
+- **From a local directory**, with [`--contours <dir>`](#-contours).
+
+Either way, each file's `crs` metadata row is checked before any stage starts. `3857` contours must carry no `crs` row; non-3857 contours are tagged in place via Overture's own `tag_crs.py` if untagged, or rejected outright if already tagged with a different EPSG code than the one being requested. A download is written under `contours/.partial/` and moved into place only once it passes, so a failed or interrupted download leaves nothing the bundler would take for a finished file.
+
+A download that fails stops the run there, before `[1/7]`: see [Troubleshooting](../operate/troubleshooting.md#contours-download-failed). The root has to hold a file for every listed projection, so a projection it has none for needs `--contours`.
 
 ## Publishing
 
@@ -131,15 +154,16 @@ With `--publish`, `[1/7]` also uploads the aux downloads to `aux-cache/<ABT_DATA
 Before any multi-hour work starts, `init.sh` runs these checks in this order, and exits at the first that fails:
 
 1. **The flags.** Every `--projections` entry is a numeric EPSG code, `--from` is `download` or `export`, `--join-tool` is `tile-join` or `tilejoin-rs`, and `--publish` isn't combined with `--no-upload` or with a projection list other than `3857 3395 4087`.
-2. **The configuration.** `ABT_JOBS` is a positive whole number, `ABT_DATA_VERSION` looks like `YYYY-MM-DD.N`, `$PYTHON` is on `PATH`, `$ABT_TOOLS` exists, and `$SCHEMA` has an `export/` directory.
+2. **The configuration.** `ABT_JOBS` is a positive whole number, `ABT_DATA_VERSION` looks like `YYYY-MM-DD.N`, `$PYTHON` is on `PATH`, `$ABT_TOOLS` exists, and `$SCHEMA` has an `export/` directory. The run was given [contours](#contours): `--contours`, or an `ABT_CONTOURS_S3` that is an `s3://` address.
 3. **`pmtiles`**, if 3857 or 4087 is listed: it's on `PATH`.
 4. **`abt-tilejoin`**, if `--join-tool tilejoin-rs` was passed: it's on `PATH`.
 5. **The Overture tools**, if `--overture` was passed: `duckdb`, `aws`, and `ogr2ogr` are on `PATH`. `ogr2ogr` is what `shard.sh` reprojects non-3857 targets with (see [Overture Buildings](../pipeline/overture.md#other-projections)).
-6. **The contours**, if `--contours` was passed: `sqlite3` is on `PATH`, plus the per-file CRS-tag checks described [above](#-contours).
+6. **The contours.** `sqlite3` is on `PATH`, and so is `aws` unless `--contours` was passed. With `--contours`, every listed projection's file is in the directory and passes the `crs` check described [above](#contours).
 7. **The FlatGeobuf files**, if `--from export` was passed: `ogrinfo` is on `PATH`, plus the `.fgb` existence and readability checks described [above](#-from-downloadexport).
 8. **PROJ agreement**, whenever the projection list has a code other than `3857`, as the default list does. First, if `duckdb` is on `PATH`, `init.sh` runs `INSTALL spatial` in it, as it also does for `--overture`: DuckDB keeps its extensions per user and per DuckDB version, so a run as a user `setup_ubuntu.sh` didn't install it for, or after a DuckDB upgrade, has none. That step only warns if it fails. Then `check_proj_agreement.py` confirms that the reachable engines that reproject (the GDAL behind `ogr2ogr`, and PostGIS) agree with pyproj on that code's coordinates; DuckDB's result is only reported. This runs regardless of `--from`/`--overture` (see [Overture Buildings](../pipeline/overture.md#proj-version-agreement)).
 9. **The bucket**, if `--publish` was passed. First, if `ABT_STYLES_VERSION` isn't set, `publish --find-styles-version` finds it and `init.sh` exports it, so `[7/7]` records the same one: the `styles` that `latest/manifest.json` records, else the `style:version` of `https://tileserver.releasablebasemaptiles.io/styles/RBT-GRAY/style.json`. The run stops if neither has one. Then `publish --preflight` has to pass. It reads the bucket with the credentials in use and fails if they're missing or lack access, if the styles version isn't semver, if this data version is already published, or if `latest/` holds files and no manifest. Credentials that expire during the build still fail at `[7/7]`; the build is finished by then, so run `abt-tools.py publish --execute` by hand with fresh ones.
 10. **The run lock.** `flock` is on `PATH`, and no other `init.sh` is running on this run directory. See [One run at a time](#one-run-at-a-time).
+11. **The contours download**, unless `--contours` was passed. It's the first thing a run does under its lock: every listed projection's file downloads, then passes the `crs` check described [above](#contours).
 
 ## One run at a time
 
@@ -178,12 +202,13 @@ This trap only covers `init.sh` exiting normally enough to run it — a `kill -9
 
 ```bash
 ./init.sh --help                             # flags and environment variables
+export ABT_CONTOURS_S3=s3://<your-contours-bucket>  # where each run below downloads the contours from
 ./init.sh                                    # full planet, 3857/3395/4087, from download; ends with a publish dry run
 ./init.sh --publish                          # same, and publishes the release to S3, with the styles version it finds
 ABT_STYLES_VERSION=2.1.0 ./init.sh --publish # same, with this styles version
 ./init.sh --overture --overture-clean        # same, plus Overture buildings, cleaning shards as it goes
 ./init.sh --from export                      # reuse existing .fgb files, skip straight to export/bundle/pmtiles
-./init.sh --projections "3857" --contours /rbt/contours
+./init.sh --projections "3857" --contours /rbt/contours  # 3857 alone, with the contours in /rbt/contours and none downloaded
 ABT_WORKSPACE_DIR=/data ./init.sh --no-upload  # data under /data, no publish step at all
 ```
 

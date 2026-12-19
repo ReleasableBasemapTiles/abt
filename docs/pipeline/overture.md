@@ -147,7 +147,7 @@ without rebuilding:
 python3 tag_crs.py 4087 /path/to/data_dir/building_polygon_4087.mbtiles
 ```
 
-[`init.sh --contours`](../walkthroughs/init-sh.md) reuses this same script to tag
+[`init.sh`](../walkthroughs/init-sh.md#contours) reuses this same script to tag
 externally-produced, reprojected `contours_<srs>.mbtiles` files before bundling.
 
 ## Re-running

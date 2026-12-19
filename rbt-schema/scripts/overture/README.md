@@ -62,9 +62,9 @@ different interpreter. To re-tag without rebuilding:
 python3 tag_crs.py 4087 /path/to/data_dir/building_polygon_4087.mbtiles
 ```
 
-[`init.sh --contours`](https://github.com/ReleasableBasemapTiles/abt/blob/main/init.sh) reuses this same script to tag
+[`init.sh`](https://github.com/ReleasableBasemapTiles/abt/blob/main/init.sh) reuses this same script to tag
 externally-produced, reprojected `contours_<srs>.mbtiles` files before
-bundling -- see [init.sh Orchestrator](https://ReleasableBasemapTiles.github.io/abt/walkthroughs/init-sh/#command-line-flags) for that flag.
+bundling -- see [init.sh Orchestrator](https://ReleasableBasemapTiles.github.io/abt/walkthroughs/init-sh/#contours).
 
 Parts dir is `parts_<srs>` and output is `building_polygon_<srs>.mbtiles` -- every
 projection uses the same extension, so it's the `crs` metadata row `tag_crs.py`

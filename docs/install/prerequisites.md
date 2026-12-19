@@ -23,9 +23,9 @@ See [Performance & Sizing](../operate/performance.md) for how the CLI and Postgr
 | GDAL (`ogr2ogr`, `ogrinfo`) and PROJ | 3.9.2+ and 9.8+ | `import` (aux data), `export` | [6](ubuntu.md#6-gdal-python-environment) |
 | Python and the CLI's packages | 3.15, from `abtv2-tools/env.yaml` | every command | [6](ubuntu.md#6-gdal-python-environment) |
 | `aria2c` | any | `download -k planet` | [1](ubuntu.md#1-base-packages) |
-| `sqlite3` CLI | any | `init.sh --contours`, and inspecting output | [1](ubuntu.md#1-base-packages) |
+| `sqlite3` CLI | any | `init.sh`, to check the contours, and inspecting output | [1](ubuntu.md#1-base-packages) |
 | Rust, `abt-vundler` and `abt-tilejoin` | stable | `vundler`, and `bundler --join-tool tilejoin-rs` | [7](ubuntu.md#7-rust-abt-vundler-and-abt-tilejoin) |
-| AWS CLI | any | `init.sh --overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
+| AWS CLI | any | `init.sh`, to download the contours (unless `--contours` is passed) and for `--overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
 | `duckdb` | any | `init.sh --overture` | [8](ubuntu.md#8-aws-cli-and-duckdb-optional) |
 | `pmtiles` | 1.31.2 | `pmtiles`, and `init.sh` whenever 3857 or 4087 is listed | [9](ubuntu.md#9-pmtiles-cli-optional) |
 

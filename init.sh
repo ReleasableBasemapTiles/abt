@@ -17,8 +17,13 @@ set -euo pipefail
 # path below special-cases (see workspace_for and friends); any other value
 # is assumed metres-based and run through --projection-override, same as
 # 3395/4087 always were.
-# --contours folds contours_<srs>.mbtiles from the given directory into each
-# projection's bundle via -q, alongside Overture buildings if also enabled.
+# Every build has the contours in it: one standalone tileset per projection,
+# built outside this repository, folded into that projection's bundle via -q
+# (alongside Overture buildings if enabled). A run downloads them, as
+# <ABT_CONTOURS_S3>/<srs>/contours_<srs>.mbtiles, before its first stage (see
+# CONTOURS_S3 below). --contours names a directory that already holds
+# contours_<srs>.mbtiles instead, and then nothing is downloaded. With
+# neither, the run stops before it starts any work.
 # --from export skips [1/7]-[3/7] (download/import/carto) and jumps straight
 # to [4/7], after a preflight verifies with ogrinfo that every projection's
 # workspace already holds a complete, readable .fgb for each export layer --
@@ -48,6 +53,11 @@ bundles to PMTiles and plans a publish to the S3 release layout. Nothing is
 written to S3 without --publish. Only one init.sh can run per run directory
 (ABT_RUN_DIR) at a time; a second exits before starting any work.
 
+Every build has the contours bundled in. A run first downloads
+<ABT_CONTOURS_S3>/<srs>/contours_<srs>.mbtiles for each projection, which
+needs the AWS CLI and credentials that can read it; --contours <dir> uses
+local files instead. With neither, the run stops before starting any work.
+
 An aux source whose own host is down is taken from the newest copy of it in
 the S3 cache (ABT_AUX_CACHE), and the download step ends by naming every such
 file. That read needs AWS credentials; without them the source fails the run,
@@ -65,7 +75,9 @@ Options:
                                 --projections too
   --overture-clean ["<codes>"]  As --overture, deleting each projection's
                                 shards once it's tiled
-  --contours <dir>              Bundle <dir>/contours_<srs>.mbtiles in too
+  --contours <dir>              Bundle <dir>/contours_<srs>.mbtiles in, in
+                                place of the contours downloaded from
+                                ABT_CONTOURS_S3
   --publish                     Publish the build to S3: move the release in
                                 latest/ to releases/, upload this one. Needs
                                 all of 3857 3395 4087, and a styles version:
@@ -94,6 +106,10 @@ Environment variables (default in brackets):
   ABT_AUX_CACHE         S3 cache of the aux downloads, read when a source is
                         down and written by --publish; set it empty for no
                         cache [$ABT_S3_BUCKET_PREFIX/aux-cache]
+  ABT_CONTOURS_S3       S3 root of the contours every build bundles in,
+                        read as <root>/<srs>/contours_<srs>.mbtiles and
+                        downloaded to <ABT_RUN_DIR>/contours on every run.
+                        Required unless --contours is passed [no default]
   ABT_DATA_VERSION      Version stamped on every bundle and published,
                         YYYY-MM-DD.N [today's UTC date, with .0]
   ABT_STYLES_VERSION    Styles version for the manifest, for --publish [the
@@ -293,6 +309,34 @@ export ABT_DATA_VERSION="${ABT_DATA_VERSION:-$(date -u +%Y-%m-%d).0}"
 # Only read when --overture is passed.
 OVERTURE_DIR="${ABT_OVERTURE_DIR:-$ABT_WORKSPACE_DIR/overture}"
 OVERTURE_SCRIPTS="$SCHEMA/scripts/overture"
+# Where the contours come from: <root>/<srs>/contours_<srs>.mbtiles, one
+# standalone tileset per projection. They used to reach a build only when
+# --contours was passed, with files put in place by hand, and a run without
+# the flag published a release with no contours and said nothing. Now every
+# run downloads them (below, once the run lock is held) unless --contours
+# names local files. No default, on purpose: the bucket is private and this
+# repository is public, so the host names it, and a run given neither stops
+# here rather than build without contours.
+CONTOURS_S3="${ABT_CONTOURS_S3:-}"
+while [[ "$CONTOURS_S3" == */ ]]; do
+    CONTOURS_S3="${CONTOURS_S3%/}"
+done
+if [[ -n "$CONTOURS_DIR" ]]; then
+    CONTOURS_FROM_S3=false
+elif [[ -z "$CONTOURS_S3" ]]; then
+    echo "ERROR: every build bundles the contours in, and this run was given none: set ABT_CONTOURS_S3 to the S3 root" >&2
+    echo "       that holds <srs>/contours_<srs>.mbtiles, or pass --contours <dir> for files already on this host" >&2
+    exit 1
+elif [[ ! "$CONTOURS_S3" =~ ^s3://[^/]+ ]]; then
+    echo "ERROR: ABT_CONTOURS_S3 must be an S3 address, s3://<bucket>[/<prefix>] (got '$CONTOURS_S3')" >&2
+    exit 1
+else
+    CONTOURS_FROM_S3=true
+    # In the run directory, so the run lock below covers the download, and
+    # a directory an operator keeps contours in for --contours (the docs'
+    # /rbt/contours, say) is never written to.
+    CONTOURS_DIR="$WORKSPACE/contours"
+fi
 
 if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: ABT_JOBS must be a positive whole number, got '$JOBS'" >&2
@@ -339,6 +383,16 @@ overture_untiled() {
 
 contours_for() {
     echo "$CONTOURS_DIR/contours_$1.mbtiles"
+}
+
+# The object a projection's contours are downloaded from, and where the
+# download is written until it has been checked (see the download below).
+contours_source_for() {
+    echo "$CONTOURS_S3/$1/contours_$1.mbtiles"
+}
+
+contours_partial_for() {
+    echo "$CONTOURS_DIR/.partial/contours_$1.mbtiles"
 }
 
 # The connection every stage uses (-p env). Set from PG_* rather than taken
@@ -422,37 +476,62 @@ if [[ "$RUN_OVERTURE" == true ]]; then
     command -v ogr2ogr >/dev/null 2>&1 || { echo "ogr2ogr is required for --overture but was not found on PATH" >&2; exit 1; }
 fi
 
-# Same fail-fast rationale again, for --contours: checked (and, for
-# reprojected projections, tagged) here rather than left to the bundler.
+# Same fail-fast rationale again, for the contours, which every run bundles
+# in: sqlite3 reads each file's crs below, and aws downloads them unless
+# --contours named local files. Without this a host set up with
+# INSTALL_AWSCLI=false, or by hand, would only find out once the lock was
+# held and the download started.
+command -v sqlite3 >/dev/null 2>&1 || { echo "sqlite3 is required to check the contours but was not found on PATH" >&2; exit 1; }
+if [[ "$CONTOURS_FROM_S3" == true ]]; then
+    command -v aws >/dev/null 2>&1 || { echo "aws CLI is required to download the contours from $CONTOURS_S3 but was not found on PATH (setup_ubuntu.sh installs it unless INSTALL_AWSCLI=false; --contours <dir> bundles local files instead)" >&2; exit 1; }
+fi
+
+# Checks one contours file's crs against the projection it is to be bundled
+# as, here rather than left to the bundler: an untagged reprojected contours
+# file would otherwise only surface as a bundler ValueError at [5/7], hours
+# in. 3857 contours must carry no crs row, matching the convention
+# Overture/export output already follow for the default projection; non-3857
+# contours get tagged in place if bare, or rejected if already tagged with
+# some other EPSG code than requested. $3 is what the messages call the
+# file: the object it was downloaded from, where it was. Every failure
+# returns 1 explicitly, because a caller that tests the result switches
+# set -e off in here, and a file sqlite3 can't read (a download cut short,
+# say) would otherwise pass as one with no crs row.
+check_contours_crs() {
+    local srs="$1" contours_file="$2" shown="${3:-$2}" current_crs
+    current_crs="$(sqlite3 "$contours_file" "SELECT value FROM metadata WHERE name = 'crs';")" || {
+        echo "ERROR: could not read the metadata of $shown (above): not an mbtiles, or not all of one" >&2
+        return 1
+    }
+    if [[ "$srs" == 3857 ]]; then
+        if [[ -n "$current_crs" ]]; then
+            echo "ERROR: $shown claims crs=$current_crs but 3857 inputs must carry no crs row" >&2
+            return 1
+        fi
+    elif [[ -z "$current_crs" ]]; then
+        echo "[contours] tagging $contours_file as EPSG:$srs"
+        "$PYTHON" "$OVERTURE_SCRIPTS/tag_crs.py" "$srs" "$contours_file" || return 1
+    elif [[ "$current_crs" != "EPSG:$srs" ]]; then
+        echo "ERROR: $shown claims crs=$current_crs, cannot bundle it as EPSG:$srs" >&2
+        return 1
+    fi
+}
+
+# --contours: the files are on this host already, so they are checked here,
+# before the lock, like every other input a run is handed. Existence first:
 # Bundler.tile_list *drops* a -q path that doesn't exist, printing only a
 # NOTE rather than erroring, so a missing/misnamed contours file would
-# otherwise ship a bundle with no contours instead of failing loudly; and an
-# untagged reprojected contours file would otherwise only surface as a
-# bundler ValueError at [5/7], hours in. 3857 contours must carry no crs row,
-# matching the convention Overture/export output already follow for the
-# default projection; non-3857 contours get tagged in place if bare, or
-# rejected if already tagged with some other EPSG code than requested.
-if [[ -n "$CONTOURS_DIR" ]]; then
-    command -v sqlite3 >/dev/null 2>&1 || { echo "sqlite3 is required for --contours but was not found on PATH" >&2; exit 1; }
+# otherwise ship a bundle with no contours instead of failing loudly.
+# Downloaded contours get the same check once they are here (below).
+if [[ "$CONTOURS_FROM_S3" != true ]]; then
+    echo "[contours] bundling the files in $CONTOURS_DIR (--contours): nothing is downloaded"
     for srs in "${PROJECTIONS[@]}"; do
         contours_file="$(contours_for "$srs")"
         if [[ ! -f "$contours_file" ]]; then
             echo "ERROR: no contours file at $contours_file" >&2
             exit 1
         fi
-        current_crs="$(sqlite3 "$contours_file" "SELECT value FROM metadata WHERE name = 'crs';")"
-        if [[ "$srs" == 3857 ]]; then
-            if [[ -n "$current_crs" ]]; then
-                echo "ERROR: $contours_file claims crs=$current_crs but 3857 inputs must carry no crs row" >&2
-                exit 1
-            fi
-        elif [[ -z "$current_crs" ]]; then
-            echo "[contours] tagging $contours_file as EPSG:$srs"
-            "$PYTHON" "$OVERTURE_SCRIPTS/tag_crs.py" "$srs" "$contours_file"
-        elif [[ "$current_crs" != "EPSG:$srs" ]]; then
-            echo "ERROR: $contours_file claims crs=$current_crs, cannot bundle it as EPSG:$srs" >&2
-            exit 1
-        fi
+        check_contours_crs "$srs" "$contours_file" || exit 1
     done
 fi
 
@@ -680,6 +759,45 @@ cleanup_overture() {
 }
 trap cleanup_overture EXIT INT TERM
 
+# The contours, downloaded on every run that wasn't handed local ones with
+# --contours: no copy an earlier run left is reused, since it may be older
+# than the object in the bucket and nothing here could tell. Here, as the
+# first thing done under the lock and in the foreground, because it is the
+# one input that comes from outside and is only read at [5/7]: an object
+# that isn't there, credentials that can't read it, or a file tagged as
+# another projection stops the run in its first minutes rather than a day or
+# more in. The projections download at once.
+#
+# Each file is written under .partial/, checked there, and only then moved
+# to the name [5/7] reads (as export and tile.sh stage theirs), so a run
+# killed mid-download leaves nothing that looks finished. The old copy goes
+# first, which keeps the peak at one copy per projection.
+#
+# Plain `aws s3 cp`, with the operator's own AWS configuration and
+# credential chain (environment, profile, instance role): the bucket is
+# private, so unlike fetch.sh's unsigned sync this can't run with a
+# throwaway AWS_CONFIG_FILE and no profile to raise the request count.
+if [[ "$CONTOURS_FROM_S3" == true ]]; then
+    echo "[contours] downloading from $CONTOURS_S3 (${PROJECTIONS[*]}, in parallel)"
+    mkdir -p "$CONTOURS_DIR/.partial"
+    pids=()
+    for srs in "${PROJECTIONS[@]}"; do
+        rm -f "$(contours_for "$srs")" "$(contours_partial_for "$srs")"
+        aws s3 cp --only-show-errors "$(contours_source_for "$srs")" "$(contours_partial_for "$srs")" &
+        pids+=("$srs:$!")
+    done
+    if ! wait_jobs "${pids[@]}"; then
+        echo "ERROR: could not download the contours from $CONTOURS_S3 (above). Each projection needs" >&2
+        echo "       <root>/<srs>/contours_<srs>.mbtiles there, and the AWS credentials in use have to be able to read it." >&2
+        echo "       --contours <dir> bundles files already on this host instead." >&2
+        exit 1
+    fi
+    for srs in "${PROJECTIONS[@]}"; do
+        check_contours_crs "$srs" "$(contours_partial_for "$srs")" "$(contours_source_for "$srs")" || exit 1
+        mv "$(contours_partial_for "$srs")" "$(contours_for "$srs")"
+    done
+fi
+
 # Overture buildings pipeline (rbt-schema/scripts/overture/) is entirely
 # independent of the Postgres-based stages below -- DuckDB reads Overture's
 # GeoParquet straight from S3 and tippecanoe tiles it, no import/carto
@@ -772,14 +890,13 @@ if [[ -n "${pid_overture:-}" ]]; then
     wait_jobs "overture:$pid_overture"
 fi
 
-# Overture buildings / contours (when --overture / --contours were passed)
-# get folded into each projection's bundle below via -q/--additional-mbtiles
-# -- an empty q array otherwise, so this loop is identical either way.
+# The contours (always) and Overture buildings (when --overture was passed)
+# get folded into each projection's bundle below via -q/--additional-mbtiles.
 # overture_for/contours_for both point at .mbtiles regardless of projection;
-# contours' extension was already verified by the --contours preflight
-# above. Bundler.tile_list *drops* any -q path that doesn't exist, printing
-# only a NOTE rather than erroring, so a wrong path here would produce a
-# bundle missing a layer instead of failing loudly.
+# each contours file was checked above, where it was downloaded or, with
+# --contours, in the preflight. Bundler.tile_list *drops* any -q path that
+# doesn't exist, printing only a NOTE rather than erroring, so a wrong path
+# here would produce a bundle missing a layer instead of failing loudly.
 echo "[5/7] bundler (${PROJECTIONS[*]}, in parallel, joining with $JOIN_TOOL)"
 # tile-join is the bundler's own default, so a run that joins with it passes
 # no --join-tool: the bundler command is then what it was before the flag
@@ -794,9 +911,7 @@ for srs in "${PROJECTIONS[@]}"; do
     if [[ "$RUN_OVERTURE" == true ]]; then
         q+=(-q "$(overture_for "$srs")")
     fi
-    if [[ -n "$CONTOURS_DIR" ]]; then
-        q+=(-q "$(contours_for "$srs")")
-    fi
+    q+=(-q "$(contours_for "$srs")")
     "$PYTHON" "$ABT_TOOLS" bundler -w "$(workspace_for "$srs")" -s "$SCHEMA" -p "$PROVIDER" "${join_tool_args[@]}" "${q[@]}" &
     pids+=("$srs:$!")
 done
