@@ -546,6 +546,17 @@ NON_3857_PROJECTIONS=()
 for srs in "${PROJECTIONS[@]}"; do
     [[ "$srs" == 3857 ]] || NON_3857_PROJECTIONS+=("$srs")
 done
+# DuckDB keeps its extensions per user and per DuckDB version, so a run as
+# another user than setup_ubuntu.sh installed `spatial` for, or after a
+# DuckDB upgrade, has none: the check below then skips DuckDB, and every
+# shard.sh worker downloads it at once. INSTALL does nothing when it's
+# there. Only a warning when it fails: the check only reports DuckDB, and
+# shard.sh installs it itself.
+if command -v duckdb >/dev/null 2>&1 && [[ "${#NON_3857_PROJECTIONS[@]}" -gt 0 || "$RUN_OVERTURE" == true ]]; then
+    echo "[preflight] installing duckdb's spatial extension"
+    duckdb -c "INSTALL spatial;" >/dev/null \
+        || echo "Warning: could not install duckdb's spatial extension; the PROJ check skips duckdb, and shard.sh tries again" >&2
+fi
 if [[ "${#NON_3857_PROJECTIONS[@]}" -gt 0 ]]; then
     echo "[preflight] checking PROJ agreement across engines for ${NON_3857_PROJECTIONS[*]}"
     "$PYTHON" "$OVERTURE_SCRIPTS/check_proj_agreement.py" "${NON_3857_PROJECTIONS[@]}"
