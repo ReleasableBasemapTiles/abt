@@ -44,7 +44,7 @@ The values at the top of the script come from the environment where there's a va
 | `OVERTURE_DIR` | `ABT_OVERTURE_DIR` | `$ABT_WORKSPACE_DIR/overture` (only read when `--overture` is passed) |
 | `JOBS` | `ABT_JOBS` | `12` |
 | `S3_BUCKET_PREFIX` | `ABT_S3_BUCKET_PREFIX` | `s3://releasable-basemap-tiles`, the root of the release layout |
-| `CONTOURS_S3` | `ABT_CONTOURS_S3` | none. The S3 root the [contours](#contours) are downloaded from, as `<root>/<srs>/contours_<srs>.mbtiles`. Required unless `--contours` is passed |
+| `CONTOURS_S3` | `ABT_CONTOURS_S3` | none. The S3 folder the [contours](#contours) are downloaded from, as `<folder>/contours_<srs>.mbtiles`. Required unless `--contours` is passed |
 | `AUX_CACHE` | `ABT_AUX_CACHE` | `$ABT_S3_BUCKET_PREFIX/aux-cache`, the [aux cache](../pipeline/download.md#aux-cache). Set it empty to run without one |
 | `ABT_DATA_VERSION` | `ABT_DATA_VERSION` | the UTC date `init.sh` starts on, plus `.0` (e.g. `2026-12-16.0`) |
 | — | `ABT_STYLES_VERSION` | for the manifest, with `--publish`: the `styles` in the bucket's `latest/manifest.json`, else the version the published RBT-GRAY style gives itself (see [the bucket check](#fail-fast-preflight-checks)) |
@@ -117,11 +117,21 @@ Every build has the contours in it. They are standalone tilesets, one per projec
 
 A run gets them in one of two ways:
 
-- **From S3**, unless told otherwise. Set `ABT_CONTOURS_S3` to the root that holds them as `<root>/<srs>/contours_<srs>.mbtiles`:
+- **From S3**, unless told otherwise. Set `ABT_CONTOURS_S3` to the one folder that holds every projection's file, side by side:
 
     ```bash
-    ABT_CONTOURS_S3=s3://<your-contours-bucket> ./init.sh
+    ABT_CONTOURS_S3=s3://<your-contours-bucket>/contours/ ./init.sh
     ```
+
+    From that one address `init.sh` works out each listed projection's object, `<folder>/contours_<srs>.mbtiles`, and prints the ones it settled on before it downloads them:
+
+    ```text
+    s3://<your-contours-bucket>/contours/contours_3857.mbtiles
+    s3://<your-contours-bucket>/contours/contours_3395.mbtiles
+    s3://<your-contours-bucket>/contours/contours_4087.mbtiles
+    ```
+
+    A trailing slash is optional, and a bucket with the files at its top level works too (`s3://<your-contours-bucket>`). It is the layout a `--contours` directory has.
 
     The variable has no default, because the bucket is private and this repository isn't: export it on the build host. Once the run holds [its lock](#one-run-at-a-time), and before `[1/7]`, `init.sh` downloads every listed projection's file at once with `aws s3 cp`, into `contours/` in the run directory. That needs the AWS CLI on `PATH` and credentials that can read the objects, which the CLI finds as it always does (environment, profile, instance role). Every run downloads them again, a `--from export` rerun included, and replaces the copies an earlier run left.
 
@@ -129,7 +139,7 @@ A run gets them in one of two ways:
 
 Either way, each file's `crs` metadata row is checked before any stage starts. `3857` contours must carry no `crs` row; non-3857 contours are tagged in place via Overture's own `tag_crs.py` if untagged, or rejected outright if already tagged with a different EPSG code than the one being requested. A download is written under `contours/.partial/` and moved into place only once it passes, so a failed or interrupted download leaves nothing the bundler would take for a finished file.
 
-A download that fails stops the run there, before `[1/7]`: see [Troubleshooting](../operate/troubleshooting.md#contours-download-failed). The root has to hold a file for every listed projection, so a projection it has none for needs `--contours`.
+A download that fails stops the run there, before `[1/7]`: see [Troubleshooting](../operate/troubleshooting.md#contours-download-failed). The folder has to hold a file for every listed projection, so a projection it has none for needs `--contours`.
 
 ## Publishing
 
@@ -202,7 +212,7 @@ This trap only covers `init.sh` exiting normally enough to run it — a `kill -9
 
 ```bash
 ./init.sh --help                             # flags and environment variables
-export ABT_CONTOURS_S3=s3://<your-contours-bucket>  # where each run below downloads the contours from
+export ABT_CONTOURS_S3=s3://<your-contours-bucket>/contours/  # the folder each run below downloads the contours from
 ./init.sh                                    # full planet, 3857/3395/4087, from download; ends with a publish dry run
 ./init.sh --publish                          # same, and publishes the release to S3, with the styles version it finds
 ABT_STYLES_VERSION=2.1.0 ./init.sh --publish # same, with this styles version

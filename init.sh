@@ -20,7 +20,7 @@ set -euo pipefail
 # Every build has the contours in it: one standalone tileset per projection,
 # built outside this repository, folded into that projection's bundle via -q
 # (alongside Overture buildings if enabled). A run downloads them, as
-# <ABT_CONTOURS_S3>/<srs>/contours_<srs>.mbtiles, before its first stage (see
+# <ABT_CONTOURS_S3>/contours_<srs>.mbtiles, before its first stage (see
 # CONTOURS_S3 below). --contours names a directory that already holds
 # contours_<srs>.mbtiles instead, and then nothing is downloaded. With
 # neither, the run stops before it starts any work.
@@ -54,7 +54,7 @@ written to S3 without --publish. Only one init.sh can run per run directory
 (ABT_RUN_DIR) at a time; a second exits before starting any work.
 
 Every build has the contours bundled in. A run first downloads
-<ABT_CONTOURS_S3>/<srs>/contours_<srs>.mbtiles for each projection, which
+<ABT_CONTOURS_S3>/contours_<srs>.mbtiles for each projection, which
 needs the AWS CLI and credentials that can read it; --contours <dir> uses
 local files instead. With neither, the run stops before starting any work.
 
@@ -106,10 +106,11 @@ Environment variables (default in brackets):
   ABT_AUX_CACHE         S3 cache of the aux downloads, read when a source is
                         down and written by --publish; set it empty for no
                         cache [$ABT_S3_BUCKET_PREFIX/aux-cache]
-  ABT_CONTOURS_S3       S3 root of the contours every build bundles in,
-                        read as <root>/<srs>/contours_<srs>.mbtiles and
-                        downloaded to <ABT_RUN_DIR>/contours on every run.
-                        Required unless --contours is passed [no default]
+  ABT_CONTOURS_S3       S3 folder of the contours every build bundles in,
+                        one address for every projection: each is read as
+                        <folder>/contours_<srs>.mbtiles and downloaded to
+                        <ABT_RUN_DIR>/contours on every run. Required
+                        unless --contours is passed [no default]
   ABT_DATA_VERSION      Version stamped on every bundle and published,
                         YYYY-MM-DD.N [today's UTC date, with .0]
   ABT_STYLES_VERSION    Styles version for the manifest, for --publish [the
@@ -309,12 +310,15 @@ export ABT_DATA_VERSION="${ABT_DATA_VERSION:-$(date -u +%Y-%m-%d).0}"
 # Only read when --overture is passed.
 OVERTURE_DIR="${ABT_OVERTURE_DIR:-$ABT_WORKSPACE_DIR/overture}"
 OVERTURE_SCRIPTS="$SCHEMA/scripts/overture"
-# Where the contours come from: <root>/<srs>/contours_<srs>.mbtiles, one
-# standalone tileset per projection. They used to reach a build only when
-# --contours was passed, with files put in place by hand, and a run without
-# the flag published a release with no contours and said nothing. Now every
-# run downloads them (below, once the run lock is held) unless --contours
-# names local files. No default, on purpose: the bucket is private and this
+# Where the contours come from: one S3 folder that holds every projection's
+# standalone tileset side by side, as <root>/contours_<srs>.mbtiles. That is
+# the layout a --contours directory has, so the operator names one address
+# and the script works out each projection's object from it (a trailing
+# slash is dropped). They used to reach a build only when --contours was
+# passed, with files put in place by hand, and a run without the flag
+# published a release with no contours and said nothing. Now every run
+# downloads them (below, once the run lock is held) unless --contours names
+# local files. No default, on purpose: the bucket is private and this
 # repository is public, so the host names it, and a run given neither stops
 # here rather than build without contours.
 CONTOURS_S3="${ABT_CONTOURS_S3:-}"
@@ -324,8 +328,8 @@ done
 if [[ -n "$CONTOURS_DIR" ]]; then
     CONTOURS_FROM_S3=false
 elif [[ -z "$CONTOURS_S3" ]]; then
-    echo "ERROR: every build bundles the contours in, and this run was given none: set ABT_CONTOURS_S3 to the S3 root" >&2
-    echo "       that holds <srs>/contours_<srs>.mbtiles, or pass --contours <dir> for files already on this host" >&2
+    echo "ERROR: every build bundles the contours in, and this run was given none: set ABT_CONTOURS_S3 to the S3 folder" >&2
+    echo "       that holds contours_<srs>.mbtiles, or pass --contours <dir> for files already on this host" >&2
     exit 1
 elif [[ ! "$CONTOURS_S3" =~ ^s3://[^/]+ ]]; then
     echo "ERROR: ABT_CONTOURS_S3 must be an S3 address, s3://<bucket>[/<prefix>] (got '$CONTOURS_S3')" >&2
@@ -388,7 +392,7 @@ contours_for() {
 # The object a projection's contours are downloaded from, and where the
 # download is written until it has been checked (see the download below).
 contours_source_for() {
-    echo "$CONTOURS_S3/$1/contours_$1.mbtiles"
+    echo "$CONTOURS_S3/contours_$1.mbtiles"
 }
 
 contours_partial_for() {
@@ -782,13 +786,16 @@ if [[ "$CONTOURS_FROM_S3" == true ]]; then
     mkdir -p "$CONTOURS_DIR/.partial"
     pids=()
     for srs in "${PROJECTIONS[@]}"; do
+        # Says which object the one address came to for this projection, so
+        # a wrong folder shows in the log's first lines.
+        echo "[contours]   $(contours_source_for "$srs")"
         rm -f "$(contours_for "$srs")" "$(contours_partial_for "$srs")"
         aws s3 cp --only-show-errors "$(contours_source_for "$srs")" "$(contours_partial_for "$srs")" &
         pids+=("$srs:$!")
     done
     if ! wait_jobs "${pids[@]}"; then
         echo "ERROR: could not download the contours from $CONTOURS_S3 (above). Each projection needs" >&2
-        echo "       <root>/<srs>/contours_<srs>.mbtiles there, and the AWS credentials in use have to be able to read it." >&2
+        echo "       contours_<srs>.mbtiles in that folder, and the AWS credentials in use have to be able to read it." >&2
         echo "       --contours <dir> bundles files already on this host instead." >&2
         exit 1
     fi

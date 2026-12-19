@@ -369,8 +369,10 @@ Before step 1, every run downloads the contours. Until this was automatic they r
 only through `--contours`, with files put in place by hand, and a run without the flag published
 a release with no contours and said nothing. Now there is no build without them:
 
-- The script downloads `<ABT_CONTOURS_S3>/<srs>/contours_<srs>.mbtiles` for each listed
-  projection with `aws s3 cp`, all at once, into `$WORKSPACE/contours/`. It does this first under
+- The script downloads `<ABT_CONTOURS_S3>/contours_<srs>.mbtiles` for each listed
+  projection with `aws s3 cp`, all at once, into `$WORKSPACE/contours/`. The variable is one
+  folder that holds every projection's file side by side, as a `--contours` directory does, so
+  one address configures them all. It does this first under
   the run lock, in the foreground, so a root it can't read or an object that isn't there stops
   the run in its first minutes and not at step 5.
 - Every run downloads them again. A copy an earlier run left may be older than the object, and
@@ -407,7 +409,8 @@ variables whose defaults match a `setup_ubuntu.sh` host, and `bash init.sh --hel
   finds it once at the start: the `styles` in the bucket's `latest/manifest.json`, else the
   `style:version` of the published RBT-GRAY style. `ABT_AUX_CACHE` is the aux cache
   (`$ABT_S3_BUCKET_PREFIX/aux-cache`); set empty, there is none.
-- **Contours.** `ABT_CONTOURS_S3` is the S3 root the contours are downloaded from. A run needs
+- **Contours.** `ABT_CONTOURS_S3` is the S3 folder the contours are downloaded from, one
+  address for every projection. A run needs
   it unless it's given `--contours`.
 - **Postgres.** `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, and `PG_DB` default to
   `127.0.0.1`, `5432`, and `rbt` for the role and database. The script exports them as `PGHOST`
@@ -423,7 +426,7 @@ doesn't prove they can write under `aux-cache/`: a refusal there stops the run a
 cache. The contours download is the one step that needs credentials on every run: it goes through
 the AWS CLI and its credential chain, not boto3, and proves them by using them. So a run without
 `--contours` needs `aws` on `PATH`, which the script checks before the lock, and credentials that
-can read the contours root. A run that lists 3857 or 4087 stops immediately if `pmtiles` isn't on
+can read the contours folder. A run that lists 3857 or 4087 stops immediately if `pmtiles` isn't on
 `PATH`. A run whose
 projections aren't the release set builds them and skips step 7.
 

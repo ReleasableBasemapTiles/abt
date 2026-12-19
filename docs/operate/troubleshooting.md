@@ -298,7 +298,7 @@ The first is from the `pmtiles` command, the second from `init.sh`, which checks
 
 **Cause.** `init.sh` bundles the contours into every build and has no default place to get them: `ABT_CONTOURS_S3` isn't set in the environment the run was started from, and `--contours` wasn't passed. A variable exported in a login shell doesn't reach a run started from cron, a systemd unit or `sudo`.
 
-**Fix.** Export `ABT_CONTOURS_S3` as the S3 root that holds `<srs>/contours_<srs>.mbtiles`, or pass `--contours <dir>` for files already on the host. See [Contours](../walkthroughs/init-sh.md#contours).
+**Fix.** Export `ABT_CONTOURS_S3` as the S3 folder that holds `contours_<srs>.mbtiles` for every projection, or pass `--contours <dir>` for files already on the host. See [Contours](../walkthroughs/init-sh.md#contours).
 
 ### `ERROR: could not download the contours from <root> (above).` { #contours-download-failed }
 
@@ -306,9 +306,9 @@ The first is from the `pmtiles` command, the second from `init.sh`, which checks
 
 - `Unable to locate credentials` means the CLI found none. `init.sh` checks no AWS variable itself: the CLI reads the environment, a profile or the instance role.
 - `An error occurred (403) when calling the HeadObject operation: Forbidden` means the credentials can't read the object, or it isn't there and they can't list the bucket either.
-- `An error occurred (404) when calling the HeadObject operation: Not Found` means the root has no `<srs>/contours_<srs>.mbtiles` for that projection.
+- `An error occurred (404) when calling the HeadObject operation: Not Found` means the folder has no `contours_<srs>.mbtiles` for that projection. The files sit side by side in it, not in a directory per projection.
 
-**Fix.** Check the root and the credentials with `aws s3 ls "$ABT_CONTOURS_S3/3857/"`, as the user and in the environment the run starts with. For a projection the root has no file for, pass `--contours <dir>` with a directory that has one. Nothing was built, so start the run again.
+**Fix.** Check the folder and the credentials with `aws s3 ls "${ABT_CONTOURS_S3%/}/"`, as the user and in the environment the run starts with: it should list a `contours_<srs>.mbtiles` for each projection the run builds. For a projection the folder has no file for, pass `--contours <dir>` with a directory that has one. Nothing was built, so start the run again.
 
 ## `setup_ubuntu.sh`
 

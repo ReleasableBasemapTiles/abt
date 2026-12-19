@@ -6,10 +6,12 @@ repository. They used to reach a build only when the operator passed
 flag built, converted and published a release with no contours, and nothing
 said so.
 
-Now every run downloads <root>/<srs>/contours_<srs>.mbtiles for each listed
+Now every run downloads <root>/contours_<srs>.mbtiles for each listed
 projection, where <root> is $ABT_CONTOURS_S3, and gives each [5/7] bundler
-its file. The root has no default, because the real one is a private bucket
-and this repository is public. `--contours <dir>` still names local files,
+its file. The root is one folder that holds every projection's file side by
+side, as a `--contours` directory does, so one address configures them all.
+It has no default, because the real one is a private bucket and this
+repository is public. `--contours <dir>` still names local files,
 and then nothing is downloaded. With neither, the run stops before it starts
 any work: there is no build without contours.
 
@@ -73,15 +75,37 @@ def test_a_run_downloads_the_contours_of_each_projection_it_builds(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert [source for source, _ in contours_downloads(tmp_path)] == [
-        f"{CONTOURS_ROOT}/{srs}/contours_{srs}.mbtiles" for srs in ("3395", "3857", "4087")
+        f"{CONTOURS_ROOT}/contours_{srs}.mbtiles" for srs in ("3395", "3857", "4087")
     ]
+
+
+def test_one_folder_address_configures_every_projection(tmp_path):
+    # The operator names the folder, trailing slash and all, and nothing
+    # else: each projection's object is worked out from it, and the run says
+    # which three it settled on before it downloads them.
+    result = run_init(tmp_path, RELEASE, ABT_CONTOURS_S3="s3://contours.test/contours/")
+
+    assert result.returncode == 0, result.stderr
+    sources = [f"s3://contours.test/contours/contours_{srs}.mbtiles" for srs in ("3395", "3857", "4087")]
+    assert [source for source, _ in contours_downloads(tmp_path)] == sources
+    for source in sources:
+        assert source in result.stdout
+
+
+def test_the_folder_has_no_directory_per_projection(tmp_path):
+    # The first layout read <root>/<srs>/contours_<srs>.mbtiles. One folder
+    # is the whole address now, and no download asks for the old place.
+    run_init(tmp_path, RELEASE)
+
+    for source, _ in contours_downloads(tmp_path):
+        assert source.rsplit("/", 1)[0] == CONTOURS_ROOT
 
 
 def test_a_run_of_one_projection_downloads_only_its_contours(tmp_path):
     result = run_init(tmp_path, ONLY_3857)
 
     assert result.returncode == 0, result.stderr
-    assert [source for source, _ in contours_downloads(tmp_path)] == [f"{CONTOURS_ROOT}/3857/contours_3857.mbtiles"]
+    assert [source for source, _ in contours_downloads(tmp_path)] == [f"{CONTOURS_ROOT}/contours_3857.mbtiles"]
 
 
 def test_every_bundler_is_given_the_contours_of_its_projection(tmp_path):
@@ -117,7 +141,7 @@ def test_a_trailing_slash_on_the_root_is_dropped(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert [source for source, _ in contours_downloads(tmp_path)] == [
-        "s3://contours.test/tiles/3857/contours_3857.mbtiles"
+        "s3://contours.test/tiles/contours_3857.mbtiles"
     ]
 
 
@@ -173,7 +197,7 @@ def test_a_download_that_is_not_an_mbtiles_stops_the_run_before_any_stage(tmp_pa
     result = run_init(tmp_path, ONLY_3857, STUB_CONTOURS_BROKEN="1")
 
     assert result.returncode != 0
-    assert f"{CONTOURS_ROOT}/3857/contours_3857.mbtiles" in result.stderr
+    assert f"{CONTOURS_ROOT}/contours_3857.mbtiles" in result.stderr
     assert stages_run(tmp_path) == []
     assert not _contours(tmp_path, "3857").exists()
 
@@ -185,7 +209,7 @@ def test_a_3857_download_that_names_a_crs_stops_the_run_before_any_stage(tmp_pat
 
     assert result.returncode != 0
     assert "EPSG:4087" in result.stderr
-    assert f"{CONTOURS_ROOT}/3857/contours_3857.mbtiles" in result.stderr
+    assert f"{CONTOURS_ROOT}/contours_3857.mbtiles" in result.stderr
     assert stages_run(tmp_path) == []
     assert not _contours(tmp_path, "3857").exists()
 
