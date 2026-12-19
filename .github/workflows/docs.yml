@@ -14,7 +14,7 @@ on:
       - "CONTRIBUTING.md"
       # docs/schema/adding-a-layer.md includes the offline schema check from
       # this file the same way.
-      - "CLAUDE.md"
+      - ".claude/rules/schema.md"
       # docs/_hooks/*.py import or read these at build time (CLI reference,
       # layer registry, data sources, carto execution graph, database
       # schema), so a change here can break -- or silently go stale in --
@@ -73,7 +73,7 @@ jobs:
           path: site/
           retention-days: 30
       # docs/_hooks/ rewrites five committed pages from code and schema
-      # during the build (see "Docs gotchas" in CLAUDE.md), so a difference
+      # during the build (see .claude/rules/docs.md), so a difference
       # here means the pull request changed a source and left the page it
       # generates as it was. Pull requests only: main still publishes the
       # freshly generated pages, and a stale committed copy mustn't hold

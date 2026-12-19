@@ -65,7 +65,7 @@ shards by a literal count, or if a tag key that the SQL or a mapping filter read
 It repeats the plan and `layer_id` checks and adds the header and `THEMES` check, without a docs
 build. Run it from `abtv2-tools/`:
 
---8<-- "CLAUDE.md:schema-check"
+--8<-- ".claude/rules/schema.md:schema-check"
 
 ### 3. Build the docs and commit the regenerated pages
 
