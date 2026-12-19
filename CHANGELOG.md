@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add --join-tool to join with abt-tilejoin instead of tile-join
 - Add --join-tool to choose between tile-join and tilejoin-rs
 - Use the whole open-file limit on Linux and stop early when a join needs more
+- Find the styles version when ABT_STYLES_VERSION is unset
+- Install duckdb's spatial extension before the PROJ check
 
 ### Changed
 
@@ -79,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Download the Overture data when AWS_PROFILE names a profile
 - Open inputs whose path contains #, ? or %
 - Read the inputs' metadata before joining and describe only the tiles written
+- Verify www.acq.osd.mil against its IdenTrust intermediate
 
 ### Security
 
