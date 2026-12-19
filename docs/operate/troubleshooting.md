@@ -5,7 +5,7 @@ Start with the run's `summary.json`, which names each failed task and its error,
 ## Start here
 
 1. **Read the summary.** Every command except `vundler` and `debug_aux_import` ends by writing `<working_dir>/logs/<run_id>/summary.json` and printing `Run summary: <path>`. (`publish --preflight` reads no build, so it writes none.) Each task has a `status`, and a failed one has an `error`. A step recorded as `not attempted (<stage> failed)` never ran: the error to read is the earlier step's.
-2. **Open the task's log.** The table below says where each command puts its tools' output. `<run_id>` is the time the command started, so each command of a build has its own folder (see [Working Directory](../overview/working-directory.md#logs)).
+2. **Open the task's log.** The table below says where each command puts its tools' output. `<run_id>` is the time the command started, so each command of a build has its own folder (see [Working Directory](working-directory.md#logs)).
 3. **Fix the cause and rerun the command.** `download` and `export` skip what they finished. `carto` always starts again from its first script.
 
 | Command | Logs are in | Files |
@@ -168,7 +168,7 @@ A database needs all four of `postgis`, `hstore`, `dblink` and `pg_trgm`; see [C
 
 ### `N of M carto group(s) failed, suffix not run: <group>: <error>` { #carto-group-failed }
 
-**Cause.** One or more script groups failed. Between the sequential prefix (`000`, `001`) and the suffix (`099`), each group (see [Carto SQL](../schema/carto-sql.md) and [Performance & Sizing](../install/performance.md)) fails on its own: the other groups still run to completion, and the message names each failed group with its error, for example `023_military: ...`. A failure in the prefix or the suffix aborts the whole run instead.
+**Cause.** One or more script groups failed. Between the sequential prefix (`000`, `001`) and the suffix (`099`), each group (see [Carto SQL](../schema/carto-sql.md) and [Performance & Sizing](performance.md)) fails on its own: the other groups still run to completion, and the message names each failed group with its error, for example `023_military: ...`. A failure in the prefix or the suffix aborts the whole run instead.
 
 **Fix.** Fix the cause the message names, then rerun `carto`. Every script drops and recreates its own tables, so rerunning the whole stage, including the groups that succeeded, is safe. It's just not the cheapest option when only one layer needs a fix.
 
@@ -209,7 +209,7 @@ The first is from `bundler --join-tool tilejoin-rs`, the second from `init.sh`, 
 
 ### `layer "…" is declared by both … and …` { #tilejoin-shared-layer }
 
-**Cause.** `bundler --join-tool tilejoin-rs` was given two inputs that hold a layer of the same name, such as a `-q` file whose layer an export layer already has. [`abt-tilejoin`](tilejoin-rs.md#what-differs-from-tile-join) joins layers without merging their features, so it stops before it reads a tile. `tile-join` merges such inputs.
+**Cause.** `bundler --join-tool tilejoin-rs` was given two inputs that hold a layer of the same name, such as a `-q` file whose layer an export layer already has. [`abt-tilejoin`](../reference/tilejoin-rs.md#what-differs-from-tile-join) joins layers without merging their features, so it stops before it reads a tile. `tile-join` merges such inputs.
 
 **Fix.** Run the bundler without `--join-tool`, or leave one of the two files out.
 
@@ -225,7 +225,7 @@ The first is from `bundler --join-tool tilejoin-rs`, the second from `init.sh`, 
 
 **Cause.** The binary was built by a cargo that ran outside `abtv2-tools/tilejoin-rs/`, or with `LIBSQLITE3_FLAGS` exported, so the crate's SQLite build flags didn't apply. The bundle it writes is correct, but the join is several times slower at many threads.
 
-**Fix.** Rebuild it from inside the crate's directory and install it again: see [Building](tilejoin-rs.md#building).
+**Fix.** Rebuild it from inside the crate's directory and install it again: see [Building](../reference/tilejoin-rs.md#building).
 
 **Log.** `bundled/joined_bundler.log`.
 
@@ -313,7 +313,7 @@ For the same reason the unit won't start at boot without that filesystem (`Requi
 
 **Cause.** A huge page is 2 MB of contiguous memory, and a host that has been up a while may not have enough of it left.
 
-**Fix.** `/etc/sysctl.d/99-abt-hugepages.conf` reserves the pages at boot, so reboot. Under the default `PG_HUGE_PAGES=try` Postgres is already running on ordinary pages, and uses huge pages after the reboot. Under `on` the script stopped with Postgres down: reboot, then rerun it. `SHOW huge_pages_status` (PostgreSQL 17 or later) says what a running server got. See [Huge pages](../install/performance.md#huge-pages).
+**Fix.** `/etc/sysctl.d/99-abt-hugepages.conf` reserves the pages at boot, so reboot. Under the default `PG_HUGE_PAGES=try` Postgres is already running on ordinary pages, and uses huge pages after the reboot. Under `on` the script stopped with Postgres down: reboot, then rerun it. `SHOW huge_pages_status` (PostgreSQL 17 or later) says what a running server got. See [Huge pages](performance.md#huge-pages).
 
 ### A tool the script built or downloaded is newer than the build was tested with { #newer-tool }
 

@@ -102,7 +102,7 @@ For debugging, `debug_aux_import -a <name>` imports a single aux config,
 ### Working directory layout
 
 `ProcessingDirectorySchema.init_working_directories()` creates this tree on every invocation
-except `vundler`'s. `docs/overview/working-directory.md` lists every file:
+except `vundler`'s. `docs/operate/working-directory.md` lists every file:
 
 ```text
 <working_dir>/
@@ -237,7 +237,7 @@ as `not attempted (<stage> failed)`, and `carto` also records every script under
 `carto_scripts`. A command exits with code 1 if it raises an exception or if `overall_status`
 isn't `SUCCESS`; `vundler` and `debug_aux_import` exit 1 only if they raise. When something
 fails, read `logs/<run_id>/summary.json` first, then the failed task's `*.log`.
-`docs/reference/troubleshooting.md` says where each command writes its logs.
+`docs/operate/troubleshooting.md` says where each command writes its logs.
 
 Some failures are quiet, or show up only a stage later:
 
@@ -543,7 +543,7 @@ of a bare `initdb`). The script sets them only when it runs `initdb`. It never e
 
 `setup_ubuntu.sh` sizes Postgres from the host's own cores and RAM (`PG_TIER=auto`), so a host
 between or beyond the tiers, such as 64 vCPU and 512 GB, gets its own values. `PG_TIER=planet`
-and `PG_TIER=small` apply a tier's values on any host. See `docs/install/performance.md` for the
+and `PG_TIER=small` apply a tier's values on any host. See `docs/operate/performance.md` for the
 formulas, huge pages, and the settings for a four-drive NVMe RAID0 array with ext4.
 
 Minimum tool versions: PostgreSQL 16 with PostGIS 3.4, GDAL 3.9.2, imposm3 0.14, and tippecanoe
@@ -567,8 +567,8 @@ section.
 |---|---|
 | Add or change a tile layer | `docs/schema/adding-a-layer.md`, then the schema checklist in CLAUDE.md |
 | Change how a layer tiles | `rbt-schema/export/<file>.json`, `abt/export/tile_layer_model.py` |
-| Debug a failing `carto` group | `logs/<run_id>/carto/`, `docs/reference/troubleshooting.md`, and the header of the failing script |
-| Speed up `carto` | The header and `weights` of `execution_plan.yml`, `group_guc_values` and `CartoProcessingModel._group_pg_configs`, the `carto_scripts` stage in a run's `summary.json`, `docs/install/performance.md` |
+| Debug a failing `carto` group | `logs/<run_id>/carto/`, `docs/operate/troubleshooting.md`, and the header of the failing script |
+| Speed up `carto` | The header and `weights` of `execution_plan.yml`, `group_guc_values` and `CartoProcessingModel._group_pg_configs`, the `carto_scripts` stage in a run's `summary.json`, `docs/operate/performance.md` |
 | Add a CLI flag | `abt/utils/fields.py`, then the stage's `cli_funcs/*.py` |
 | Add a data source | An existing `import/aux_data/*.json`, `abt/aux_data_model.py`, `debug_aux_import` |
 | Change bundle metadata or attribution | `rbt-schema/tile-metadata/metadata.py`, `abt/export/bundler.py` |

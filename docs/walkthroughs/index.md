@@ -8,4 +8,4 @@ Three ways to run the pipeline end to end. Each needs a host set up as [Install]
 | [`init.sh` Orchestrator](init-sh.md) | Build a release: every stage, three projections, PMTiles and the publish step, in one command | The planet. It runs for hours to days |
 | [Planet](planet.md) | Run the planet build one stage at a time, to see or control each step | The planet, in one projection |
 
-Start with Norway. When a step fails, [Troubleshooting](../reference/troubleshooting.md) has a section for each stage, and [Working Directory](../overview/working-directory.md#logs) says where its logs are.
+Start with Norway. When a step fails, [Troubleshooting](../operate/troubleshooting.md) has a section for each stage, and [Working Directory](../operate/working-directory.md#logs) says where its logs are.

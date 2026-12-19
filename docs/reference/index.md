@@ -10,4 +10,4 @@ Other reference pages are listed with their subject:
 
 - [Layer Registry](../schema/layers.md) and [Database Schema](../schema/database.md), under Schema Reference
 - [Glossary](../overview/glossary.md), under Overview
-- [Troubleshooting](troubleshooting.md), under [Operate](../operate/index.md)
+- [Troubleshooting](../operate/troubleshooting.md), under [Operate](../operate/index.md)

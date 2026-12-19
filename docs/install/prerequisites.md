@@ -11,7 +11,7 @@ The pipeline runs on **Ubuntu 26.04**, the release both install paths target. Th
 | Planet | 48 | 384 GB | 2+ TB NVMe | a full-planet build; `import` alone takes 24+ hours |
 | Small extract | 8 | 32 GB | 100 GB SSD | one country or region, e.g. the [Norway walkthrough](../walkthroughs/norway.md) |
 
-See [Performance & Sizing](performance.md) for how the CLI and Postgres scale to each. Running the tests or building these docs needs none of this: they work on macOS or any Linux (see [Testing](../project/testing.md#running-the-suites-locally)).
+See [Performance & Sizing](../operate/performance.md) for how the CLI and Postgres scale to each. Running the tests or building these docs needs none of this: they work on macOS or any Linux (see [Testing](../project/testing.md#running-the-suites-locally)).
 
 ## Tools
 
@@ -39,7 +39,7 @@ The Postgres role needs to be a superuser, because `carto`'s parallel dissolves 
 - the planet mirrors, for `-k planet` (`download` queries several and checks that they agree on the file);
 - each aux source's host: the `url` in every `rbt-schema/import/aux_data/*.json`. The MIRTA host, `www.acq.osd.mil`, is unreachable from some networks.
 
-Downloads verify TLS certificates. See [Troubleshooting](../reference/troubleshooting.md#download-and-import) if one fails the check.
+Downloads verify TLS certificates. See [Troubleshooting](../operate/troubleshooting.md#download-and-import) if one fails the check.
 
 ## AWS credentials
 
@@ -54,4 +54,4 @@ The release bucket is Requester Pays, so the identity pays for its own requests.
 
 1. [Ubuntu Setup](ubuntu.md), by hand or with `setup_ubuntu.sh`.
 2. The [Norway walkthrough](../walkthroughs/norway.md), a small build end to end.
-3. The [Glossary](../overview/glossary.md) and [Working Directory](../overview/working-directory.md), for what the commands produce.
+3. The [Glossary](../overview/glossary.md) and [Working Directory](../operate/working-directory.md), for what the commands produce.

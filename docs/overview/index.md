@@ -10,4 +10,4 @@ What ABT is and how its parts fit together. Read these pages before you change a
 | [Glossary](glossary.md) | The terms these docs and the code use |
 | [Data Sources & Licensing](data-sources.md) | Every dataset the tiles are built from, with its licence and attribution |
 
-[Working Directory](working-directory.md), which describes what a build leaves on disk, is listed under [Operate](../operate/index.md).
+[Working Directory](../operate/working-directory.md), which describes what a build leaves on disk, is listed under [Operate](../operate/index.md).

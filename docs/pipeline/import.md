@@ -5,7 +5,7 @@ via `imposm3`, and/or auxiliary sources via `ogr2ogr`, driven respectively by
 `--schema-dir`'s `import/osm/*.yml` [imposm mappings](../schema/osm-mappings.md) and
 `import/aux_data/*.json` [aux configs](../schema/aux-data.md). Every run re-imports
 everything `-d/--data-type` selects: see
-[What reruns skip](../overview/working-directory.md#what-reruns-skip).
+[What reruns skip](../operate/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py import -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n workers] [-p pg_config] [-k osm_key] [-f] [-c]
@@ -78,7 +78,7 @@ resolves to `<schema_dir>/import/aux_data/<aux_file>.json`). It writes its log u
   by the aux import and by `debug_aux_import`.
 - [Configuration](../install/configuration.md) — PostgreSQL role/extension
   requirements behind `-p/--pg-config`.
-- [Troubleshooting](../reference/troubleshooting.md#download-and-import) — the
-  errors this stage gives; [Connecting to Postgres](../reference/troubleshooting.md#connecting-to-postgres)
+- [Troubleshooting](../operate/troubleshooting.md#download-and-import) — the
+  errors this stage gives; [Connecting to Postgres](../operate/troubleshooting.md#connecting-to-postgres)
   for a refused connection.
 - [Download](download.md) — the previous stage; [Carto](carto.md) — the next one.

@@ -22,7 +22,7 @@
 # Postgres and the kernel are sized from this host's own cores and RAM, and
 # the block layer and ext4 filesystem are tuned for the md RAID0 array the
 # workspace is on, when it is on one. The script never creates or formats a
-# device: docs/install/performance.md has the commands for building the
+# device: docs/operate/performance.md has the commands for building the
 # array.
 #
 # Usage:
@@ -232,7 +232,7 @@ fi
 
 # Postgres sizing. "auto" (the default) sizes every setting below from this
 # host's own cores and RAM. "planet" and "small" size them for the two hosts
-# docs/install/performance.md documents instead, 48 vCPU / 384 GB and
+# docs/operate/performance.md documents instead, 48 vCPU / 384 GB and
 # 8 vCPU / 32 GB, whatever this host has. The tier only fills in defaults:
 # any PG_* variable set explicitly wins.
 #
@@ -1263,7 +1263,7 @@ if [[ "$CONFIGURE_POSTGRES" == "true" ]]; then
     elif (( SHARED_BUFFERS_KB * 10 > MEM_TOTAL_KB * 4 )); then
         echo "PG_SHARED_BUFFERS=${PG_SHARED_BUFFERS} is more than 40% of this host's $((MEM_TOTAL_KB / 1024 / 1024)) GiB of RAM," >&2
         echo "so Postgres would fail to start after tuning. Unset it to get the tier's default, which fits" >&2
-        echo "this host, or set it to about 25% of RAM (see docs/install/performance.md)." >&2
+        echo "this host, or set it to about 25% of RAM (see docs/operate/performance.md)." >&2
         exit 1
     fi
 fi

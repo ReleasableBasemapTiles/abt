@@ -26,7 +26,7 @@ python abt-tools.py vundler -w <working_dir> [-i input_path] [-o output_dir] [-z
   incremental conversion: each run rewrites every bundle it covers. A bundle that
   only an earlier run wrote stays where it is, so delete `bundled/vundled/p12/`
   before converting at a lower `-z`, or the old higher zoom levels are still in the
-  tree. See [What reruns skip](../overview/working-directory.md#what-reruns-skip).
+  tree. See [What reruns skip](../operate/working-directory.md#what-reruns-skip).
 - **Writes its log beside its output and no `summary.json`.** The log is in
   `<output dir>/logs/`, not under `logs/<run_id>/`. The command exits 1 if the
   conversion fails.
@@ -53,7 +53,7 @@ python abt-tools.py vundler -w <working_dir> [-i input_path] [-o output_dir] [-z
   delegates to: its own flags, internals, and test/benchmark harness.
 - [Bundler](bundler.md) — the previous, required stage that produces this
   command's input.
-- [Troubleshooting](../reference/troubleshooting.md#bundler-and-vundler) — no bundle
+- [Troubleshooting](../operate/troubleshooting.md#bundler-and-vundler) — no bundle
   found, or `abt-vundler` not on `PATH`.
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `vundler` in context as part

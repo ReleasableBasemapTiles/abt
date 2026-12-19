@@ -21,7 +21,7 @@ Terms these docs and the code use, in alphabetical order.
 :   The Basemap Tile Package convention, NGA.IS.0081-1. A tileset built with a **projection override** isn't standard MBTiles, so `export` adds the convention's `crs` metadata row to each layer's tiles and `bundler` writes `crs`, `btp_schema_version` and `changelog_url` into the bundle, for downstream tools to detect. A release publishes the EPSG:3395 bundle as `RBT.btis`; the EPSG:4087 one is published as `RBT.mbtiles`.
 
 **Bulk-load profile**
-:   The Postgres settings `setup_ubuntu.sh` applies unless `PG_BULK_LOAD=false`: `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off`, so tables carto creates and fills in one transaction skip the WAL. It rules out replication and WAL archiving. See [Performance & Sizing](../install/performance.md#bulk-load-profile).
+:   The Postgres settings `setup_ubuntu.sh` applies unless `PG_BULK_LOAD=false`: `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off`, so tables carto creates and fills in one transaction skip the WAL. It rules out replication and WAL archiving. See [Performance & Sizing](../operate/performance.md#bulk-load-profile).
 
 **Bundle (Esri)**
 :   One `.bundle` file of up to 128×128 tiles in a **Compact Cache V2** tree. `abt-vundler` converts bundles concurrently. Not to be confused with the **bundler**.
@@ -51,7 +51,7 @@ Terms these docs and the code use, in alphabetical order.
 :   The file `export` writes from each `export.*` view with `ogr2ogr`, and then tiles with `tippecanoe`.
 
 **Geofabrik key**
-:   A `-k/--osm-key` value such as `norway`: the `id` of an extract in Geofabrik's index. `planet` means the whole-world file instead. See [Troubleshooting](../reference/troubleshooting.md#geofabrik-keys).
+:   A `-k/--osm-key` value such as `norway`: the `id` of an extract in Geofabrik's index. `planet` means the whole-world file instead. See [Troubleshooting](../operate/troubleshooting.md#geofabrik-keys).
 
 **GUC**
 :   A Postgres configuration setting. `carto` passes custom ones, `abt.dissolve_shards` and `abt.parallel_workers_per_gather`, to each group's scripts to share the host's CPUs between concurrent groups.
@@ -93,10 +93,10 @@ Terms these docs and the code use, in alphabetical order.
 :   One **data version** of the tileset as published: the 3857, 3395 and 4087 bundles, the 3857 and 4087 PMTiles archives, the **TERRAIN** files, and a `manifest.json` that lists them.
 
 **Run ID**
-:   The `YYYY-MM-DD_HHMMSS` time a command started, which names its `logs/<run_id>/` folder. See [Working Directory](working-directory.md#logs).
+:   The `YYYY-MM-DD_HHMMSS` time a command started, which names its `logs/<run_id>/` folder. See [Working Directory](../operate/working-directory.md#logs).
 
 **Run summary**
-:   `logs/<run_id>/summary.json`, which every command except `vundler`, `debug_aux_import` and `publish --preflight` writes as it finishes: each stage's tasks with their status (`SUCCESS` or `FAILED`), duration, log file and error, and an `overall_status` of `SUCCESS`, `PARTIAL_FAILURE` or `FAILED`. A command exits non-zero unless that is `SUCCESS`. See [Working Directory](working-directory.md#summaryjson).
+:   `logs/<run_id>/summary.json`, which every command except `vundler`, `debug_aux_import` and `publish --preflight` writes as it finishes: each stage's tasks with their status (`SUCCESS` or `FAILED`), duration, log file and error, and an `overall_status` of `SUCCESS`, `PARTIAL_FAILURE` or `FAILED`. A command exits non-zero unless that is `SUCCESS`. See [Working Directory](../operate/working-directory.md#summaryjson).
 
 **Schema directory**
 :   The `-s/--schema-dir` every command reads its configuration from, normally `rbt-schema/`: OSM mappings, aux-data sources, `carto_sql/`, export layer configs and tile metadata. Commands never write to it.
@@ -105,7 +105,7 @@ Terms these docs and the code use, in alphabetical order.
 :   The terrain tilesets a **release** ships beside RBT (`TERRAIN.mbtiles`, `TERRAIN.pmtiles`, `TERRAIN.btis`). Nothing in this repository builds or uploads them; `publish` carries them from one release to the next.
 
 **Tier**
-:   One of the two documented host sizes: planet (48 vCPU, 384 GB) and small extract (8 vCPU, 32 GB). `setup_ubuntu.sh` sizes Postgres from the host's own cores and RAM by default; its `PG_TIER` applies one tier's settings instead. The CLI's worker defaults scale with the CPU count. See [Performance & Sizing](../install/performance.md).
+:   One of the two documented host sizes: planet (48 vCPU, 384 GB) and small extract (8 vCPU, 32 GB). `setup_ubuntu.sh` sizes Postgres from the host's own cores and RAM by default; its `PG_TIER` applies one tier's settings instead. The CLI's worker defaults scale with the CPU count. See [Performance & Sizing](../operate/performance.md).
 
 **`tippecanoe`, `tile-join`**
 :   The C++ tools that build each layer's MBTiles from its FlatGeobuf, and join layer MBTiles into one.
@@ -114,4 +114,4 @@ Terms these docs and the code use, in alphabetical order.
 :   The `vundler` command, which converts `bundled/joined.mbtiles` into a **Compact Cache V2** tree at `bundled/vundled/p12/` by running `abt-vundler`. See [Vundler](../pipeline/vundler.md).
 
 **Working directory**
-:   The `-w/--working-dir` every command writes its downloads, intermediate files, tiles and logs into. See [Working Directory](working-directory.md).
+:   The `-w/--working-dir` every command writes its downloads, intermediate files, tiles and logs into. See [Working Directory](../operate/working-directory.md).

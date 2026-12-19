@@ -1,6 +1,6 @@
 # Performance & Sizing
 
-This page covers how much hardware you need, how `setup_ubuntu.sh` sizes Postgres, the kernel and the storage stack for it, how the pipeline tunes itself to it, and how `carto`'s aggressive session-level Postgres tuning interacts with the rest of the box. To see where a build of your own spent its time, read the `duration_s` values in each run's [`summary.json`](../overview/working-directory.md#summaryjson); for a build that ran out of memory or disk, see [Troubleshooting](../reference/troubleshooting.md#memory-and-disk).
+This page covers how much hardware you need, how `setup_ubuntu.sh` sizes Postgres, the kernel and the storage stack for it, how the pipeline tunes itself to it, and how `carto`'s aggressive session-level Postgres tuning interacts with the rest of the box. To see where a build of your own spent its time, read the `duration_s` values in each run's [`summary.json`](working-directory.md#summaryjson); for a build that ran out of memory or disk, see [Troubleshooting](troubleshooting.md#memory-and-disk).
 
 ## Two documented hardware tiers
 
@@ -44,7 +44,7 @@ export PG_MAX_CONNECTIONS=400              # covers concurrent carto groups' dbl
 
 `PG_MAX_CONNECTIONS` matters more at this scale than for a small extract: running `carto` with `--carto-concurrency` greater than 1 means several script groups hold their own connection simultaneously, and the water/land-cover scripts each additionally fan out up to 16 `dblink` worker connections from within whichever group is running them.
 
-On the smaller 8 vCPU / 32 GB single-extract tier, `carto` runs its scripts one at a time, so each dissolve gets all 16 `dblink` workers. Every `005a` worker sets `work_mem = 1GB`, and every `009` worker `work_mem = 2GB` and `maintenance_work_mem = 16GB`, inside the SQL itself rather than from `postgresql.conf`. Those are ceilings for each sort or hash, not allocations: a dissolve only gets near them on large inputs, which is why the [Norway walkthrough](../walkthroughs/norway.md) clips its aux data with `import -c`. See [Configuration](configuration.md#setup_ubuntush-environment-variables) for the full `PG_*` environment-variable reference.
+On the smaller 8 vCPU / 32 GB single-extract tier, `carto` runs its scripts one at a time, so each dissolve gets all 16 `dblink` workers. Every `005a` worker sets `work_mem = 1GB`, and every `009` worker `work_mem = 2GB` and `maintenance_work_mem = 16GB`, inside the SQL itself rather than from `postgresql.conf`. Those are ceilings for each sort or hash, not allocations: a dissolve only gets near them on large inputs, which is why the [Norway walkthrough](../walkthroughs/norway.md) clips its aux data with `import -c`. See [Configuration](../install/configuration.md#setup_ubuntush-environment-variables) for the full `PG_*` environment-variable reference.
 
 ## Huge pages
 
@@ -123,7 +123,7 @@ A stage run by hand outside a login shell still has to source the file. The file
 | `aria2c` (`download -k planet`) | `--file-allocation=falloc --disk-cache=64M`, passed by `download` itself | Reserves the 80+ GB file at once, without writing it out as zeros first, and writes in larger batches. |
 | duckdb (Overture) | The `spatial` extension is installed ahead of time | The parallel `shard.sh` workers don't each download it. `shard.sh` already sets its own threads, memory limit and temp directory. |
 
-None of these has been timed on a planet build yet. Each is a setting the tool documents, chosen for large sequential I/O, and each has a switch in [Configuration](configuration.md#setup_ubuntush-environment-variables) to turn it off.
+None of these has been timed on a planet build yet. Each is a setting the tool documents, chosen for large sequential I/O, and each has a switch in [Configuration](../install/configuration.md#setup_ubuntush-environment-variables) to turn it off.
 
 ## Bulk-load profile
 
@@ -226,7 +226,7 @@ This is a starting heuristic, not a precisely-derived optimum. If a run under- o
 
 ## Where to go next
 
-- [Ubuntu Setup](ubuntu.md) — installing and tuning Postgres itself.
-- [Configuration](configuration.md) — the full `setup_ubuntu.sh` environment-variable reference, including every `PG_*`, `STORAGE_*` and tool variable.
+- [Ubuntu Setup](../install/ubuntu.md) — installing and tuning Postgres itself.
+- [Configuration](../install/configuration.md) — the full `setup_ubuntu.sh` environment-variable reference, including every `PG_*`, `STORAGE_*` and tool variable.
 - [Carto SQL](../schema/carto-sql.md) — `execution_plan.yml`'s format and how scripts are grouped.
 - [Planet walkthrough](../walkthroughs/planet.md) and [Norway walkthrough](../walkthroughs/norway.md) — the two worked examples matching these tiers.

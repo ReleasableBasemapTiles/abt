@@ -3,7 +3,7 @@
 `bundler` joins every per-layer `mbtiles/*.mbtiles` (or `.btis`) file
 [`export`](export.md) produced into a single package via `tile-join`, and stamps
 descriptive metadata into the result. Every run joins the full set of inputs
-again: see [What reruns skip](../overview/working-directory.md#what-reruns-skip).
+again: see [What reruns skip](../operate/working-directory.md#what-reruns-skip).
 `--join-tool tilejoin-rs` joins with [`abt-tilejoin`](#joining-with-abt-tilejoin)
 in place of `tile-join`.
 
@@ -123,7 +123,7 @@ inputs.
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `bundler` in context as part
   of a full run.
-- [Troubleshooting](../reference/troubleshooting.md#bundler-and-vundler) — the
+- [Troubleshooting](../operate/troubleshooting.md#bundler-and-vundler) — the
   errors this stage gives.
 - [Export](export.md) — the previous stage. [Vundler](vundler.md),
   [PMTiles](pmtiles.md) and [Publish](publish.md) — the stages that read the

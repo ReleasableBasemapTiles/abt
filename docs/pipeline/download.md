@@ -4,7 +4,7 @@
 and/or the auxiliary source files listed under `--schema-dir`'s `import/aux_data/`,
 staging them under `--working-dir` for the [`import`](import.md) stage to load into
 PostgreSQL. A rerun leaves alone every file that's already in place: see
-[What reruns skip](../overview/working-directory.md#what-reruns-skip).
+[What reruns skip](../operate/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [-n workers] [-k osm_key] \
@@ -68,7 +68,7 @@ python abt-tools.py download -w <working_dir> -s <schema_dir> -d {osm,aux,all} [
     `https://download.geofabrik.de/index-v1.json` (each entry's `id` field is a
     valid key); the corresponding PBF is published at
     `https://download.geofabrik.de/<id>-latest.osm.pbf`. For the error an unknown
-    key gives, see [Troubleshooting](../reference/troubleshooting.md#geofabrik-keys).
+    key gives, see [Troubleshooting](../operate/troubleshooting.md#geofabrik-keys).
 
 ## Aux cache
 
@@ -107,7 +107,7 @@ The exit code stays 0, so the build carries on with an older file for that sourc
 delete it. With a cache, each file it fetches gets a `.<file>.source.json` beside it
 that says whether it came from the source or the cache, and when. A rerun reads that
 record and repeats the warning: the source may be back, but the file on disk is still
-the copy. See [Troubleshooting](../reference/troubleshooting.md#download-and-import)
+the copy. See [Troubleshooting](../operate/troubleshooting.md#download-and-import)
 for how to replace it.
 
 ### Writing it
@@ -160,8 +160,8 @@ Pays, as the [release bucket](publish.md#the-release-layout) needs.
   needs for `-k planet`.
 - [Auxiliary Data](../schema/aux-data.md) — the `import/aux_data/*.json` config
   format this stage downloads sources for.
-- [Working Directory](../overview/working-directory.md) — where the downloads land,
+- [Working Directory](../operate/working-directory.md) — where the downloads land,
   and what a rerun skips.
-- [Troubleshooting](../reference/troubleshooting.md#download-and-import) — a planet
+- [Troubleshooting](../operate/troubleshooting.md#download-and-import) — a planet
   download by accident, a failed source, a cached copy to replace.
 - [Import](import.md) — the next pipeline stage, which loads what `download` fetched.

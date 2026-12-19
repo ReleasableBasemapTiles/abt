@@ -32,7 +32,7 @@ python abt-tools.py bundler -w <working_dir> -s <schema_dir> --join-tool tilejoi
 abt-tilejoin compare <working_dir>/bundled/joined.mbtiles <working_dir>/bundled/joined_rs.mbtiles
 ```
 
-Read the `bundle` stage of each run's [`summary.json`](../overview/working-directory.md#summaryjson). Its one task is named `tile_join` or `tilejoin_rs`, so `duration_s` says which tool it timed. `compare` checks the two bundles against each other, tile by tile.
+Read the `bundle` stage of each run's [`summary.json`](../operate/working-directory.md#summaryjson). Its one task is named `tile_join` or `tilejoin_rs`, so `duration_s` says which tool it timed. `compare` checks the two bundles against each other, tile by tile.
 
 ## What differs from `tile-join`
 
