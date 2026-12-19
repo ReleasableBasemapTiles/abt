@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Check that a build made in the crate directory drops SQLite's shared page cache
 - Build and test abt-tilejoin on every change to it
 - Document abt-tilejoin and the --join-tool flag
+- Move the Operate pages into docs/operate/
 
 ### Fixed
 
