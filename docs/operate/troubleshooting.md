@@ -52,6 +52,8 @@ Start with the run's `summary.json`, which names each failed task and its error,
 | [`AccessDenied` on a bucket you can read in the console](#publish-access-denied) | `publish` |
 | [`the bundles carry different data versions`](#different-data-versions) | `publish` |
 | [`ERROR: another init.sh run is using`](#another-init-run) | `init.sh` |
+| [`ERROR: every build bundles the contours in, and this run was given none`](#no-contours-given) | `init.sh` |
+| [`ERROR: could not download the contours from`](#contours-download-failed) | `init.sh` |
 | [`This host's cluster is PostgreSQL 18, and PG_MAJOR asks for 19`](#pg-major-mismatch) | `setup_ubuntu.sh` |
 | [`runs a cluster at ..., and none is there (no PG_VERSION)`](#no-cluster-at-data-dir) | `setup_ubuntu.sh` |
 | [`This host has a postgresql-common 18/main cluster at`](#packaged-main-cluster) | `setup_ubuntu.sh` |
@@ -291,6 +293,22 @@ The first is from the `pmtiles` command, the second from `init.sh`, which checks
 **Cause.** `init.sh` allows one run per run directory (`ABT_RUN_DIR`, `/rbt/run-planet` by default) and the lock is held, either by the run whose PID the message gives or, if that PID has gone, by a stage or Overture script it left running.
 
 **Fix.** Wait for that run, or stop it. The message includes the `pgrep` command that finds what's still running. See [One run at a time](../walkthroughs/init-sh.md#one-run-at-a-time).
+
+### `ERROR: every build bundles the contours in, and this run was given none` { #no-contours-given }
+
+**Cause.** `init.sh` bundles the contours into every build and has no default place to get them: `ABT_CONTOURS_S3` isn't set in the environment the run was started from, and `--contours` wasn't passed. A variable exported in a login shell doesn't reach a run started from cron, a systemd unit or `sudo`.
+
+**Fix.** Export `ABT_CONTOURS_S3` as the S3 folder that holds `contours_<srs>.mbtiles` for every projection, or pass `--contours <dir>` for files already on the host. See [Contours](../walkthroughs/init-sh.md#contours).
+
+### `ERROR: could not download the contours from <root> (above).` { #contours-download-failed }
+
+**Cause.** One of the `aws s3 cp` downloads `init.sh` starts with failed, and the `FAILED: <srs>` lines above the message say for which projections. The AWS CLI's own error is above those:
+
+- `Unable to locate credentials` means the CLI found none. `init.sh` checks no AWS variable itself: the CLI reads the environment, a profile or the instance role.
+- `An error occurred (403) when calling the HeadObject operation: Forbidden` means the credentials can't read the object, or it isn't there and they can't list the bucket either.
+- `An error occurred (404) when calling the HeadObject operation: Not Found` means the folder has no `contours_<srs>.mbtiles` for that projection. The files sit side by side in it, not in a directory per projection.
+
+**Fix.** Check the folder and the credentials with `aws s3 ls "${ABT_CONTOURS_S3%/}/"`, as the user and in the environment the run starts with: it should list a `contours_<srs>.mbtiles` for each projection the run builds. For a projection the folder has no file for, pass `--contours <dir>` with a directory that has one. Nothing was built, so start the run again.
 
 ## `setup_ubuntu.sh`
 

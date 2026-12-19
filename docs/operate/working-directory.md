@@ -28,6 +28,7 @@ Every command except `vundler` and `publish --preflight` creates the top-level f
 │   ├── joined.pmtiles             pmtiles: the bundle as a PMTiles archive
 │   ├── _tmp/                      bundler -z: the zoom-trimmed copies of its inputs, deleted after the join
 │   └── vundled/p12/               vundler: the Esri Compact Cache V2 tree, with a logs/ folder inside
+├── contours/contours_<srs>.mbtiles  init.sh only, in 3857's directory: the contours it downloaded for each projection
 ├── tmp/                           export: scratch space for ogr2ogr and tippecanoe
 ├── logs/<run_id>/                 its logs and summary.json (see Logs below for the exceptions)
 └── .init.lock                     init.sh only: the lock that keeps a second run off this directory
@@ -48,6 +49,7 @@ Nothing is written straight to its final name, so a killed or failed run never l
 | The bundle | `bundled/.partial/joined.mbtiles` | once the join tool exits 0 and its metadata is set |
 | A PMTiles archive | `bundled/.partial/joined.pmtiles`, and `pmtiles`' own temp file, `bundled/pmtiles<digits>` | once `pmtiles convert` exits 0; a failed run deletes both |
 | A run summary | `logs/<run_id>/summary.json.tmp` | once the whole file is written |
+| A contours download (`init.sh`) | `contours/.partial/contours_<srs>.mbtiles` | once every projection's file has downloaded and its `crs` row is checked |
 
 A working directory from before this staging can still hold truncated files. See [Troubleshooting](troubleshooting.md#download-and-import) for which ones to delete.
 

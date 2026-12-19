@@ -217,7 +217,10 @@ Both directories are git subtrees. Every merge to `main` publishes each one, wit
   goes under `/rbt` unless `ABT_WORKSPACE_DIR` or another variable that `bash init.sh --help`
   lists says otherwise, and `--help` is the only safe way to run it. It writes to S3 only with
   `--publish`. Without it the last step is a read-only dry run of `publish`, and `--no-upload`
-  skips that too.
+  skips that too. Every run first downloads the contours from the S3 folder in `ABT_CONTOURS_S3`,
+  unless `--contours <dir>` names local ones. That variable has no default on purpose: the
+  bucket is private and this repo is public, so never commit the bucket's name, in code, tests,
+  docs, or a commit message.
 - **`publish --execute`** replaces the release in `latest/` of the destination bucket, which by
   default is the one every consumer reads. Without `--execute` the command only reads the bucket.
   Never pass `--execute` to try a change: the tests use an in-memory S3 client

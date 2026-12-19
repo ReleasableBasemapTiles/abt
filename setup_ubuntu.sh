@@ -2440,11 +2440,14 @@ fi
 
 # --- 7b. AWS CLI v2 ----------------------------------------------------------------
 #
-# Only needed for the Overture scripts: fetch.sh, which init.sh's --overture
-# runs (and checks for `aws` before it starts), and land_cover_extract.sh.
-# Both sync from Overture's public bucket with it, unsigned. Nothing
-# else shells out to `aws`: download's aux cache and Overture aux sources,
-# and publish at init.sh's last step, all go through boto3. Installed via
+# Needed by init.sh on every run, which downloads the contours with
+# `aws s3 cp` (signed, from the bucket ABT_CONTOURS_S3 names) unless
+# --contours hands it local files, and by the Overture scripts: fetch.sh,
+# which init.sh's --overture runs, and land_cover_extract.sh, which both
+# sync from Overture's public bucket with it, unsigned. init.sh checks for
+# `aws` before it starts in either case. No abt-tools.py stage shells out
+# to it: download's aux cache and Overture aux sources, and publish at
+# init.sh's last step, all go through boto3. Installed via
 # the official installer rather than `apt install awscli`, which ships the
 # older v1 line on Ubuntu 26.04.
 

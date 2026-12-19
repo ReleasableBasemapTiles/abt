@@ -25,6 +25,11 @@ OpenStreetMap plus these authoritative open datasets:
 - DISDI/MIRTA installations
 - Overture Maps buildings
 
+A production build also carries contours. They are standalone tilesets, one per projection, built
+outside this repo: `init.sh` downloads them and `bundler -q` adds them to every bundle. Nothing
+here records the elevation data they were made from, and the bundle's metadata doesn't credit it
+(`docs/project/known-issues.md` lists that under "Don't fix in passing").
+
 The repo and tooling are called **ABT**. Older docstrings expand that as "Army Basemap Tiles", and
 so does the fallback bundle name used by `tile-join`. The tileset's own
 `tile-metadata/metadata.py` names it "Releasable Basemap Tiles (RBT)".
@@ -79,6 +84,7 @@ data are under ODbL, which requires attribution and share-alike.
 | release layout | What `publish` writes to S3: `latest/<srs>/` holds the newest release and `latest/manifest.json` describes it; `releases/<data version>/` holds each earlier one. |
 | data version | `YYYY-MM-DD.N`, the bundle's `version` metadata row (`bundler --data-version`, `ABT_DATA_VERSION`). It names a release. |
 | TERRAIN | The terrain tilesets a release ships beside RBT. Nothing here builds or uploads them; `publish` carries them from one release to the next. |
+| contours | Standalone tilesets, `contours_<srs>.mbtiles`, one per projection, built outside this repo. `init.sh` downloads them from `ABT_CONTOURS_S3`, or takes local ones with `--contours`, and `bundler -q` adds them to every bundle. |
 | Overture pipeline | The scripts in `rbt-schema/scripts/overture/`. They build `building_polygon_<srs>.mbtiles` without Postgres, and `bundler -q` adds it to the bundle. |
 | run summary | `<working_dir>/logs/<run_id>/summary.json`, written by `RunReporter`. It records `SUCCESS` or `FAILED` for each task in each stage, plus an overall status of `SUCCESS`, `FAILED`, or `PARTIAL_FAILURE`. |
 | mirrors | Standalone copies of `abtv2-tools/` and `rbt-schema/`, published from abt's `main`. |
@@ -126,7 +132,9 @@ except `vundler`'s. `docs/operate/working-directory.md` lists every file:
 ```
 
 `.fgb` filenames don't include the projection, so each projection needs its own working dir.
-`init.sh` uses `$WORKSPACE` for EPSG:3857 and `$WORKSPACE-<srs>` for every other projection.
+`init.sh` uses `$WORKSPACE` for EPSG:3857 and `$WORKSPACE-<srs>` for every other projection. It
+also keeps the contours it downloads, for every projection, in `$WORKSPACE/contours/`, which no
+stage creates or reads by itself.
 
 ### PostgreSQL
 
@@ -351,18 +359,36 @@ The script runs seven steps:
 2. `import`, for the planet.
 3. `carto`, for the planet.
 4. `export` for every projection, in parallel.
-5. `bundler` for every projection, in parallel. This step adds the Overture buildings and contours
-   with `-q`.
+5. `bundler` for every projection, in parallel. This step adds the contours, and the Overture
+   buildings under `--overture`, with `-q`.
 6. `pmtiles` for EPSG:3857 and EPSG:4087, in parallel, where they're listed.
 7. `publish`, as a dry run: it checks the build and prints what publishing would do. It writes
    to S3 only with `--publish`.
+
+Before step 1, every run downloads the contours. Until this was automatic they reached a build
+only through `--contours`, with files put in place by hand, and a run without the flag published
+a release with no contours and said nothing. Now there is no build without them:
+
+- The script downloads `<ABT_CONTOURS_S3>/contours_<srs>.mbtiles` for each listed
+  projection with `aws s3 cp`, all at once, into `$WORKSPACE/contours/`. The variable is one
+  folder that holds every projection's file side by side, as a `--contours` directory does, so
+  one address configures them all. It does this first under
+  the run lock, in the foreground, so a root it can't read or an object that isn't there stops
+  the run in its first minutes and not at step 5.
+- Every run downloads them again. A copy an earlier run left may be older than the object, and
+  nothing in the file says so.
+- Each download is written under `contours/.partial/`, checked, and only then moved into place.
+  The check is on the `crs` metadata row: a 3857 file has none, and any other is tagged with
+  `tag_crs.py` if it has none, or refused if it names another projection.
+- `ABT_CONTOURS_S3` has no default, because the bucket is private and this repo is public. With
+  neither it nor `--contours`, the script exits before it starts any work.
 
 | Flag | Effect |
 |---|---|
 | `--projections "3857 3395 4087"` | Sets which projections to build. |
 | `--overture [list]` | Adds the Overture buildings. On a rerun it tiles only the projections whose `building_polygon_<srs>.mbtiles` is missing. |
 | `--overture-clean` | Like `--overture`, and also deletes each projection's `.fgb` shards once that projection is tiled. |
-| `--contours <dir>` | Adds contours from `<dir>`. |
+| `--contours <dir>` | Takes the contours from `<dir>/contours_<srs>.mbtiles` and downloads none. The files get the same `crs` check, before the lock. |
 | `--from export` | Skips steps 1–3. A preflight first runs `ogrinfo` to confirm that every `.fgb` exists and is readable. |
 | `--publish` | Makes step 7 write to S3, and step 1 save the aux downloads to the aux cache. Needs the projections to be exactly 3857, 3395 and 4087, and a styles version: `ABT_STYLES_VERSION`, or else the one `publish --find-styles-version` finds. Runs `publish --preflight` against the bucket before any work starts. |
 | `--no-upload` | Stops after step 6, with no dry run either. Prints the paths of what it built. |
@@ -383,6 +409,9 @@ variables whose defaults match a `setup_ubuntu.sh` host, and `bash init.sh --hel
   finds it once at the start: the `styles` in the bucket's `latest/manifest.json`, else the
   `style:version` of the published RBT-GRAY style. `ABT_AUX_CACHE` is the aux cache
   (`$ABT_S3_BUCKET_PREFIX/aux-cache`); set empty, there is none.
+- **Contours.** `ABT_CONTOURS_S3` is the S3 folder the contours are downloaded from, one
+  address for every projection. A run needs
+  it unless it's given `--contours`.
 - **Postgres.** `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, and `PG_DB` default to
   `127.0.0.1`, `5432`, and `rbt` for the role and database. The script exports them as `PGHOST`
   and the rest, overwriting any already set, so a shell still pointed at another database can't
@@ -394,7 +423,11 @@ credentials the dry run still checks the build and says it couldn't read the buc
 `--publish`, the preflight proves the credentials by using them, before the build starts. It
 doesn't prove they can write under `aux-cache/`: a refusal there stops the run at step 1.
 `download` needs credentials on a plain run only when an aux source is down and it turns to the
-cache. A run that lists 3857 or 4087 stops immediately if `pmtiles` isn't on `PATH`. A run whose
+cache. The contours download is the one step that needs credentials on every run: it goes through
+the AWS CLI and its credential chain, not boto3, and proves them by using them. So a run without
+`--contours` needs `aws` on `PATH`, which the script checks before the lock, and credentials that
+can read the contours folder. A run that lists 3857 or 4087 stops immediately if `pmtiles` isn't on
+`PATH`. A run whose
 projections aren't the release set builds them and skips step 7.
 
 Only one `init.sh` runs per run directory at a time. After its preflight checks it takes a

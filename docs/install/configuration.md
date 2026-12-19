@@ -180,8 +180,8 @@ The script also sets `vm.zone_reclaim_mode = 0`, `kernel.numa_balancing = 0` and
 | `PMTILES_SHA256` | the 1.31.2 archive's, for this host's architecture | SHA-256 the downloaded archive must match. Set it when you change `PMTILES_VERSION`; another version without it is installed unverified, with a warning. |
 | `FORCE_REINSTALL_AWSCLI` / `FORCE_REINSTALL_DUCKDB` / `FORCE_REINSTALL_PMTILES` | `false` | Reinstall even if the installed version is already the wanted one. |
 
-!!! note "AWS CLI v2 and duckdb are for Overture, not `abt-tools.py`"
-    Both are only needed by `init.sh --overture` (S3 access for Overture's own fetch) — not by `abt-tools.py` itself, whose [`publish`](../pipeline/publish.md) stage reaches S3 through boto3. See [Overture Buildings](../pipeline/overture.md).
+!!! note "AWS CLI v2 and duckdb are for `init.sh`, not `abt-tools.py`"
+    `init.sh` downloads the [contours](../walkthroughs/init-sh.md#contours) with the AWS CLI on every run that isn't given `--contours`, and `init.sh --overture` needs both (S3 access for Overture's own fetch). `abt-tools.py` itself needs neither: its [`publish`](../pipeline/publish.md) stage reaches S3 through boto3. See [Overture Buildings](../pipeline/overture.md).
 
 ### Conda/Python environment
 

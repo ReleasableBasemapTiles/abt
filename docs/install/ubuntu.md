@@ -352,7 +352,7 @@ Build `abt-tilejoin` from inside its own directory, as above, and not with `--ma
 
 ### 8. AWS CLI and duckdb (optional)
 
-Only [`init.sh`](../walkthroughs/init-sh.md)` --overture` needs these. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb-cli-linux-arm64.tar.gz`. duckdb 2.0 renamed its archive; a 1.x release has `duckdb_cli-linux-<arch>.zip` instead:
+Only [`init.sh`](../walkthroughs/init-sh.md) needs these: the AWS CLI on every run, to download the [contours](../walkthroughs/init-sh.md#contours), unless `--contours` names local files, and both for `--overture`. `abt-tools.py` needs neither: [`publish`](../pipeline/publish.md) reaches S3 through boto3. On an arm64 host, use `awscli-exe-linux-aarch64.zip` and `duckdb-cli-linux-arm64.tar.gz`. duckdb 2.0 renamed its archive; a 1.x release has `duckdb_cli-linux-<arch>.zip` instead:
 
 ```bash
 cd /tmp

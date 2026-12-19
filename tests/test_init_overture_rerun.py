@@ -39,7 +39,9 @@ def _run(tmp_path: Path, tiled: List[str]):
     what fetch.sh and tile.sh were asked for, in order."""
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
-    for tool in ("duckdb", "aws", "ogr2ogr"):
+    # init_harness puts its own aws on PATH, which every run downloads the
+    # contours with; --overture only looks for one.
+    for tool in ("duckdb", "ogr2ogr"):
         (stub_dir / tool).write_text("#!/usr/bin/env bash\nexit 0\n")
         (stub_dir / tool).chmod(0o755)
     scripts = tmp_path / "schema" / "scripts" / "overture"
