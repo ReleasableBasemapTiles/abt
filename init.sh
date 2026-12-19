@@ -68,8 +68,9 @@ Options:
   --contours <dir>              Bundle <dir>/contours_<srs>.mbtiles in too
   --publish                     Publish the build to S3: move the release in
                                 latest/ to releases/, upload this one. Needs
-                                all of 3857 3395 4087 and ABT_STYLES_VERSION.
-                                Without it the last step is a dry run. Also
+                                all of 3857 3395 4087, and a styles version:
+                                ABT_STYLES_VERSION, or else the one found for
+                                it. Without it the last step is a dry run. Also
                                 saves the aux downloads to the S3 cache, as
                                 <ABT_AUX_CACHE>/<ABT_DATA_VERSION>/
   --no-upload                   Skip the publish step, dry run included
@@ -95,7 +96,9 @@ Environment variables (default in brackets):
                         cache [$ABT_S3_BUCKET_PREFIX/aux-cache]
   ABT_DATA_VERSION      Version stamped on every bundle and published,
                         YYYY-MM-DD.N [today's UTC date, with .0]
-  ABT_STYLES_VERSION    Styles version for the manifest; needed by --publish
+  ABT_STYLES_VERSION    Styles version for the manifest, for --publish [the
+                        one in latest/manifest.json, else the version of
+                        the published RBT-GRAY style]
   ABT_SCHEMA_VERSION    Schema version for the manifest [this checkout's
                         git tag]
   ABT_IO_ENV_FILE       Tool I/O settings sourced before the first stage,
@@ -551,9 +554,17 @@ fi
 # Same fail-fast rationale again, for --publish: everything [7/7] would
 # refuse on that can be known before the build exists -- no credentials, no
 # access to the bucket, a data version that is already published, latest/
-# left without a manifest by an interrupted publish, no styles version.
+# left without a manifest by an interrupted publish, a bad styles version.
 # Read-only. Credentials that expire during the run still fail at [7/7], with
 # the build finished and `abt-tools.py publish` there to run again.
+# Found once and exported, so the preflight and [7/7] record the same one.
+# A failed lookup stops the run here, under set -e.
+if [[ "$PUBLISH" == true && -z "${ABT_STYLES_VERSION:-}" ]]; then
+    echo "[preflight] ABT_STYLES_VERSION is not set: looking it up"
+    ABT_STYLES_VERSION="$("$PYTHON" "$ABT_TOOLS" publish -w "$WORKSPACE" --destination "$S3_BUCKET_PREFIX" --find-styles-version)"
+    export ABT_STYLES_VERSION
+    echo "[preflight] styles version $ABT_STYLES_VERSION"
+fi
 if [[ "$PUBLISH" == true ]]; then
     echo "[preflight] checking $S3_BUCKET_PREFIX can take release $ABT_DATA_VERSION"
     "$PYTHON" "$ABT_TOOLS" publish -w "$WORKSPACE" --destination "$S3_BUCKET_PREFIX" --preflight

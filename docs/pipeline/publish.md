@@ -6,7 +6,7 @@ bucket, prints what it would do, and stops there: **nothing is written without `
 ```bash
 python abt-tools.py publish -w <3857 working_dir> [--destination s3://bucket[/prefix]] \
   [--styles-version X.Y.Z] [--schema-version X.Y.Z] [--data-version YYYY-MM-DD.N] \
-  [--sha256] [--preflight] [--execute]
+  [--sha256] [--preflight | --execute | --find-styles-version]
 ```
 
 A release is EPSG:3857, EPSG:3395 and EPSG:4087 together, so the command publishes all three or
@@ -52,12 +52,13 @@ it, and `init.sh --publish` fills it at `[1/7]`.
 |---|---|---|---|
 | `-w`, `--working-dir` | — | required | The 3857 build's working directory. |
 | `--destination` | `ABT_S3_BUCKET_PREFIX` | `s3://releasable-basemap-tiles` | Root of the release layout, as `s3://bucket` or `s3://bucket/prefix`. |
-| `--styles-version` | `ABT_STYLES_VERSION` | — | Semver version of the styles this release goes with, for the manifest. Required with `--execute` and `--preflight`. |
+| `--styles-version` | `ABT_STYLES_VERSION` | — | Semver version of the styles this release goes with, for the manifest. Required with `--execute` and `--preflight`. A leading `v` is dropped. `init.sh` fills it in with `--find-styles-version` when it isn't set. |
 | `--schema-version` | `ABT_SCHEMA_VERSION` | this checkout's `git describe --tags` | Semver version of the schema the release was built from, for the manifest. A leading `v` is dropped. |
 | `--data-version` | `ABT_DATA_VERSION` | the version the bundles carry | The release's data version, `YYYY-MM-DD.N`. When given, the bundles must carry it. |
 | `--sha256` | — | off | Records a SHA-256 for each uploaded file in the manifest. Reads every file once more, before anything is written. |
 | `--preflight` | — | off | Only checks the bucket, without reading the build. |
 | `--execute` | — | off | Publishes. Without it the command is a dry run. |
+| `--find-styles-version` | — | off | Only prints the styles version to publish with on stdout; see [The styles version](#the-styles-version). Reads the bucket, writes nothing. |
 
 ## What it checks
 
@@ -93,6 +94,23 @@ instead.
 before a build exists. `init.sh --publish` runs it before it starts a multi-day build. Without
 `--data-version` or `ABT_DATA_VERSION` it checks today's UTC date with `.0`, the bundler's own
 default.
+
+## The styles version
+
+`--find-styles-version` prints the styles version a release should go with when none is
+given, so `init.sh --publish` can run without `ABT_STYLES_VERSION`. It looks in two places,
+in order:
+
+1. The `styles` field of `latest/manifest.json` in the destination, so a release goes with
+   the same styles as the one it replaces.
+2. The `metadata["version:info"]["style:version"]` field of
+   `https://tileserver.releasablebasemaptiles.io/styles/RBT-GRAY/style.json`. This is used
+   when `latest/` has no manifest (the first publish to a bucket), or when the manifest's
+   value isn't usable.
+
+The version goes to stdout and where it came from goes to stderr. If neither place has a
+semver version, the command exits 1 and says why for each. When a release needs newer
+styles than the one before it, set `ABT_STYLES_VERSION`: a value that is set is always used.
 
 ## What `--execute` does
 

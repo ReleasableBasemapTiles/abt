@@ -24,10 +24,19 @@ INIT_SH = Path(__file__).resolve().parents[1] / "init.sh"
 # $STUB_FAIL exits 1, as "<stage>" or "<stage>:<flag>" for one invocation.
 # Each variable named in $STUB_RECORD_ENV goes to $STUB_LOG.env as
 # "<stage> <name>=<value>", with "(unset)" for one the stage wasn't given.
+# `publish --find-styles-version` isn't a stage either: it prints
+# $STUB_STYLES_VERSION (2.1.0 unless set; set empty, it fails) and goes to
+# $STUB_LOG.styles instead.
 STUB_PYTHON = """#!/usr/bin/env bash
 [[ "${1-}" == "$ABT_TOOLS" ]] || exit 0
 stage="$2"
 shift 2
+if [[ "$stage" == publish && " $* " == *" --find-styles-version "* ]]; then
+  echo "$*" >> "$STUB_LOG.styles"
+  [[ -n "${STUB_STYLES_VERSION-2.1.0}" ]] || { echo "stub: no styles version could be found" >&2; exit 1; }
+  echo "${STUB_STYLES_VERSION-2.1.0}"
+  exit 0
+fi
 echo "$stage" >> "$STUB_LOG"
 echo "$stage ${ABT_DATA_VERSION-} $*" >> "$STUB_LOG.args"
 for name in ${STUB_RECORD_ENV-}; do
@@ -175,3 +184,19 @@ def stage_env(tmp_path: Path, stage: str) -> Dict[str, str]:
             variable, _, value = assignment.partition("=")
             seen[variable] = value
     return seen
+
+def _log_lines(tmp_path: Path, suffix: str) -> List[str]:
+    log = tmp_path / f"stages.log{suffix}"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def styles_lookups(tmp_path: Path) -> List[str]:
+    """The arguments of each `publish --find-styles-version` init.sh ran."""
+    return _log_lines(tmp_path, ".styles")
+
+
+def stage_env_lines(tmp_path: Path, stage: str) -> List[str]:
+    """Every $STUB_RECORD_ENV line `stage` wrote, as "<name>=<value>", one
+    per variable per invocation, in order."""
+    prefix = f"{stage} "
+    return [line[len(prefix):] for line in _log_lines(tmp_path, ".env") if line.startswith(prefix)]

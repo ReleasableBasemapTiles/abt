@@ -240,12 +240,13 @@ $ abt-tools publish [OPTIONS]
 
 * `-w, --working-dir <path>`: The 3857 build&#x27;s working directory. The other projections are read from &lt;working-dir&gt;-3395 and &lt;working-dir&gt;-4087, as init.sh names them.  [required]
 * `--destination <str>`: Where the release layout (latest/ and releases/) is rooted, as s3://bucket or s3://bucket/prefix.  [env var: ABT_S3_BUCKET_PREFIX; default: s3://releasable-basemap-tiles]
-* `--styles-version <str>`: Semver version of the styles this release goes with, recorded in the manifest. Required with --execute and --preflight.  [env var: ABT_STYLES_VERSION]
+* `--styles-version <str>`: Semver version of the styles this release goes with, recorded in the manifest. Required with --execute and --preflight (--find-styles-version prints what to pass).  [env var: ABT_STYLES_VERSION]
 * `--schema-version <str>`: Semver version of the schema the release was built from, recorded in the manifest. Defaults to this checkout&#x27;s git tag (git describe --tags).  [env var: ABT_SCHEMA_VERSION]
 * `--data-version <str>`: The release&#x27;s data version, as YYYY-MM-DD.N. Defaults to the version the bundles carry, which must match it when given. With --preflight, before any bundle exists, it defaults to today&#x27;s UTC date with .0.  [env var: ABT_DATA_VERSION]
 * `--sha256`: Record a SHA-256 in the manifest for each file uploaded. Reads every file once more before anything is written.
 * `--preflight`: Only check that the bucket can be reached and can take this data version, without reading the build. For running before a long build.
 * `--execute`: Publish for real. Without it the command prints what it would do and writes nothing.
+* `--find-styles-version`: Only print the styles version a publish would use when none is given: the one in latest/manifest.json, else the one the published RBT-GRAY style gives itself. Read-only. init.sh uses it when ABT_STYLES_VERSION is unset.
 * `--help`: Show this message and exit.
 
 ## `abt-tools debug_aux_import`

@@ -1,7 +1,8 @@
 """Tests for the publish command: that it plans without writing unless
 --execute is given, what --preflight checks before a build exists, where the
-schema and styles versions come from, and its exit codes. S3 and STS are
-stand-ins (publish_fakes.FakeS3), and git is replaced where it is read."""
+schema and styles versions come from (and what --find-styles-version finds),
+and its exit codes. S3 and STS are stand-ins (publish_fakes.FakeS3), git is
+replaced where it is read, and the published style is never fetched."""
 
 import importlib.util
 import json
@@ -10,12 +11,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 from botocore.exceptions import NoCredentialsError
 from typer.testing import CliRunner
 
 from abt.cli_funcs import publish as publish_cli
-from abt.cli_funcs.publish import init_publish, normalise_version, resolve_schema_version
-from abt.publish import PublishError, sha256_of
+from abt.cli_funcs.publish import find_styles_version, init_publish, normalise_version, resolve_schema_version
+from abt.publish import Destination, PublishError, ReleaseBucket, sha256_of
 from publish_fakes import BUCKET, FakeS3, make_build, published_release
 
 ENTRY_POINT = Path(__file__).resolve().parent.parent / "abt-tools.py"
@@ -444,6 +446,81 @@ def test_git_describe_gives_nothing_where_git_is_not_installed(monkeypatch, tmp_
     assert publish_cli.git_describe(tmp_path) is None
 
 
+# --- finding the styles version -------------------------------------------------------
+
+MANIFEST_URL = f"{DESTINATION}/latest/manifest.json"
+# The part of the published RBT-GRAY style.json that names its version.
+STYLE = {"version": 8, "metadata": {"version:info": {"schema:version": "2.1.0", "style:version": "2.1.0"}}}
+
+
+def manifest_with(**fields) -> bytes:
+    return json.dumps({"manifestVersion": 1, "version": OLD, **fields}).encode()
+
+
+def bucket_holding(manifest=None) -> ReleaseBucket:
+    """A bucket whose latest/ holds a release with `manifest`, or nothing."""
+    objects = published_release(OLD, manifest=manifest) if manifest is not None else {}
+    return ReleaseBucket(FakeS3(objects), Destination.parse(DESTINATION))
+
+
+def never_fetched(url):
+    raise AssertionError(f"{url} was fetched")
+
+
+def unreachable(url):
+    raise requests.ConnectionError("tileserver down")
+
+
+def test_the_styles_version_is_the_one_latest_was_published_with():
+    found = find_styles_version(bucket_holding(manifest_with(styles="v2.0.2")), never_fetched)
+
+    assert found == ("2.0.2", MANIFEST_URL)
+
+
+def test_with_nothing_in_latest_the_styles_version_is_the_published_styles(capsys):
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return STYLE
+
+    assert find_styles_version(bucket_holding(), fetch) == ("2.1.0", publish_cli.STYLE_URL)
+    assert fetched == [publish_cli.STYLE_URL]
+    assert "NoSuchKey" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("manifest", [
+    manifest_with(),
+    manifest_with(styles="latest"),
+    manifest_with(styles=2),
+    b"not json",
+], ids=["no styles", "not semver", "not a string", "not json"])
+def test_a_manifest_without_a_usable_styles_version_falls_back_to_the_style(manifest):
+    assert find_styles_version(bucket_holding(manifest), lambda url: STYLE) == ("2.1.0", publish_cli.STYLE_URL)
+
+
+@pytest.mark.parametrize("fetch", [
+    lambda url: {"version": 8},
+    lambda url: {"metadata": {"version:info": {"style:version": "dev"}}},
+    unreachable,
+], ids=["no version", "not semver", "unreachable"])
+def test_with_neither_source_the_lookup_fails_and_names_both(fetch):
+    with pytest.raises(PublishError) as refusal:
+        find_styles_version(bucket_holding(), fetch)
+
+    message = str(refusal.value)
+    assert MANIFEST_URL in message and publish_cli.STYLE_URL in message
+    assert "ABT_STYLES_VERSION" in message
+
+
+@pytest.mark.parametrize("mode", ["preflight", "execute"])
+def test_find_styles_version_does_nothing_else(build, s3, git_tag, mode):
+    with pytest.raises(PublishError, match="--find-styles-version"):
+        run(build, styles_version="1.4.0", find_styles=True, **{mode: True})
+
+    assert s3.mutations == []
+
+
 # --- the command --------------------------------------------------------------------
 
 def invoke(*args, env=None):
@@ -474,6 +551,31 @@ def test_the_command_reads_its_settings_from_the_environment(build, s3, git_tag)
     assert result.exit_code == 0, result.output
     manifest = json.loads(s3.objects["latest/manifest.json"])
     assert (manifest["schema"], manifest["styles"]) == ("3.0.0", "1.5.0")
+
+
+def test_the_command_prints_only_the_styles_version_on_stdout(tmp_path, monkeypatch):
+    client = FakeS3(published_release(OLD, manifest=manifest_with(styles="2.0.2")))
+    monkeypatch.setattr(publish_cli, "make_s3_client", lambda: client)
+    monkeypatch.setattr(publish_cli, "_fetch_json", never_fetched)
+
+    result = invoke("-w", str(tmp_path / "no-build"), "--destination", DESTINATION, "--find-styles-version")
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "2.0.2\n"
+    assert MANIFEST_URL in result.stderr
+    assert client.mutations == []
+    assert not (tmp_path / "no-build").exists()
+
+
+def test_the_command_exits_one_when_no_styles_version_is_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(publish_cli, "make_s3_client", lambda: FakeS3())
+    monkeypatch.setattr(publish_cli, "_fetch_json", unreachable)
+
+    result = invoke("-w", str(tmp_path), "--destination", DESTINATION, "--find-styles-version")
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "no styles version could be found" in result.stderr
 
 
 def test_the_command_exits_one_on_a_refusal(tmp_path, s3):

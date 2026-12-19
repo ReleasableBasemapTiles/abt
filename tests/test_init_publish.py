@@ -16,7 +16,7 @@ import shutil
 
 import pytest
 
-from init_harness import run_init, stage_calls, stages_run
+from init_harness import run_init, stage_calls, stage_env_lines, stages_run, styles_lookups
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
@@ -202,6 +202,45 @@ def test_a_run_directory_given_with_a_trailing_slash_is_the_one_publish_reads(tm
         [str(run_dir), f"{run_dir}-3395", f"{run_dir}-4087"])
     (call,) = stage_calls(tmp_path, "publish")
     assert call["args"][:2] == ["-w", str(run_dir)]
+
+
+# --- the styles version ---
+
+def test_publish_flag_finds_the_styles_version_once_for_the_preflight_and_the_publish(tmp_path):
+    result = run_init(tmp_path, ("--publish", *RELEASE),
+                      STUB_STYLES_VERSION="2.0.2", STUB_RECORD_ENV="ABT_STYLES_VERSION")
+
+    assert result.returncode == 0, result.stderr
+    (lookup,) = styles_lookups(tmp_path)
+    assert "--destination s3://releasable-basemap-tiles" in lookup
+    assert stage_env_lines(tmp_path, "publish") == ["ABT_STYLES_VERSION=2.0.2"] * 2
+    found = result.stdout.index("[preflight] styles version 2.0.2")
+    assert found < result.stdout.index("[preflight] checking s3://releasable-basemap-tiles")
+
+
+def test_a_styles_version_that_is_set_is_not_looked_up(tmp_path):
+    result = run_init(tmp_path, ("--publish", *RELEASE),
+                      ABT_STYLES_VERSION="1.4.0", STUB_RECORD_ENV="ABT_STYLES_VERSION")
+
+    assert result.returncode == 0, result.stderr
+    assert styles_lookups(tmp_path) == []
+    assert stage_env_lines(tmp_path, "publish") == ["ABT_STYLES_VERSION=1.4.0"] * 2
+
+
+def test_a_failed_styles_lookup_stops_the_run_before_any_stage(tmp_path):
+    result = run_init(tmp_path, ("--publish", *RELEASE), STUB_STYLES_VERSION="")
+
+    assert result.returncode != 0
+    assert stages_run(tmp_path) == []
+    assert "no styles version" in result.stderr
+    assert not (_workspace(tmp_path) / ".init.lock").exists()
+
+
+def test_a_run_that_does_not_publish_never_looks_up_the_styles_version(tmp_path):
+    result = run_init(tmp_path, RELEASE)
+
+    assert result.returncode == 0, result.stderr
+    assert styles_lookups(tmp_path) == []
 
 
 # --- one data version for the whole run ---

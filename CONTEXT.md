@@ -350,7 +350,7 @@ The script runs seven steps:
 | `--overture-clean` | Like `--overture`, and also deletes each projection's `.fgb` shards once that projection is tiled. |
 | `--contours <dir>` | Adds contours from `<dir>`. |
 | `--from export` | Skips steps 1–3. A preflight first runs `ogrinfo` to confirm that every `.fgb` exists and is readable. |
-| `--publish` | Makes step 7 write to S3, and step 1 save the aux downloads to the aux cache. Needs the projections to be exactly 3857, 3395 and 4087, and `ABT_STYLES_VERSION`. Runs `publish --preflight` against the bucket before any work starts. |
+| `--publish` | Makes step 7 write to S3, and step 1 save the aux downloads to the aux cache. Needs the projections to be exactly 3857, 3395 and 4087, and a styles version: `ABT_STYLES_VERSION`, or else the one `publish --find-styles-version` finds. Runs `publish --preflight` against the bucket before any work starts. |
 | `--no-upload` | Stops after step 6, with no dry run either. Prints the paths of what it built. |
 | `-h`, `--help` | Prints the flags and environment variables, then exits. |
 
@@ -365,7 +365,9 @@ variables whose defaults match a `setup_ubuntu.sh` host, and `bash init.sh --hel
   (`s3://releasable-basemap-tiles`, a Requester Pays bucket). `ABT_DATA_VERSION` is the version
   every bundle is stamped with and the release is published as; the script fixes it at the start
   (the UTC date plus `.0`) so the three bundles agree. `ABT_STYLES_VERSION` and
-  `ABT_SCHEMA_VERSION` go into the manifest. `ABT_AUX_CACHE` is the aux cache
+  `ABT_SCHEMA_VERSION` go into the manifest. When `ABT_STYLES_VERSION` isn't set, `--publish`
+  finds it once at the start: the `styles` in the bucket's `latest/manifest.json`, else the
+  `style:version` of the published RBT-GRAY style. `ABT_AUX_CACHE` is the aux cache
   (`$ABT_S3_BUCKET_PREFIX/aux-cache`); set empty, there is none.
 - **Postgres.** `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, and `PG_DB` default to
   `127.0.0.1`, `5432`, and `rbt` for the role and database. The script exports them as `PGHOST`
