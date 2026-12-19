@@ -149,6 +149,23 @@ you push:
 
 ## Commits and PRs
 
+**Finish every task that changes files by committing, pushing, and opening a PR.** Do it without
+being asked, and don't end a task with the work uncommitted, unless the user says to hold off for
+that task. A task that changes no file needs none of this.
+
+1. Run the suites under [Commands](#commands) that cover what you changed.
+2. On `main`, create a branch first, named `type/short-description` (`docs/agent-rules`). Never
+   commit to `main` or push to it.
+3. Stage the files the task changed by path, not with `git add -A`, and commit them under the
+   rules below.
+4. Push the branch: `git push -u origin <branch>`.
+5. Open the PR against `main` with `gh pr create`. A branch that already has a PR needs only the
+   push; don't open a second.
+
+If a check fails and you can't fix it, still open the PR, as a draft, and say what fails in its
+test plan. If a commit or push itself fails, report that: never bypass a hook or commit signing
+(`--no-verify`, `--no-gpg-sign`). Leave merging to a person.
+
 - Use Conventional Commits: `type(scope): description`. The types are `feat fix docs style
   refactor perf test build ci chore revert`. Scope is optional; examples are `init`, `overture`,
   `schema`, `bundler`, `vundler`, `publish`, `sync`, `docs`, and `ci`. Mark a breaking change with `feat!:`
