@@ -72,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Build and test abt-tilejoin on every change to it
 - Document abt-tilejoin and the --join-tool flag
 - Move the Operate pages into docs/operate/
+- Update the agent docs and move area rules into path-scoped rule files
+- Have agents commit, push and open a PR when a task changes files
 
 ### Fixed
 
