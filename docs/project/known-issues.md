@@ -24,6 +24,7 @@ These wait on a decision, or change what a tile holds. Raise them; don't change 
 | R10 | Loggers are cached for the whole process by stage and name, so a later call with another directory keeps writing to the first. | A decision |
 | L6 | `imposm -deployproduction` keeps the previous import in the `backup` schema, and nothing removes it. | Whether the previous import is a rollback path worth a second copy of the OSM tables |
 | L13 | The tile metadata's licence list omits NGA GeoNames, USGS, the LSIB and DISDI/MIRTA. | Each source's terms, confirmed by someone who can speak for them |
+| — | `init.sh` bundles the contours into every build, and nothing names the elevation data they were made from: not the `attribution` or `license` in `tile-metadata/metadata.py`, and so not the bundle's metadata or the [data sources](../overview/data-sources.md) page. | The contours' source dataset and its terms, from whoever builds the tilesets |
 | P30 | PostgreSQL 18's default data checksums add WAL that `wal_level=minimal` otherwise avoids. | Whether a build cluster needs corruption detection |
 | P32 | `PG_CRASH_UNSAFE` defaults to `false`. | Whether a power cut may cost a re-import |
 | — | [SQL that changes the output](code-review-2026-09.md#sql-that-changes-the-output): all of September's list. It names `003`, `006`, `014`, `018`, `020`, `021`, `022`, `024`, `026` and `027`, the area units in `005a` and `009`, the scopes to confirm in `010` and `019`, and the `lanes` column in `import/osm/highway_linestring.yml`. | A product decision on each |
