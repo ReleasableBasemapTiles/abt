@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Find the styles version when ABT_STYLES_VERSION is unset
 - Install duckdb's spatial extension before the PROJ check
 - [**breaking**] Keep the Postgres cluster under ABT_WORKSPACE_DIR
+- [**breaking**] Download the contours from ABT_CONTOURS_S3 and bundle them into every build
+- Read every projection's contours from the one ABT_CONTOURS_S3 folder
 
 ### Changed
 
@@ -74,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Move the Operate pages into docs/operate/
 - Update the agent docs and move area rules into path-scoped rule files
 - Have agents commit, push and open a PR when a task changes files
+- List the contours' missing source and licence as a known issue
 
 ### Fixed
 
