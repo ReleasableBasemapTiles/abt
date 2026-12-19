@@ -3,9 +3,10 @@
 `$PYTHON` is replaced by a script that records each abt-tools.py stage it is
 asked to run instead of running it, and leaves behind the files a later step
 looks for. `pmtiles` gets a stand-in so the preflight that looks for it
-passes, `abt-tilejoin` gets one when a test asks for it, and where the host
-has no flock(1) (macOS) a stand-in makes the same flock(2) call on the
-inherited descriptor.
+passes, `abt-tilejoin` gets one when a test asks for it, `duckdb` gets one
+unless a test asks for none, so no test reaches a real DuckDB or the
+network, and where the host has no flock(1) (macOS) a stand-in makes the
+same flock(2) call on the inherited descriptor.
 """
 
 import os
@@ -24,10 +25,19 @@ INIT_SH = Path(__file__).resolve().parents[1] / "init.sh"
 # $STUB_FAIL exits 1, as "<stage>" or "<stage>:<flag>" for one invocation.
 # Each variable named in $STUB_RECORD_ENV goes to $STUB_LOG.env as
 # "<stage> <name>=<value>", with "(unset)" for one the stage wasn't given.
+# `publish --find-styles-version` isn't a stage either: it prints
+# $STUB_STYLES_VERSION (2.1.0 unless set; set empty, it fails) and goes to
+# $STUB_LOG.styles instead.
 STUB_PYTHON = """#!/usr/bin/env bash
 [[ "${1-}" == "$ABT_TOOLS" ]] || exit 0
 stage="$2"
 shift 2
+if [[ "$stage" == publish && " $* " == *" --find-styles-version "* ]]; then
+  echo "$*" >> "$STUB_LOG.styles"
+  [[ -n "${STUB_STYLES_VERSION-2.1.0}" ]] || { echo "stub: no styles version could be found" >&2; exit 1; }
+  echo "${STUB_STYLES_VERSION-2.1.0}"
+  exit 0
+fi
 echo "$stage" >> "$STUB_LOG"
 echo "$stage ${ABT_DATA_VERSION-} $*" >> "$STUB_LOG.args"
 for name in ${STUB_RECORD_ENV-}; do
@@ -53,6 +63,12 @@ exit 0
 
 STUB_PMTILES = """#!/usr/bin/env bash
 exit 0
+"""
+
+# Each call's arguments go to $STUB_LOG.duckdb; it exits $STUB_DUCKDB_EXIT.
+STUB_DUCKDB = """#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG.duckdb"
+exit "${STUB_DUCKDB_EXIT-0}"
 """
 
 # Only looked for, by the --join-tool tilejoin-rs preflight: the bundler that
@@ -97,13 +113,16 @@ def run_init(
     args: Sequence[str] = ("--no-upload", "--projections", "3857"),
     with_pmtiles: bool = True,
     with_tilejoin: bool = False,
+    with_duckdb: bool = True,
     **overrides: str,
 ) -> subprocess.CompletedProcess:
     """Runs init.sh with the data root at tmp_path/rbt. `overrides` are
     environment variables set on top, such as ABT_RUN_DIR. With
     `with_pmtiles` false there is no pmtiles on PATH at all, nor anything
     else from outside the system directories. `with_tilejoin` puts a
-    stand-in abt-tilejoin on PATH."""
+    stand-in abt-tilejoin on PATH. `with_duckdb` false leaves out the
+    stand-in duckdb; pair it with `with_pmtiles` false for a PATH without
+    one."""
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir(parents=True, exist_ok=True)
     stubs = {"python-stub": STUB_PYTHON}
@@ -111,6 +130,8 @@ def run_init(
         stubs["pmtiles"] = STUB_PMTILES
     if with_tilejoin:
         stubs["abt-tilejoin"] = STUB_TILEJOIN
+    if with_duckdb:
+        stubs["duckdb"] = STUB_DUCKDB
     if shutil.which("flock") is None:
         stubs["flock"] = STUB_FLOCK
     for name, body in stubs.items():
@@ -175,3 +196,25 @@ def stage_env(tmp_path: Path, stage: str) -> Dict[str, str]:
             variable, _, value = assignment.partition("=")
             seen[variable] = value
     return seen
+
+
+def _log_lines(tmp_path: Path, suffix: str) -> List[str]:
+    log = tmp_path / f"stages.log{suffix}"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def styles_lookups(tmp_path: Path) -> List[str]:
+    """The arguments of each `publish --find-styles-version` init.sh ran."""
+    return _log_lines(tmp_path, ".styles")
+
+
+def duckdb_calls(tmp_path: Path) -> List[str]:
+    """The arguments of each call init.sh made to the stand-in duckdb."""
+    return _log_lines(tmp_path, ".duckdb")
+
+
+def stage_env_lines(tmp_path: Path, stage: str) -> List[str]:
+    """Every $STUB_RECORD_ENV line `stage` wrote, as "<name>=<value>", one
+    per variable per invocation, in order."""
+    prefix = f"{stage} "
+    return [line[len(prefix):] for line in _log_lines(tmp_path, ".env") if line.startswith(prefix)]

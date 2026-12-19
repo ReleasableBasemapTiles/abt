@@ -12,15 +12,18 @@ once it has been fully written, so an interrupted run never leaves a
 truncated file or half-extracted folder that a rerun would mistake for done.
 """
 from pydantic import BaseModel, HttpUrl
-from typing import Union, List
+from typing import Iterator, Union, List, Optional
 from pathlib import Path
 import requests
+import requests.certs
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+import contextlib
 import functools
 import datetime
 import os
 import shutil
+import tempfile
 
 from ..utils.logger import get_logger
 from ..utils.subprocess_tools import run_subprocess
@@ -86,7 +89,32 @@ def partial_path(final_path: Path) -> Path:
     return final_path.with_name(final_path.name + ".part")
 
 
-def get_file(file_url: str, file_path: Path, logger, verify_tls: bool = True) -> Path:
+@contextlib.contextmanager
+def ca_bundle(ca_cert: Path) -> Iterator[str]:
+    """The path of a CA file holding the CAs requests trusts by default and
+    `ca_cert`, for the length of the block.
+
+    For a host that sends its certificate without the intermediate that
+    signed it: a browser fetches the intermediate itself, OpenSSL doesn't.
+    requests takes a single CA file, and one holding only the intermediate
+    would fail too, since the intermediate is trusted only through its root.
+    The default CAs are what requests itself would read: REQUESTS_CA_BUNDLE
+    or CURL_CA_BUNDLE where set, else certifi's.
+
+    Raises:
+        FileNotFoundError: If `ca_cert` isn't there.
+    """
+    if not ca_cert.is_file():
+        raise FileNotFoundError(f"CA certificate {ca_cert} does not exist")
+    default = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or requests.certs.where()
+    # A temporary file, not one beside the download for a later stage to find.
+    with tempfile.TemporaryDirectory(prefix="abt-ca-") as scratch:
+        bundle = Path(scratch) / "ca-bundle.pem"
+        bundle.write_bytes(Path(default).read_bytes() + b"\n" + ca_cert.read_bytes())
+        yield str(bundle)
+
+
+def get_file(file_url: str, file_path: Path, logger, verify_tls: bool = True, ca_cert: Optional[Path] = None) -> Path:
     """
     Downloads a single file from a URL to a local path.
 
@@ -103,12 +131,16 @@ def get_file(file_url: str, file_path: Path, logger, verify_tls: bool = True) ->
         verify_tls: False to skip certificate verification for this one
             source (see AuxDataLayer.verify_tls). ABT_INSECURE_DOWNLOADS
             turns it off for every source.
+        ca_cert: A PEM certificate to trust on top of the default CAs, for
+            a host that leaves its intermediate out (see ca_bundle and
+            AuxDataLayer.ca_cert). Unused when verification is off.
 
     Returns:
         The local file path.
 
     Raises:
         RuntimeError: If the server answers with anything but HTTP 200.
+        FileNotFoundError: If `ca_cert` is given and isn't there.
         requests.RequestException: On connection errors, timeouts, or a body
             shorter than its Content-Length.
     """
@@ -116,21 +148,25 @@ def get_file(file_url: str, file_path: Path, logger, verify_tls: bool = True) ->
         logger.info(f"File {file_path} already exists. Skipping download.")
         return file_path
 
-    verify = verify_tls and tls_verification_enabled()
+    verify: Union[bool, str] = verify_tls and tls_verification_enabled()
     if not verify:
         reason = "the source sets verify_tls: false" if not verify_tls else f"{INSECURE_DOWNLOADS_ENV} is set"
         logger.warning(f"TLS certificate verification is disabled for {file_url} ({reason}).")
     logger.info(f"Attempting download of {file_url} to {file_path}")
     part = partial_path(file_path)
     session = get_retry_session()
-    with session.get(file_url, stream=True, verify=verify) as response:
-        if response.status_code != 200:
-            message = f"Failed to download {file_url}: HTTP {response.status_code}"
-            logger.error(message)
-            raise RuntimeError(message)
-        with open(part, "wb") as file:
-            for chunk in response.iter_content(chunk_size=8192 * 1000):
-                file.write(chunk)
+    with contextlib.ExitStack() as stack:
+        if verify and ca_cert is not None:
+            verify = stack.enter_context(ca_bundle(ca_cert))
+            logger.info(f"Verifying {file_url} against the default CAs plus {ca_cert}")
+        with session.get(file_url, stream=True, verify=verify) as response:
+            if response.status_code != 200:
+                message = f"Failed to download {file_url}: HTTP {response.status_code}"
+                logger.error(message)
+                raise RuntimeError(message)
+            with open(part, "wb") as file:
+                for chunk in response.iter_content(chunk_size=8192 * 1000):
+                    file.write(chunk)
     os.replace(part, file_path)
     logger.info(f"Successfully downloaded {file_path}")
     return file_path
@@ -144,6 +180,7 @@ class DownloadFile(BaseModel):
     """A Pydantic model for a standard file download via a direct URL."""
     url: HttpUrl
     verify_tls: bool = True
+    ca_cert: Optional[Path] = None
 
 
 class DownloadAria2(BaseModel):
@@ -282,6 +319,7 @@ class Downloader(BaseModel):
                 file_path=download_path,
                 logger=logger,
                 verify_tls=self.downloader.verify_tls,
+                ca_cert=self.downloader.ca_cert,
             )
 
         elif isinstance(self.downloader, DownloadAria2):

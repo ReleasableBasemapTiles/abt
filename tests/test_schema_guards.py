@@ -30,11 +30,17 @@ run time until hours into a build, or ever:
   PostgreSQL inlines a SQL function into the calling query only when its body
   is one SELECT of an expression; with a sub-SELECT or a FROM it runs the
   function through the executor for every row and reports nothing.
+- An aux config's ca_cert must be one PEM CA certificate under
+  import/aux_data/certs/, and every file there must be some config's
+  ca_cert. `download` reads it only when it fetches that source, and
+  setup_ubuntu.sh adds every file there to the host's trust store, so an
+  orphan would be trusted for nothing.
 """
 
 import importlib.util
 import json
 import re
+import ssl
 import sys
 from pathlib import Path
 
@@ -43,6 +49,7 @@ import pytest
 REPO_DIR = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = REPO_DIR / "rbt-schema"
 CARTO_SQL_DIR = SCHEMA_DIR / "carto_sql"
+AUX_DATA_DIR = SCHEMA_DIR / "import" / "aux_data"
 
 sys.path.insert(0, str(REPO_DIR / "abtv2-tools"))
 
@@ -306,3 +313,22 @@ def test_group_scripts_only_create_schemas_and_extensions_the_plan_creates(plan)
         "group scripts create schemas/extensions missing from execution_plan.yml's "
         f"custom_schemas/extensions: {unplanned}"
     )
+
+
+def test_every_aux_ca_cert_is_one_ca_certificate_and_none_is_unused():
+    named = {}
+    for config in sorted(AUX_DATA_DIR.glob("*.json")):
+        ca_cert = json.loads(config.read_text()).get("ca_cert")
+        if ca_cert is not None:
+            named[config.name] = (AUX_DATA_DIR / ca_cert).resolve()
+
+    for config, path in named.items():
+        assert path.parent == (AUX_DATA_DIR / "certs").resolve(), f"{config}: {path} is not in certs/"
+        assert path.is_file(), f"{config}: {path} does not exist"
+        pem = path.read_text()
+        assert pem.count("-----BEGIN CERTIFICATE-----") == 1, f"{path} must hold exactly one certificate"
+        stats = ssl.create_default_context(cafile=str(path)).cert_store_stats()
+        assert stats["x509_ca"] == 1, f"{path} is not a CA certificate"
+
+    unused = sorted(p.name for p in (AUX_DATA_DIR / "certs").glob("*.pem") if p.resolve() not in named.values())
+    assert not unused, f"certs/ files no aux config names as its ca_cert: {unused}"

@@ -1,16 +1,19 @@
+import json
 import re
 import subprocess
 import sys
 import time
 import typer
 from concurrent.futures import ThreadPoolExecutor
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Any, Callable, Dict, List, Optional, Tuple
 from pathlib import Path
 
 import boto3
+import requests
 from botocore.exceptions import BotoCoreError, ClientError
 
 from .bundler import resolve_data_version
+from ..download.downloader import get_retry_session
 from ..publish import (
     Destination,
     LocalFile,
@@ -27,6 +30,7 @@ from ..publish import (
     read_remote_state,
     sha256_of,
     LATEST,
+    MANIFEST_NAME,
     RELEASES,
 )
 from ..schema import ProcessingDirectorySchema
@@ -40,9 +44,15 @@ from ..utils.fields import (
     publish_sha256_field,
     publish_preflight_field,
     publish_execute_field,
+    publish_find_styles_version_field,
 )
 
 DEFAULT_DESTINATION = "s3://releasable-basemap-tiles"
+
+# The published style whose own metadata names the styles release it is.
+# Asked for a styles version only when latest/manifest.json has none, as on
+# the first publish to a bucket.
+STYLE_URL = "https://tileserver.releasablebasemaptiles.io/styles/RBT-GRAY/style.json"
 
 # MAJOR.MINOR.PATCH with an optional pre-release or build part. Loose about
 # that part on purpose: `git describe` between tags gives 2.2.1-15-g468c12f.
@@ -92,6 +102,66 @@ def _require_styles_version(styles_version: Optional[str]) -> str:
     if styles_version is None:
         raise PublishError("a styles version is required to publish: pass --styles-version or set ABT_STYLES_VERSION")
     return normalise_version(styles_version, "styles")
+
+
+def _fetch_json(url: str) -> Any:
+    with get_retry_session().get(url) as response:
+        response.raise_for_status()
+        return response.json()
+
+
+def _styles_field(document: Any, path: Tuple[str, ...]) -> str:
+    """The string at `path` in a parsed JSON document, as a styles version.
+    Raises ValueError naming the path when it isn't there, or PublishError
+    when it isn't semver."""
+    value = document
+    for key in path:
+        if not isinstance(value, dict) or key not in value:
+            raise ValueError(f"it has no {'.'.join(path)}")
+        value = value[key]
+    if not isinstance(value, str):
+        raise ValueError(f"its {'.'.join(path)} is {value!r}, not a string")
+    return normalise_version(value, "styles")
+
+
+def find_styles_version(
+    bucket: ReleaseBucket,
+    fetch_style: Optional[Callable[[str], Any]] = None,
+) -> Tuple[str, str]:
+    """The styles version to publish with when none is given, and where it
+    came from. First the one latest/manifest.json records, so a release goes
+    with the same styles as the one it replaces. Else, as on the first
+    publish to a bucket, the version the published RBT-GRAY style gives
+    itself. Read-only.
+
+    Args:
+        bucket: The destination's release bucket.
+        fetch_style: Returns the parsed JSON at a URL. Defaults to an HTTP
+            GET with retries.
+
+    Raises:
+        PublishError: If neither source has one, with why for each.
+    """
+    manifest_url = bucket.destination.url(LATEST + MANIFEST_NAME)
+    reasons = []
+    try:
+        manifest = json.loads(bucket.read(LATEST + MANIFEST_NAME))
+        return _styles_field(manifest, ("styles",)), manifest_url
+    except (BotoCoreError, ClientError, ValueError, PublishError) as e:
+        # Missing (the first publish), unreadable or unusable: the style is
+        # still worth asking. A bucket the credentials can't read fails the
+        # preflight that follows anyway.
+        reasons.append(f"{manifest_url}: {e}")
+        print(f"[styles] nothing usable in {manifest_url} ({e}); asking {STYLE_URL}", file=sys.stderr)
+    try:
+        style = (fetch_style or _fetch_json)(STYLE_URL)
+        return _styles_field(style, ("metadata", "version:info", "style:version")), STYLE_URL
+    except (requests.RequestException, ValueError, PublishError) as e:
+        reasons.append(f"{STYLE_URL}: {e}")
+    raise PublishError(
+        "no styles version could be found (" + "; ".join(reasons) + "): "
+        "pass --styles-version or set ABT_STYLES_VERSION"
+    )
 
 
 def make_s3_client():
@@ -159,6 +229,7 @@ def init_publish(
     sha256: bool = False,
     preflight: bool = False,
     execute: bool = False,
+    find_styles: bool = False,
 ) -> Optional[RunReporter]:
     """Publishes a finished build to the release layout in S3, or says what
     publishing it would do.
@@ -176,17 +247,29 @@ def init_publish(
         sha256: Record a SHA-256 for each uploaded file in the manifest.
         preflight: Only check the bucket, without reading the build.
         execute: Write to the bucket. Without it, nothing is written.
+        find_styles: Only print the styles version to publish with (see
+            find_styles_version) to stdout, for init.sh to read.
 
     Returns:
-        The run's reporter, or None for a preflight (which reads no build
-        and so has no working directory to write a summary into).
+        The run's reporter, or None for a preflight or find_styles (which
+        read no build and so have no working directory to write a summary
+        into).
 
     Raises:
         PublishError: If a check on the build or the bucket fails.
     """
     if preflight and execute:
         raise PublishError("--preflight and --execute can't be combined: a preflight never writes")
+    if find_styles and (preflight or execute):
+        raise PublishError("--find-styles-version can't be combined with --preflight or --execute: it only prints a version")
     target = Destination.parse(destination)
+
+    if find_styles:
+        version, source = find_styles_version(ReleaseBucket(make_s3_client(), target))
+        print(f"[styles] {version}, from {source}", file=sys.stderr)
+        # stdout carries the version alone: init.sh reads it from there.
+        print(version)
+        return None
 
     if preflight:
         # Everything a publish at the end of the build would refuse on, that
@@ -283,6 +366,7 @@ def cli_publish(
     sha256: Annotated[bool, publish_sha256_field] = False,
     preflight: Annotated[bool, publish_preflight_field] = False,
     execute: Annotated[bool, publish_execute_field] = False,
+    find_styles: Annotated[bool, publish_find_styles_version_field] = False,
 ):
     """Publish a finished build to the release layout in S3. A dry run unless --execute is given.
 
@@ -301,6 +385,7 @@ def cli_publish(
         sha256: Record a SHA-256 for each uploaded file.
         preflight: Only check the bucket, without reading the build.
         execute: Write to the bucket.
+        find_styles: Only print the styles version a publish would use.
     """
     try:
         reporter = init_publish(
@@ -312,6 +397,7 @@ def cli_publish(
             sha256=sha256,
             preflight=preflight,
             execute=execute,
+            find_styles=find_styles,
         )
     except Exception as e:
         typer.echo(f"Error during publish process: {e}", err=True)

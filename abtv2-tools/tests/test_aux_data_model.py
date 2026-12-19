@@ -2,6 +2,8 @@
 validation, and other pure logic (ogr_options splitting, dl_cls/
 download_filename dispatch)."""
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -129,6 +131,26 @@ def test_verify_tls_false_is_scoped_to_its_own_source():
         "verify_tls": False,
     })
     assert layer.dl_cls.verify_tls is False
+
+
+def test_ca_cert_is_read_relative_to_its_config_and_reaches_the_downloader(tmp_path):
+    config = tmp_path / "import" / "aux_data" / "test.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({
+        "folder_name": "test", "url": "https://example.com/data.zip", "type": "gdb", "zipped": True,
+        "ca_cert": "certs/intermediate.pem",
+    }))
+    layer = AuxDataLayer.from_file(config)
+    assert layer.ca_cert == config.parent / "certs" / "intermediate.pem"
+    assert layer.dl_cls.ca_cert == layer.ca_cert
+    assert layer.dl_cls.verify_tls is True
+
+
+def test_a_source_without_ca_cert_trusts_only_the_default_cas():
+    layer = AuxDataLayer.from_dict({
+        "folder_name": "test", "url": "https://example.com/data.zip", "type": "shp", "zipped": True,
+    })
+    assert layer.dl_cls.ca_cert is None
 
 
 def test_a_source_is_kept_in_the_s3_cache_unless_its_config_opts_out():

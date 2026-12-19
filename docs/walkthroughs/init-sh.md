@@ -44,7 +44,7 @@ The values at the top of the script come from the environment where there's a va
 | `S3_BUCKET_PREFIX` | `ABT_S3_BUCKET_PREFIX` | `s3://releasable-basemap-tiles`, the root of the release layout |
 | `AUX_CACHE` | `ABT_AUX_CACHE` | `$ABT_S3_BUCKET_PREFIX/aux-cache`, the [aux cache](../pipeline/download.md#aux-cache). Set it empty to run without one |
 | `ABT_DATA_VERSION` | `ABT_DATA_VERSION` | the UTC date `init.sh` starts on, plus `.0` (e.g. `2026-12-16.0`) |
-| — | `ABT_STYLES_VERSION` | none; `--publish` needs it, for the manifest |
+| — | `ABT_STYLES_VERSION` | for the manifest, with `--publish`: the `styles` in the bucket's `latest/manifest.json`, else the version the published RBT-GRAY style gives itself (see [the bucket check](#fail-fast-preflight-checks)) |
 | — | `ABT_SCHEMA_VERSION` | the checkout's `git describe --tags`, for the manifest |
 | `AWS_DEFAULT_REGION` | `AWS_DEFAULT_REGION` | `us-east-1` |
 | `IO_ENV_FILE` | `ABT_IO_ENV_FILE` | `/etc/profile.d/99-abt-io-tuning.sh`, the tool I/O settings sourced before the first stage. Set it empty to source nothing |
@@ -73,7 +73,7 @@ The published names don't depend on what the bundler names its output on disk (`
 | `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle. |
 | `--from {download\|export}` | Where to start the pipeline. Default: `download`. |
 | `--join-tool {tile-join\|tilejoin-rs}` | What each `[5/7]` bundler joins the layers with. Default: `tile-join`. `tilejoin-rs` runs [`abt-tilejoin`](../reference/tilejoin-rs.md), which is experimental. |
-| `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and `ABT_STYLES_VERSION`. Also makes `[1/7]` save the aux downloads to the aux cache (`download --update-aux-cache`). |
+| `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and a styles version, which `init.sh` finds when `ABT_STYLES_VERSION` isn't set. Also makes `[1/7]` save the aux downloads to the aux cache (`download --update-aux-cache`). |
 | `--no-upload` | Stops after `[6/7]`: no publish step, not even the dry run. Prints where each bundle and archive is instead. Can't be combined with `--publish`. |
 | `-h`, `--help` | Prints the flags and environment variables. |
 
@@ -137,8 +137,8 @@ Before any multi-hour work starts, `init.sh` runs these checks in this order, an
 5. **The Overture tools**, if `--overture` was passed: `duckdb`, `aws`, and `ogr2ogr` are on `PATH`. `ogr2ogr` is what `shard.sh` reprojects non-3857 targets with (see [Overture Buildings](../pipeline/overture.md#other-projections)).
 6. **The contours**, if `--contours` was passed: `sqlite3` is on `PATH`, plus the per-file CRS-tag checks described [above](#-contours).
 7. **The FlatGeobuf files**, if `--from export` was passed: `ogrinfo` is on `PATH`, plus the `.fgb` existence and readability checks described [above](#-from-downloadexport).
-8. **PROJ agreement**, whenever the projection list has a code other than `3857`, as the default list does: `check_proj_agreement.py` confirms that the reachable engines that reproject (the GDAL behind `ogr2ogr`, and PostGIS) agree with pyproj on that code's coordinates; DuckDB's result is only reported. This runs regardless of `--from`/`--overture` (see [Overture Buildings](../pipeline/overture.md#proj-version-agreement)).
-9. **The bucket**, if `--publish` was passed: `publish --preflight` passes. It reads the bucket with the credentials in use and fails if they're missing or lack access, if `ABT_STYLES_VERSION` isn't set, if this data version is already published, or if `latest/` holds files and no manifest. Credentials that expire during the build still fail at `[7/7]`; the build is finished by then, so run `abt-tools.py publish --execute` by hand with fresh ones.
+8. **PROJ agreement**, whenever the projection list has a code other than `3857`, as the default list does. First, if `duckdb` is on `PATH`, `init.sh` runs `INSTALL spatial` in it, as it also does for `--overture`: DuckDB keeps its extensions per user and per DuckDB version, so a run as a user `setup_ubuntu.sh` didn't install it for, or after a DuckDB upgrade, has none. That step only warns if it fails. Then `check_proj_agreement.py` confirms that the reachable engines that reproject (the GDAL behind `ogr2ogr`, and PostGIS) agree with pyproj on that code's coordinates; DuckDB's result is only reported. This runs regardless of `--from`/`--overture` (see [Overture Buildings](../pipeline/overture.md#proj-version-agreement)).
+9. **The bucket**, if `--publish` was passed. First, if `ABT_STYLES_VERSION` isn't set, `publish --find-styles-version` finds it and `init.sh` exports it, so `[7/7]` records the same one: the `styles` that `latest/manifest.json` records, else the `style:version` of `https://tileserver.releasablebasemaptiles.io/styles/RBT-GRAY/style.json`. The run stops if neither has one. Then `publish --preflight` has to pass. It reads the bucket with the credentials in use and fails if they're missing or lack access, if the styles version isn't semver, if this data version is already published, or if `latest/` holds files and no manifest. Credentials that expire during the build still fail at `[7/7]`; the build is finished by then, so run `abt-tools.py publish --execute` by hand with fresh ones.
 10. **The run lock.** `flock` is on `PATH`, and no other `init.sh` is running on this run directory. See [One run at a time](#one-run-at-a-time).
 
 ## One run at a time
@@ -179,7 +179,8 @@ This trap only covers `init.sh` exiting normally enough to run it — a `kill -9
 ```bash
 ./init.sh --help                             # flags and environment variables
 ./init.sh                                    # full planet, 3857/3395/4087, from download; ends with a publish dry run
-ABT_STYLES_VERSION=1.4.0 ./init.sh --publish # same, and publishes the release to S3
+./init.sh --publish                          # same, and publishes the release to S3, with the styles version it finds
+ABT_STYLES_VERSION=2.1.0 ./init.sh --publish # same, with this styles version
 ./init.sh --overture --overture-clean        # same, plus Overture buildings, cleaning shards as it goes
 ./init.sh --from export                      # reuse existing .fgb files, skip straight to export/bundle/pmtiles
 ./init.sh --projections "3857" --contours /rbt/contours

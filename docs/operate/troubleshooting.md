@@ -88,7 +88,14 @@ Start with the run's `summary.json`, which names each failed task and its error,
 
 **Cause.** Downloads verify TLS certificates. A host that sends an incomplete certificate chain fails that check even though a browser, which fetches the missing intermediate itself, loads the page fine: `www.acq.osd.mil`, the MIRTA host, is one.
 
-**Fix.** If the chain is broken on the server's side, set `"verify_tls": false` in that source's `import/aux_data/*.json`, as `disdi_mirta.json` does (see [Auxiliary Data](../schema/aux-data.md)). `download` then logs a warning for that source on every run. `ABT_INSECURE_DOWNLOADS=1` turns verification off for every source, so keep it to a one-off run.
+**Fix.** If the chain is broken on the server's side, add the missing intermediate as that source's `ca_cert`, as `disdi_mirta.json` does (see [Auxiliary Data](../schema/aux-data.md)):
+
+1. `curl -sk -w '%{certs}' -o /dev/null <url>` shows the host's certificate. Its `CA Issuers` URL serves the intermediate.
+2. Convert the intermediate to PEM, for example with `openssl pkcs7 -inform DER -print_certs` for a `.p7c` file.
+3. Check it with `openssl verify -CAfile "$(python -m certifi)" <file>`: it has to chain to a root the store already trusts.
+4. Put it in `import/aux_data/certs/`, and run `setup_ubuntu.sh` again so wget and curl on the host trust it too.
+
+As a last resort, `"verify_tls": false` turns verification off for that one source, and `download` logs a warning on every run. `ABT_INSECURE_DOWNLOADS=1` turns verification off for every source, so keep it to a one-off run.
 
 ### `WARNING: N aux sources are cached copies, because their own host failed` { #cached-copies }
 

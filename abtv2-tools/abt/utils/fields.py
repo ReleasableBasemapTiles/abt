@@ -338,7 +338,8 @@ publish_styles_version_field = typer.Option(
     '--styles-version',
     envvar="ABT_STYLES_VERSION",
     help="Semver version of the styles this release goes with, recorded in the manifest. "
-         "Required with --execute and --preflight.",
+         "Required with --execute and --preflight (--find-styles-version prints what "
+         "to pass).",
 )
 
 publish_schema_version_field = typer.Option(
@@ -378,4 +379,12 @@ publish_execute_field = typer.Option(
     '--execute',
     help="Publish for real. Without it the command prints what it would do and writes "
          "nothing.",
+)
+
+publish_find_styles_version_field = typer.Option(
+    ...,
+    '--find-styles-version',
+    help="Only print the styles version a publish would use when none is given: the one "
+         "in latest/manifest.json, else the one the published RBT-GRAY style gives "
+         "itself. Read-only. init.sh uses it when ABT_STYLES_VERSION is unset.",
 )
