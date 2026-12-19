@@ -14,11 +14,11 @@ Full documentation for this directory lives under the workspace [`docs/`](https:
 
 - [`abt-tools` CLI Reference](https://ReleasableBasemapTiles.github.io/abt/reference/cli/) — every command, every flag, generated from the CLI's own `--help` text.
 - [Pipeline Stages](https://ReleasableBasemapTiles.github.io/abt/pipeline/download/) — one page per stage: [download](https://ReleasableBasemapTiles.github.io/abt/pipeline/download/), [import](https://ReleasableBasemapTiles.github.io/abt/pipeline/import/), [carto](https://ReleasableBasemapTiles.github.io/abt/pipeline/carto/), [export](https://ReleasableBasemapTiles.github.io/abt/pipeline/export/), [bundler](https://ReleasableBasemapTiles.github.io/abt/pipeline/bundler/), [vundler](https://ReleasableBasemapTiles.github.io/abt/pipeline/vundler/), [pmtiles](https://ReleasableBasemapTiles.github.io/abt/pipeline/pmtiles/), [publish](https://ReleasableBasemapTiles.github.io/abt/pipeline/publish/).
-- [Performance & Sizing](https://ReleasableBasemapTiles.github.io/abt/install/performance/), [Configuration](https://ReleasableBasemapTiles.github.io/abt/install/configuration/).
+- [Performance & Sizing](https://ReleasableBasemapTiles.github.io/abt/operate/performance/), [Configuration](https://ReleasableBasemapTiles.github.io/abt/install/configuration/).
 - [vundler-rs](https://ReleasableBasemapTiles.github.io/abt/reference/vundler-rs/) — the Rust binary `vundler` shells out to (`vundler-rs/`, below).
 - [tilejoin-rs](https://ReleasableBasemapTiles.github.io/abt/reference/tilejoin-rs/) — the Rust binary `bundler --join-tool tilejoin-rs` runs in place of `tile-join` (`tilejoin-rs/`). Experimental.
 - [Testing](https://ReleasableBasemapTiles.github.io/abt/project/testing/) — this package's pytest suite and `vundler-rs`'s golden-oracle tests.
-- [Troubleshooting](https://ReleasableBasemapTiles.github.io/abt/reference/troubleshooting/).
+- [Troubleshooting](https://ReleasableBasemapTiles.github.io/abt/operate/troubleshooting/).
 
 ## Dependencies
 

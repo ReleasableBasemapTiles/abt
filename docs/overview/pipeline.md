@@ -34,13 +34,13 @@ flowchart LR
 Each row links to a dedicated stage page with full flag documentation: [Download](../pipeline/download.md), [Import](../pipeline/import.md), [Carto](../pipeline/carto.md), [Export](../pipeline/export.md), [Bundler](../pipeline/bundler.md), [Vundler](../pipeline/vundler.md), [PMTiles](../pipeline/pmtiles.md), [Publish](../pipeline/publish.md). See also the [abt-tools CLI reference](../reference/cli.md) for every flag across every command.
 
 !!! tip "Reruns differ by stage"
-    Only `download` and `export` skip work that's already done. Every other stage redoes all of it, and `publish` is a dry run unless it's given `--execute`. [What reruns skip](working-directory.md#what-reruns-skip) says what each command skips and redoes.
+    Only `download` and `export` skip work that's already done. Every other stage redoes all of it, and `publish` is a dry run unless it's given `--execute`. [What reruns skip](../operate/working-directory.md#what-reruns-skip) says what each command skips and redoes.
 
 `bundler` also accepts `-z/--max-zoom` to cap the joined output at a given zoom level (e.g. a smaller "RBT Small" package alongside the full-resolution one). Each input is pre-trimmed with SQLite before `tile-join` runs, rather than relying on `tile-join` itself to filter by zoom.
 
 ## Flags across commands
 
-The commands share most of their flag letters, but a few letters mean something different in each. Defaults are in brackets; the `-n` defaults scale with the host's CPU count (see [Performance & Sizing](../install/performance.md)).
+The commands share most of their flag letters, but a few letters mean something different in each. Defaults are in brackets; the `-n` defaults scale with the host's CPU count (see [Performance & Sizing](../operate/performance.md)).
 
 | Flag | `download` | `import` | `carto` | `export` | `bundler` | `vundler` |
 |---|---|---|---|---|---|---|
@@ -69,7 +69,7 @@ Pass `download` and `import` the same `-k`: `import` finds the file `download` f
 
 `--carto-concurrency` defaults to a value scaled to the host's CPU count (`cpu_count // 6`, floored at 1), so it is 1 on a host with fewer than 12 CPUs.
 
-See [Carto SQL](../schema/carto-sql.md) for the SQL-script-level mechanics of `execution_plan.yml`, and [Performance & Sizing](../install/performance.md) for how concurrency and per-session Postgres tuning interact on large hosts.
+See [Carto SQL](../schema/carto-sql.md) for the SQL-script-level mechanics of `execution_plan.yml`, and [Performance & Sizing](../operate/performance.md) for how concurrency and per-session Postgres tuning interact on large hosts.
 
 ## What `--schema-dir` must contain
 
@@ -91,4 +91,4 @@ See the [Schema Reference overview](../schema/index.md) for a full tour of each 
 - [Repository Tour](repo-tour.md) — what lives in each directory of the monorepo.
 - [Norway walkthrough](../walkthroughs/norway.md) and [Planet walkthrough](../walkthroughs/planet.md) — this sequence run end-to-end, at two different scales.
 - [init.sh Orchestrator](../walkthroughs/init-sh.md) — the production script that runs all of these stages (plus Overture buildings) automatically.
-- [Working Directory](working-directory.md) and [Troubleshooting](../reference/troubleshooting.md) — where each command's files and logs are, and what to do when one fails.
+- [Working Directory](../operate/working-directory.md) and [Troubleshooting](../operate/troubleshooting.md) — where each command's files and logs are, and what to do when one fails.

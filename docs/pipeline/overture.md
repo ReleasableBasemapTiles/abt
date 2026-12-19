@@ -331,7 +331,7 @@ for builds to download like any other aux source.
   context as part of a full planet build.
 - [Auxiliary Data](../schema/aux-data.md) — the aux config format that the land
   cover extract is downloaded through.
-- [Troubleshooting](../reference/troubleshooting.md) — where `init.sh --overture`
-  logs. Its sections cover [`Too many open files`](../reference/troubleshooting.md#export),
-  which `tile.sh` can hit too, the [`init.sh` run lock](../reference/troubleshooting.md#initsh),
-  and the [disk the shards take](../reference/troubleshooting.md#memory-and-disk).
+- [Troubleshooting](../operate/troubleshooting.md) — where `init.sh --overture`
+  logs. Its sections cover [`Too many open files`](../operate/troubleshooting.md#export),
+  which `tile.sh` can hit too, the [`init.sh` run lock](../operate/troubleshooting.md#initsh),
+  and the [disk the shards take](../operate/troubleshooting.md#memory-and-disk).

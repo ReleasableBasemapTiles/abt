@@ -14,10 +14,10 @@ This page provisions a fresh **Ubuntu 26.04** ("resolute") host with every depen
 - the `postgis`/`hstore`/`dblink`/`pg_trgm` extensions plus a superuser role and database;
 - `imposm3` and `tippecanoe` built from source (`master`/`main` by default), imposm with the newest Go from go.dev and tippecanoe against the newest SQLite from sqlite.org;
 - the AWS CLI, duckdb and the `pmtiles` CLI, Rust, `abt-vundler` and `abt-tilejoin`, and a `micromamba`-managed Python env from `env.yaml`;
-- kernel, ulimit, huge-page, block-layer and ext4 tuning for high-throughput I/O, and Postgres settings sized from the host's cores and RAM (see [Performance & Sizing](performance.md));
+- kernel, ulimit, huge-page, block-layer and ext4 tuning for high-throughput I/O, and Postgres settings sized from the host's cores and RAM (see [Performance & Sizing](../operate/performance.md));
 - optionally, a clone of the monorepo.
 
-Decide two things before you run it. For a planet build, build and mount the workspace array first: the script tunes an md RAID0 array it finds under `ABT_WORKSPACE_DIR` (`/rbt`), but it never creates or formats one. [NVMe RAID0 and ext4](performance.md#nvme-raid0-and-ext4) has the commands. And set any of the [environment variables](configuration.md#setup_ubuntush-environment-variables) you want other than their defaults, `PG_PASSWORD` among them.
+Decide two things before you run it. For a planet build, build and mount the workspace array first: the script tunes an md RAID0 array it finds under `ABT_WORKSPACE_DIR` (`/rbt`), but it never creates or formats one. [NVMe RAID0 and ext4](../operate/performance.md#nvme-raid0-and-ext4) has the commands. And set any of the [environment variables](configuration.md#setup_ubuntush-environment-variables) you want other than their defaults, `PG_PASSWORD` among them.
 
 ```bash
 git clone https://github.com/ReleasableBasemapTiles/abt.git ~/abt
@@ -33,7 +33,7 @@ The script is safe to re-run, and a re-run is an upgrade:
 - **The AWS CLI and micromamba are downloaded again each time.** Each publishes only a "latest" download, with no version to compare.
 - **`UPGRADE_TOOLS=false` turns the upgrade off.** Installed tools and apt packages stay at the versions they have.
 - **An existing cluster keeps its PostgreSQL major.** Moving it to a newer one takes `PG_MAJOR` and `FORCE_REINIT_POSTGRES=true`, which start an empty cluster.
-- **A packaged `main` cluster stops the script.** On a host where the [manual steps](#manual-setup) created Ubuntu's `main` cluster of the major the script installs, the script stops rather than drop it: see [Troubleshooting](../reference/troubleshooting.md#setup_ubuntush).
+- **A packaged `main` cluster stops the script.** On a host where the [manual steps](#manual-setup) created Ubuntu's `main` cluster of the major the script installs, the script stops rather than drop it: see [Troubleshooting](../operate/troubleshooting.md#setup_ubuntush).
 
 !!! warning "A re-run restarts Postgres"
     Every run re-applies the tuning and restarts Postgres, and with `UPGRADE_TOOLS=true` it also upgrades the host's apt packages. Never run it while a build is using the database.
@@ -58,8 +58,8 @@ The role, database and extensions, and Postgres authentication are the same on b
 | Python env | Miniforge, under `$HOME` | micromamba, under `/opt/micromamba` (`MAMBA_ROOT_PREFIX`); activate it with `micromamba activate abtv2` |
 | Rust | rustup's default, under `$HOME` | Under `/opt/rust` (`RUSTUP_HOME`, `CARGO_HOME`) |
 | Kernel and ulimit tuning | Not covered | `sysctl` settings, among them `vm.overcommit_memory=2`, and raised `nofile`/`nproc` limits (`KERNEL_TUNE`) |
-| Storage tuning | Not covered | Read-ahead, the I/O scheduler and the ext4 stripe geometry for an md RAID0 array under the workspace (`STORAGE_TUNE`). See [NVMe RAID0 and ext4](performance.md#nvme-raid0-and-ext4) |
-| Tool I/O settings | Not covered | `/etc/profile.d/99-abt-io-tuning.sh` for GDAL, SQLite and imposm (`TOOL_ENV_TUNE`), which login shells and `init.sh` source. See [Tool I/O settings](performance.md#tool-io-settings) |
+| Storage tuning | Not covered | Read-ahead, the I/O scheduler and the ext4 stripe geometry for an md RAID0 array under the workspace (`STORAGE_TUNE`). See [NVMe RAID0 and ext4](../operate/performance.md#nvme-raid0-and-ext4) |
+| Tool I/O settings | Not covered | `/etc/profile.d/99-abt-io-tuning.sh` for GDAL, SQLite and imposm (`TOOL_ENV_TUNE`), which login shells and `init.sh` source. See [Tool I/O settings](../operate/performance.md#tool-io-settings) |
 | Re-runs | Not applicable | Upgrade every tool to its newest release (`UPGRADE_TOOLS`) |
 | AWS CLI and duckdb | Optional (step 8) | Installed by default (`INSTALL_AWSCLI`, `INSTALL_DUCKDB`) |
 | pmtiles CLI | Optional (step 9) | Release 1.31.2 installed by default and checked against a pinned SHA-256 (`INSTALL_PMTILES`, `PMTILES_VERSION`) |
@@ -172,7 +172,7 @@ Building the smaller single-extract walkthrough instead? Give it its own databas
 --8<-- "docs/_snippets/create-norway-db.sh"
 ```
 
-See [Configuration](configuration.md#required-postgres-extensions) for why each of these four extensions is required. A fresh install's `pg_hba.conf` already lets the `rbt` role in with its password over TCP on `127.0.0.1`. If `psql -h 127.0.0.1 -U rbt` fails to connect later, see [Connecting to Postgres](../reference/troubleshooting.md#connecting-to-postgres).
+See [Configuration](configuration.md#required-postgres-extensions) for why each of these four extensions is required. A fresh install's `pg_hba.conf` already lets the `rbt` role in with its password over TCP on `127.0.0.1`. If `psql -h 127.0.0.1 -U rbt` fails to connect later, see [Connecting to Postgres](../operate/troubleshooting.md#connecting-to-postgres).
 
 #### Tune `postgresql.conf`
 
@@ -200,7 +200,7 @@ max_wal_size = 64GB
 
 Restart Postgres after editing: `sudo systemctl restart postgresql`.
 
-On a host of another size, use the formulas in [How `setup_ubuntu.sh` sizes Postgres](performance.md#how-setup_ubuntush-sizes-postgres), which also give `work_mem`, `autovacuum_work_mem` and `min_wal_size`.
+On a host of another size, use the formulas in [How `setup_ubuntu.sh` sizes Postgres](../operate/performance.md#how-setup_ubuntush-sizes-postgres), which also give `work_mem`, `autovacuum_work_mem` and `min_wal_size`.
 
 For the smaller **8 vCPU / 32 GB single-extract tier** instead, these lighter values are comfortably sized:
 
@@ -233,7 +233,7 @@ max_wal_senders = 0
 synchronous_commit = off
 ```
 
-See [Performance & Sizing](performance.md) for the reasoning behind these two tiers, the [bulk-load profile](performance.md#bulk-load-profile), [huge pages](performance.md#huge-pages), the [RAID0 and ext4 settings](performance.md#nvme-raid0-and-ext4), and how they interact with `carto`'s own per-session tuning.
+See [Performance & Sizing](../operate/performance.md) for the reasoning behind these two tiers, the [bulk-load profile](../operate/performance.md#bulk-load-profile), [huge pages](../operate/performance.md#huge-pages), the [RAID0 and ext4 settings](../operate/performance.md#nvme-raid0-and-ext4), and how they interact with `carto`'s own per-session tuning.
 
 ### 3. imposm
 
@@ -387,7 +387,7 @@ You'll be prompted for the `rbt` role's password by the `psql` line above unless
 ## Where to go next
 
 - [Configuration](configuration.md) — the full `setup_ubuntu.sh` environment-variable reference, `--schema-dir` validation, and Postgres connection options.
-- [Performance & Sizing](performance.md) — the hardware tiers, how Postgres, the kernel and the RAID0 array are tuned, and how `carto` scales itself.
+- [Performance & Sizing](../operate/performance.md) — the hardware tiers, how Postgres, the kernel and the RAID0 array are tuned, and how `carto` scales itself.
 - [Norway walkthrough](../walkthroughs/norway.md) and [Planet walkthrough](../walkthroughs/planet.md) — running the pipeline end to end, stage by stage, once a host is provisioned.
 - [init.sh Orchestrator](../walkthroughs/init-sh.md) — the production build: every stage, three projections and the release, in one script.
-- [Troubleshooting](../reference/troubleshooting.md#setup_ubuntush) — `setup_ubuntu.sh` failures, and the pipeline's.
+- [Troubleshooting](../operate/troubleshooting.md#setup_ubuntush) — `setup_ubuntu.sh` failures, and the pipeline's.

@@ -66,7 +66,7 @@ Each fix is one commit. None changes a tile.
 |---|---|
 | The merge rule is stated once, in `CONTRIBUTING.md`: a merge commit, never a squash | `f587662` |
 | [Adding a Layer](../schema/adding-a-layer.md) is one checked procedure, with the field reference it and the Layer Registry used to point at each other for | `90fe331` |
-| [Troubleshooting](../reference/troubleshooting.md) has a heading and an anchor per error message, in pipeline order, and opens with where to look first | `4486f1d` |
+| [Troubleshooting](../operate/troubleshooting.md) has a heading and an anchor per error message, in pipeline order, and opens with where to look first | `4486f1d` |
 | [Overture](../pipeline/overture.md) documents the land cover extract and `fetch.sh`'s arguments | `8aba863` |
 | `carto`'s phases are described once, on [Carto](../pipeline/carto.md) | `212b1dc` |
 | [Ubuntu Setup](../install/ubuntu.md) leads with `setup_ubuntu.sh` and says what a re-run does | `5b3d8c4` |

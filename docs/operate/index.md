@@ -4,9 +4,9 @@ What to read while a build is running, after one fails, or when one is too slow.
 
 | Page | What it answers |
 |---|---|
-| [Working Directory](../overview/working-directory.md) | What each stage writes under `-w/--working-dir`, where the logs and `summary.json` are, and what a rerun skips |
-| [Troubleshooting](../reference/troubleshooting.md) | What an error message means and what to do about it, stage by stage |
-| [Performance & Sizing](../install/performance.md) | How much hardware a build needs, how the host and Postgres are tuned, and how `carto` shares the CPUs |
+| [Working Directory](working-directory.md) | What each stage writes under `-w/--working-dir`, where the logs and `summary.json` are, and what a rerun skips |
+| [Troubleshooting](troubleshooting.md) | What an error message means and what to do about it, stage by stage |
+| [Performance & Sizing](performance.md) | How much hardware a build needs, how the host and Postgres are tuned, and how `carto` shares the CPUs |
 
 Three more pages help:
 

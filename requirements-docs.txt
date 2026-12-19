@@ -21,6 +21,8 @@ mkdocs-material>=9.0.0,<10.0.0
 mkdocs-mermaid2-plugin>=0.6.0
 mkdocs-git-revision-date-localized-plugin>=1.2.0
 mkdocs-print-site-plugin>=2.3.0
+# Keeps the old address of a page that moved working: see redirect_maps in mkdocs.yml.
+mkdocs-redirects>=1.2.0
 
 # Additional dependencies for markdown extensions
 pymdown-extensions>=10.0

@@ -47,7 +47,7 @@ ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open data
 
     Start from the run's `summary.json`, then look the error up by stage.
 
-    [Troubleshooting](reference/troubleshooting.md) · [Where the logs are](overview/working-directory.md#logs) · [What a rerun skips](overview/working-directory.md#what-reruns-skip) · [Known Issues](project/known-issues.md)
+    [Troubleshooting](operate/troubleshooting.md) · [Where the logs are](operate/working-directory.md#logs) · [What a rerun skips](operate/working-directory.md#what-reruns-skip) · [Known Issues](project/known-issues.md)
 
 </div>
 
@@ -62,7 +62,7 @@ ABT turns OpenStreetMap data plus a handful of authoritative auxiliary open data
 
 ## Requirements at a glance
 
-The pipeline shells out to PostgreSQL/PostGIS, GDAL/OGR, imposm3, tippecanoe, (for planet-scale downloads) aria2, and (for the optional Esri Compact Cache conversion) `abt-vundler`, a Rust binary built from this repo. See [Prerequisites](install/prerequisites.md) for the versions, network access and credentials a build needs, [Ubuntu Setup](install/ubuntu.md) for a from-scratch install (manual or via [`setup_ubuntu.sh`](install/ubuntu.md#automated-setup-setup_ubuntush)), and [Performance & Sizing](install/performance.md) for hardware guidance from a single-country extract up to a full-planet build.
+The pipeline shells out to PostgreSQL/PostGIS, GDAL/OGR, imposm3, tippecanoe, (for planet-scale downloads) aria2, and (for the optional Esri Compact Cache conversion) `abt-vundler`, a Rust binary built from this repo. See [Prerequisites](install/prerequisites.md) for the versions, network access and credentials a build needs, [Ubuntu Setup](install/ubuntu.md) for a from-scratch install (manual or via [`setup_ubuntu.sh`](install/ubuntu.md#automated-setup-setup_ubuntush)), and [Performance & Sizing](operate/performance.md) for hardware guidance from a single-country extract up to a full-planet build.
 
 ## License and attribution
 

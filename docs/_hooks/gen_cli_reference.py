@@ -34,7 +34,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ABTV2_TOOLS_DIR = REPO_ROOT / "abtv2-tools"
 CLI_NAME = "abt-tools"
-# The documented planet tier (docs/install/performance.md). Pinning it keeps
+# The documented planet tier (docs/operate/performance.md). Pinning it keeps
 # the committed page identical no matter which machine builds the docs.
 REFERENCE_CPU_COUNT = "48"
 # `python -m typer abt-tools.py utils docs`, with typer.main.get_command

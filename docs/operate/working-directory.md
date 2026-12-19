@@ -49,7 +49,7 @@ Nothing is written straight to its final name, so a killed or failed run never l
 | A PMTiles archive | `bundled/.partial/joined.pmtiles`, and `pmtiles`' own temp file, `bundled/pmtiles<digits>` | once `pmtiles convert` exits 0; a failed run deletes both |
 | A run summary | `logs/<run_id>/summary.json.tmp` | once the whole file is written |
 
-A working directory from before this staging can still hold truncated files. See [Troubleshooting](../reference/troubleshooting.md#download-and-import) for which ones to delete.
+A working directory from before this staging can still hold truncated files. See [Troubleshooting](troubleshooting.md#download-and-import) for which ones to delete.
 
 ## What reruns skip
 
@@ -79,7 +79,7 @@ Each command run (except `vundler` and `publish --preflight`) writes into a new 
 | `fgb/` | `export` | only its connection log, `<database>_pgconfig.log`. The folder's name is historical: no layer log goes here |
 | `mbtiles/` | nothing | created for every run and left empty |
 
-`bundler` writes its join tool's log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](../reference/troubleshooting.md#start-here) has the same list by command.
+`bundler` writes its join tool's log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](troubleshooting.md#start-here) has the same list by command.
 
 ## `summary.json`
 
@@ -139,7 +139,7 @@ grep -H '"overall_status"' <working_dir>/logs/*/summary.json
 
 ## See also
 
-- [Pipeline](pipeline.md): what each command reads and writes.
-- [Troubleshooting](../reference/troubleshooting.md): finding the log for a failure, with a section for each stage and one for [memory and disk](../reference/troubleshooting.md#memory-and-disk).
-- [Performance & Sizing](../install/performance.md): what to tune once `duration_s` shows where the time went.
+- [Pipeline](../overview/pipeline.md): what each command reads and writes.
+- [Troubleshooting](troubleshooting.md): finding the log for a failure, with a section for each stage and one for [memory and disk](troubleshooting.md#memory-and-disk).
+- [Performance & Sizing](performance.md): what to tune once `duration_s` shows where the time went.
 - [Configuration](../install/configuration.md): the Postgres and environment settings the commands read.

@@ -6,7 +6,7 @@ this by running every SQL script in `--schema-dir`'s `carto_sql/*.sql`, either
 sequentially in filename order or — when `carto_sql/execution_plan.yml` is
 present and `-n` is above 1 — grouped and partially parallelized (see
 [Phases](#phases)). A rerun redoes every script, so every script must be safe to
-re-run; [What reruns skip](../overview/working-directory.md#what-reruns-skip)
+re-run; [What reruns skip](../operate/working-directory.md#what-reruns-skip)
 compares the stages.
 
 ```bash
@@ -37,7 +37,7 @@ the scripts in four phases:
    (longest first). A group's scripts run one after another, each on a Postgres
    connection of its own. Each group is sized by its `weights:` share of the
    host: see
-   [Carto concurrency and its GUCs](../install/performance.md#carto-concurrency-and-its-gucs).
+   [Carto concurrency and its GUCs](../operate/performance.md#carto-concurrency-and-its-gucs).
 4. **Suffix** — the plan's suffix (`099_update_geometry.sql`) runs last and
    normalizes every `export.*` table. It runs only if every group succeeded.
 
@@ -53,7 +53,7 @@ In that mode it never checks the plan against the files.
 - **A script failing inside a concurrent group only aborts that group** — other
   independent groups still run to completion. The prefix and suffix, by
   contrast, abort the *whole* run if they fail. See
-  [Troubleshooting](../reference/troubleshooting.md#carto-stage) for the exact
+  [Troubleshooting](../operate/troubleshooting.md#carto-stage) for the exact
   failure/error behavior and recovery steps.
 - **Every script is timed.** The run's `summary.json` has a `carto_scripts`
   stage with each script's `duration_s` (a script that failed included), and
@@ -62,17 +62,17 @@ In that mode it never checks the plan against the files.
 - This page covers the CLI command itself; for how scripts are grouped, numbered,
   and validated against `execution_plan.yml`, see [Carto SQL](../schema/carto-sql.md).
   For sizing `-n`/`--carto-concurrency` against available cores/RAM, see
-  [Performance & Sizing](../install/performance.md).
+  [Performance & Sizing](../operate/performance.md).
 
 ## See also
 
 - [Carto SQL](../schema/carto-sql.md) — the SQL-script-level mechanics:
   `execution_plan.yml` format, script numbering, and the `.skip` convention.
-- [Performance & Sizing](../install/performance.md) — sizing `-n/--carto-concurrency`
+- [Performance & Sizing](../operate/performance.md) — sizing `-n/--carto-concurrency`
   and the per-group Postgres GUCs it scales down.
-- [Troubleshooting: `carto` stage](../reference/troubleshooting.md#carto-stage) —
+- [Troubleshooting: `carto` stage](../operate/troubleshooting.md#carto-stage) —
   what happens when one `carto` script/group fails, and how to recover.
-- [Working Directory](../overview/working-directory.md#logs) — where this run's
+- [Working Directory](../operate/working-directory.md#logs) — where this run's
   logs and `summary.json` are.
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `carto` in context as part of

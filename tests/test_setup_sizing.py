@@ -3,7 +3,7 @@
 It used to pick one of two fixed blocks by RAM alone, so a 64-core / 512 GB
 host got the 48-core / 384 GB numbers, and a 16-core / 128 GB host got 44
 worker processes. pg_sizing is the function that prints every default; these
-tests feed it the two hosts docs/install/performance.md documents, whose
+tests feed it the two hosts docs/operate/performance.md documents, whose
 numbers must not move, and the hosts it used to get wrong.
 """
 

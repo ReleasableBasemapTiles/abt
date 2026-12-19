@@ -63,16 +63,16 @@ step 9 of [Ubuntu Setup](../install/ubuntu.md#9-pmtiles-cli-optional).
 ## Logs
 
 `pmtiles`' output goes to `logs/<run_id>/joined_pmtiles.log`, and the run's
-[`summary.json`](../overview/working-directory.md#summaryjson) records one `pmtiles` task, named
+[`summary.json`](../operate/working-directory.md#summaryjson) records one `pmtiles` task, named
 after the input file. The command exits 1 if the conversion fails.
 
 Every run converts the whole bundle again: see
-[What reruns skip](../overview/working-directory.md#what-reruns-skip).
+[What reruns skip](../operate/working-directory.md#what-reruns-skip).
 
 ## See also
 
 - [Bundler](bundler.md) — the stage that produces this command's input.
 - [Publish](publish.md) — uploads the archive as `RBT.pmtiles`.
-- [Working Directory](../overview/working-directory.md) — where each file lands.
-- [Troubleshooting](../reference/troubleshooting.md#pmtiles-and-publish) — `pmtiles` not on
+- [Working Directory](../operate/working-directory.md) — where each file lands.
+- [Troubleshooting](../operate/troubleshooting.md#pmtiles-and-publish) — `pmtiles` not on
   `PATH`, or no space left for the conversion.

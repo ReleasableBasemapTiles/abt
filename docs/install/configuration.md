@@ -18,7 +18,7 @@ The [Norway walkthrough](../walkthroughs/norway.md) and [Planet walkthrough](../
 export PGDATABASE=rbt
 ```
 
-See those pages for the full command sequence; this page only covers the connection mechanism itself. If a command can't connect, see [Connecting to Postgres](../reference/troubleshooting.md#connecting-to-postgres).
+See those pages for the full command sequence; this page only covers the connection mechanism itself. If a command can't connect, see [Connecting to Postgres](../operate/troubleshooting.md#connecting-to-postgres).
 
 ## `--schema-dir` layout
 
@@ -91,7 +91,7 @@ All configuration for `setup_ubuntu.sh` is via environment variables — every o
 
 ### PostgreSQL tuning
 
-`PG_TIER=auto` (the default) sizes the settings below from this host's own cores and RAM. `planet` and `small` size them for the two [documented hardware tiers](performance.md#two-documented-hardware-tiers) instead, whatever this host has. Any variable you set yourself wins over its computed default. [How `setup_ubuntu.sh` sizes Postgres](performance.md#how-setup_ubuntush-sizes-postgres) lists what the formulas give on three hosts.
+`PG_TIER=auto` (the default) sizes the settings below from this host's own cores and RAM. `planet` and `small` size them for the two [documented hardware tiers](../operate/performance.md#two-documented-hardware-tiers) instead, whatever this host has. Any variable you set yourself wins over its computed default. [How `setup_ubuntu.sh` sizes Postgres](../operate/performance.md#how-setup_ubuntush-sizes-postgres) lists what the formulas give on three hosts.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -110,11 +110,11 @@ All configuration for `setup_ubuntu.sh` is via environment variables — every o
 | `PG_CHECKPOINT_TIMEOUT` | `30min` | |
 | `PG_WAL_BUFFERS` | `64MB` | |
 | `PG_IO_CONCURRENCY` | `200` | Sets both `effective_io_concurrency` and `maintenance_io_concurrency`; sized for SSD/NVMe. |
-| `PG_HUGE_PAGES` | `try` | Huge pages for `shared_buffers`. `try` reserves them (`vm.nr_hugepages`, in `/etc/sysctl.d/99-abt-hugepages.conf`) when `shared_buffers` is 32 GB or more, and lets Postgres start without them when the kernel couldn't find the memory. `on` reserves them at any size and stops the script if it can't. `off` reserves none. Under `KERNEL_TUNE=false` the script reserves nothing, so `on` needs `vm.nr_hugepages` set some other way before Postgres will start. See [Huge pages](performance.md#huge-pages). |
+| `PG_HUGE_PAGES` | `try` | Huge pages for `shared_buffers`. `try` reserves them (`vm.nr_hugepages`, in `/etc/sysctl.d/99-abt-hugepages.conf`) when `shared_buffers` is 32 GB or more, and lets Postgres start without them when the kernel couldn't find the memory. `on` reserves them at any size and stops the script if it can't. `off` reserves none. Under `KERNEL_TUNE=false` the script reserves nothing, so `on` needs `vm.nr_hugepages` set some other way before Postgres will start. See [Huge pages](../operate/performance.md#huge-pages). |
 | `PG_IO_METHOD` | `worker` | PostgreSQL 18 and later: how asynchronous reads are issued, `worker` (Postgres's default), `io_uring` or `sync`. PostgreSQL 17 is given the combine limit alone, and 16 none of the three I/O settings. |
 | `PG_IO_WORKERS` | cores/4, 4 to 32 | Size of the I/O worker pool: `io_max_workers` on PostgreSQL 19, `io_workers` on 18. |
 | `PG_IO_COMBINE_LIMIT_KB` | one RAID chunk, 128 to 1024 | Sets `io_combine_limit` and `io_max_combine_limit`, in kB, so a combined read lands on one member disk. 256 on a 256k-chunk array. PostgreSQL 17 has a fixed ceiling and is given at most 256. |
-| `PG_BULK_LOAD` | `true` | Also sets `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off` — see [Performance & Sizing](performance.md#bulk-load-profile). Set `false` on a host that replicates or archives WAL; a rerun then resets those three to Postgres's defaults. |
+| `PG_BULK_LOAD` | `true` | Also sets `wal_level=minimal`, `max_wal_senders=0` and `synchronous_commit=off` — see [Performance & Sizing](../operate/performance.md#bulk-load-profile). Set `false` on a host that replicates or archives WAL; a rerun then resets those three to Postgres's defaults. |
 | `PG_CRASH_UNSAFE` | `false` | `true` turns `fsync` and `full_page_writes` off. After an OS crash or a power cut the cluster may then be corrupt with no way to tell: run `initdb` again and re-import. |
 | `PG_MAX_CONNECTIONS` | `400` | Raised unconditionally from Postgres's factory default (100) since concurrent `carto` groups can each open up to ~16 additional `dblink` worker connections for the water/land-cover dissolves; a too-low ceiling fails hard (`FATAL: sorry, too many clients already`) deep into a run rather than at startup. |
 | `PG_MAX_FILES_PER_PROCESS` | `4096` | Matches the `NOFILE_LIMIT` ulimit tuning below. |
@@ -139,7 +139,7 @@ The script also sets `vm.zone_reclaim_mode = 0`, `kernel.numa_balancing = 0` and
 
 ### Storage
 
-`setup_ubuntu.sh` finds the device under `ABT_WORKSPACE_DIR`. When that is an md RAID0 array, it tunes the array, its member disks and its ext4 filesystem for the array's own chunk size and disk count. It never creates, formats or unmounts a device, and never edits `/etc/fstab`. See [NVMe RAID0 and ext4](performance.md#nvme-raid0-and-ext4).
+`setup_ubuntu.sh` finds the device under `ABT_WORKSPACE_DIR`. When that is an md RAID0 array, it tunes the array, its member disks and its ext4 filesystem for the array's own chunk size and disk count. It never creates, formats or unmounts a device, and never edits `/etc/fstab`. See [NVMe RAID0 and ext4](../operate/performance.md#nvme-raid0-and-ext4).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -215,5 +215,5 @@ For the exact reasoning behind any default, read the "Configuration" block at th
 ## Where to go next
 
 - [Ubuntu Setup](ubuntu.md) — the manual and automated provisioning steps these variables configure.
-- [Performance & Sizing](performance.md) — what the Postgres sizing formulas give on three hosts, huge pages, and the RAID0 and ext4 tuning.
+- [Performance & Sizing](../operate/performance.md) — what the Postgres sizing formulas give on three hosts, huge pages, and the RAID0 and ext4 tuning.
 - [Schema Reference overview](../schema/index.md) — the full `--schema-dir` file-format documentation.

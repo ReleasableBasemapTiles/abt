@@ -193,7 +193,7 @@ refuses to run, because it holds `RBT.*` files and no manifest.
 ## Run summary
 
 Once the build has passed its checks, `publish` writes
-[`summary.json`](../overview/working-directory.md#summaryjson) under `logs/<run_id>/` in the
+[`summary.json`](../operate/working-directory.md#summaryjson) under `logs/<run_id>/` in the
 3857 working directory. It holds one task, named after the data version: in stage `plan` for a
 dry run, and in stage `publish` with `--execute`. `--preflight` reads no build and writes no
 summary, and neither does a run that stops at the checks on the build.
@@ -217,5 +217,5 @@ python abt-tools.py publish -w /rbt/run-planet --destination s3://my-bucket/rbt-
 - [PMTiles](pmtiles.md) — builds the archives this command uploads.
 - [init.sh Orchestrator](../walkthroughs/init-sh.md) — runs this command as its last step.
 - [Bundler](bundler.md) — sets the data version each bundle carries.
-- [Troubleshooting](../reference/troubleshooting.md#pmtiles-and-publish) — a `latest/` with
+- [Troubleshooting](../operate/troubleshooting.md#pmtiles-and-publish) — a `latest/` with
   no manifest, `AccessDenied`, bundles with different data versions.

@@ -6,7 +6,7 @@ it runs two steps in sequence: PostgreSQL → FlatGeobuf via `ogr2ogr`, then
 FlatGeobuf → MBTiles via `tippecanoe`. Up to `-n` layers run at once, largest
 first, and each layer goes straight on to its MBTiles step when its FlatGeobuf is
 done. A rerun skips each step whose output is already finished: see
-[What reruns skip](../overview/working-directory.md#what-reruns-skip).
+[What reruns skip](../operate/working-directory.md#what-reruns-skip).
 
 ```bash
 python abt-tools.py export -w <working_dir> -s <schema_dir> [-n workers] [-p pg_config] [-z max_zoom] [--projection-override EPSG:code]
@@ -78,6 +78,6 @@ it has changed. After re-running [`carto`](carto.md), delete both files for a la
 - [Norway walkthrough](../walkthroughs/norway.md) and
   [Planet walkthrough](../walkthroughs/planet.md) — `export` in context as part
   of a full run.
-- [Troubleshooting](../reference/troubleshooting.md#export) — `Too many open files`,
+- [Troubleshooting](../operate/troubleshooting.md#export) — `Too many open files`,
   and rebuilding one layer.
 - [Carto](carto.md) — the previous stage; [Bundler](bundler.md) — the next one.

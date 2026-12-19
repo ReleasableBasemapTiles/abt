@@ -83,7 +83,7 @@ An optional `weights:` map gives a script a larger share of the host when
 groups run concurrently (default 1; a group's weight is its heaviest
 script's). The share sets the `abt.dissolve_shards` and
 `abt.parallel_workers_per_gather` GUCs that group's connections get — see
-[Performance & Sizing](../install/performance.md#carto-concurrency-and-its-gucs):
+[Performance & Sizing](../operate/performance.md#carto-concurrency-and-its-gucs):
 
 ```yaml
 weights:
@@ -140,7 +140,7 @@ discovery globs `carto_sql/*.sql` non-recursively, nothing in this subfolder
 ever runs automatically — it's a manual alternative for seeding
 `aux_data.ne_physical_centerlines` with plain `psql`.
 
-See [Performance & Sizing](../install/performance.md) for the
+See [Performance & Sizing](../operate/performance.md) for the
 concurrency/sizing angle and [Carto](../pipeline/carto.md) for the CLI
 command itself.
 

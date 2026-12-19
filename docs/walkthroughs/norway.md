@@ -1,9 +1,9 @@
 # Norway Walkthrough (Small Extract)
 
-For fast iteration on schema/SQL changes — without planet-scale time or disk cost — the same pipeline can build a single Geofabrik extract instead. This walks through Norway (Geofabrik key `norway`, PBF currently ~1.4 GB); swap in any other Geofabrik key for a different extract (see [Geofabrik keys](../reference/troubleshooting.md#geofabrik-keys) in Troubleshooting).
+For fast iteration on schema/SQL changes — without planet-scale time or disk cost — the same pipeline can build a single Geofabrik extract instead. This walks through Norway (Geofabrik key `norway`, PBF currently ~1.4 GB); swap in any other Geofabrik key for a different extract (see [Geofabrik keys](../operate/troubleshooting.md#geofabrik-keys) in Troubleshooting).
 
 !!! note "Prerequisites"
-    This walkthrough assumes the 8 vCPU / 32 GB tier from [Performance & Sizing](../install/performance.md), on a host set up either by [`setup_ubuntu.sh`](../install/ubuntu.md#automated-setup-setup_ubuntush) or by hand with [Ubuntu Setup](../install/ubuntu.md). Both leave a superuser role named `rbt` (password `rbt`), which is all the first step below needs.
+    This walkthrough assumes the 8 vCPU / 32 GB tier from [Performance & Sizing](../operate/performance.md), on a host set up either by [`setup_ubuntu.sh`](../install/ubuntu.md#automated-setup-setup_ubuntush) or by hand with [Ubuntu Setup](../install/ubuntu.md). Both leave a superuser role named `rbt` (password `rbt`), which is all the first step below needs.
 
 For the full-scale version of this same sequence, see the [Planet walkthrough](planet.md). For the production, multi-projection, S3-uploading path that wraps all of these stages into one script, see [init.sh Orchestrator](init-sh.md).
 
@@ -44,11 +44,11 @@ Then export the connection. `rbt` is the default role and password on both paths
 export PGDATABASE=rbt_norway
 ```
 
-With these exported, every command below can use `-p env` for `--pg-config`. If a command can't connect, see [Connecting to Postgres](../reference/troubleshooting.md#connecting-to-postgres).
+With these exported, every command below can use `-p env` for `--pg-config`. If a command can't connect, see [Connecting to Postgres](../operate/troubleshooting.md#connecting-to-postgres).
 
 ## How to tell a step worked
 
-Every command below ends by printing `Run summary: <path>`, the [`summary.json`](../overview/working-directory.md#summaryjson) for that run, and exits 0 when every task in it succeeded. When a task failed, the command also prints a line such as `Tile export finished with status PARTIAL_FAILURE. See summary for details.` and exits 1. Stop there: the summary names the failed task and its log, and [Troubleshooting](../reference/troubleshooting.md) has a section for each stage. `vundler` is the exception: it writes no summary, and ends with `--- Vundler complete ---`.
+Every command below ends by printing `Run summary: <path>`, the [`summary.json`](../operate/working-directory.md#summaryjson) for that run, and exits 0 when every task in it succeeded. When a task failed, the command also prints a line such as `Tile export finished with status PARTIAL_FAILURE. See summary for details.` and exits 1. Stop there: the summary names the failed task and its log, and [Troubleshooting](../operate/troubleshooting.md) has a section for each stage. `vundler` is the exception: it writes no summary, and ends with `--- Vundler complete ---`.
 
 ## Download
 
@@ -98,7 +98,7 @@ python abt-tools.py carto \
   -p env
 ```
 
-Runs every script in `rbt-schema/carto_sql/` and builds one `export.*` materialized view per layer. On an 8 vCPU host `--carto-concurrency` computes to 1, so the scripts run one at a time in filename order. See [Carto](../pipeline/carto.md#phases) for what a larger host does instead, and [Performance & Sizing](../install/performance.md#why-carto-is-expensive-even-for-a-small-extract) for why this step is slow even for a small extract.
+Runs every script in `rbt-schema/carto_sql/` and builds one `export.*` materialized view per layer. On an 8 vCPU host `--carto-concurrency` computes to 1, so the scripts run one at a time in filename order. See [Carto](../pipeline/carto.md#phases) for what a larger host does instead, and [Performance & Sizing](../operate/performance.md#why-carto-is-expensive-even-for-a-small-extract) for why this step is slow even for a small extract.
 
 It worked if the output has `--- SQL processing complete ---`. The ten slowest scripts are listed just above the `Run summary` line.
 
@@ -157,7 +157,7 @@ Print the status of every run in the working directory, one line per command you
 grep -H '"overall_status"' ~/abt/run-norway/logs/*/summary.json
 ```
 
-Every line should read `"overall_status": "SUCCESS"`, apart from an `export` run that failed only on layers with no features in Norway. For any other line, open that `summary.json`: each failed task has its `error`, and most have the `log_file` to read. [Working Directory](../overview/working-directory.md#summaryjson) describes the file.
+Every line should read `"overall_status": "SUCCESS"`, apart from an `export` run that failed only on layers with no features in Norway. For any other line, open that `summary.json`: each failed task has its `error`, and most have the `log_file` to read. [Working Directory](../operate/working-directory.md#summaryjson) describes the file.
 
 Then read the bundle's metadata:
 
@@ -170,8 +170,8 @@ It should list the tileset's name, its `version` (the data version, today's UTC 
 
 ## Next
 
-- [Working Directory](../overview/working-directory.md): what each stage left in `~/abt/run-norway`, and what a rerun skips.
-- [Troubleshooting](../reference/troubleshooting.md): a section for each stage, indexed by error message.
+- [Working Directory](../operate/working-directory.md): what each stage left in `~/abt/run-norway`, and what a rerun skips.
+- [Troubleshooting](../operate/troubleshooting.md): a section for each stage, indexed by error message.
 - [Adding a Layer](../schema/adding-a-layer.md) and [Carto SQL](../schema/carto-sql.md): changing the schema, which is what this small build is for.
 - [Rebuilding a single layer](../pipeline/export.md#rebuilding-a-single-layer): re-exporting one layer after you change it.
 - [PMTiles](../pipeline/pmtiles.md): converting the bundle to a single-file archive that a browser can read over HTTP.

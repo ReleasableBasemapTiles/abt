@@ -3,7 +3,7 @@
 This builds a complete tileset for the entire planet (Geofabrik/OSM key `planet`, PBF currently 80+ GB).
 
 !!! note "Prerequisites"
-    This walkthrough assumes you've already provisioned a host per [Ubuntu Setup](../install/ubuntu.md), and it's written against the 48 vCPU / 384 GB tier described in [Performance & Sizing](../install/performance.md). Every `-n`/worker-count and timing figure below is calibrated to that tier — scale them down for smaller hardware.
+    This walkthrough assumes you've already provisioned a host per [Ubuntu Setup](../install/ubuntu.md), and it's written against the 48 vCPU / 384 GB tier described in [Performance & Sizing](../operate/performance.md). Every `-n`/worker-count and timing figure below is calibrated to that tier — scale them down for smaller hardware.
 
 For a much faster, lower-cost way to exercise this exact same pipeline on a single small extract instead, see the [Norway walkthrough](norway.md). For the production, multi-projection, S3-uploading path that wraps all of the stages below into one script, see [init.sh Orchestrator](init-sh.md).
 
@@ -72,9 +72,9 @@ python abt-tools.py carto \
   -p env
 ```
 
-Runs every file in `rbt-schema/carto_sql/*.sql`, building the `export` schema from `osm`/`aux_data`. On this tier's 48 vCPUs it runs 8 independent groups of scripts at once by default; pass `-n 1` for one script at a time. [Carto](../pipeline/carto.md#phases) describes the phases, and [Performance & Sizing](../install/performance.md#carto-concurrency-and-its-gucs) how each group is sized.
+Runs every file in `rbt-schema/carto_sql/*.sql`, building the `export` schema from `osm`/`aux_data`. On this tier's 48 vCPUs it runs 8 independent groups of scripts at once by default; pass `-n 1` for one script at a time. [Carto](../pipeline/carto.md#phases) describes the phases, and [Performance & Sizing](../operate/performance.md#carto-concurrency-and-its-gucs) how each group is sized.
 
-Every run rebuilds everything. A failed prefix or suffix script stops the run at once. When a group fails, the other groups still run to the end, and the run then fails without running the suffix. See the [`carto` section of Troubleshooting](../reference/troubleshooting.md#carto-stage).
+Every run rebuilds everything. A failed prefix or suffix script stops the run at once. When a group fails, the other groups still run to the end, and the run then fails without running the suffix. See the [`carto` section of Troubleshooting](../operate/troubleshooting.md#carto-stage).
 
 It worked if the output has `--- SQL processing complete ---`. The ten slowest scripts are listed just above the `Run summary` line.
 
@@ -94,7 +94,7 @@ For each layer defined in `rbt-schema/export/*.json` (the [Layer Registry](../sc
 It worked if the command exits 0. On a failure the summary names the layers; fix the cause and run the same command again, and it redoes only those.
 
 !!! warning "Disk budget"
-    This is the most disk-hungry step at global scale (`flatgeobuf/` and `mbtiles/` each hold a full planet's worth of geometry per layer) — budget against the 2+ TB NVMe in [Performance & Sizing](../install/performance.md).
+    This is the most disk-hungry step at global scale (`flatgeobuf/` and `mbtiles/` each hold a full planet's worth of geometry per layer) — budget against the 2+ TB NVMe in [Performance & Sizing](../operate/performance.md).
 
 ## Bundle
 
@@ -138,7 +138,7 @@ Print the status of every run in the working directory, one line per command you
 grep -H '"overall_status"' ~/abt/run-planet/logs/*/summary.json
 ```
 
-Every line should read `"overall_status": "SUCCESS"`. For any other, open that `summary.json`: each failed task has its `error`, and most have the `log_file` to read. [Working Directory](../overview/working-directory.md#summaryjson) describes the file.
+Every line should read `"overall_status": "SUCCESS"`. For any other, open that `summary.json`: each failed task has its `error`, and most have the `log_file` to read. [Working Directory](../operate/working-directory.md#summaryjson) describes the file.
 
 Then read the bundle's metadata:
 
@@ -158,9 +158,9 @@ This walkthrough builds one projection, EPSG:3857. A release is three projection
 
 ## Next
 
-- [Working Directory](../overview/working-directory.md): what each stage left in `~/abt/run-planet`, and what a rerun skips.
-- [Troubleshooting](../reference/troubleshooting.md): a section for each stage, indexed by error message, and [Memory and disk](../reference/troubleshooting.md#memory-and-disk) for a host that runs out of either.
-- [Performance & Sizing](../install/performance.md): what to tune once `duration_s` in the summaries shows where the time went.
+- [Working Directory](../operate/working-directory.md): what each stage left in `~/abt/run-planet`, and what a rerun skips.
+- [Troubleshooting](../operate/troubleshooting.md): a section for each stage, indexed by error message, and [Memory and disk](../operate/troubleshooting.md#memory-and-disk) for a host that runs out of either.
+- [Performance & Sizing](../operate/performance.md): what to tune once `duration_s` in the summaries shows where the time went.
 - [Overture Buildings](../pipeline/overture.md): the buildings layer, which this sequence doesn't build, and how `bundler -q` folds it in.
 - [init.sh Orchestrator](init-sh.md): this whole sequence for three projections in one command, with PMTiles and the publish step.
 - [Publish](../pipeline/publish.md): the S3 release layout and the checks a release has to pass.

@@ -86,6 +86,13 @@ plugins:
   - mermaid2
   - git-revision-date-localized:
       enable_creation_date: true
+  # A page that moves keeps its old address: each entry sends it to the new one.
+  # Add an entry whenever a page moves or is renamed.
+  - redirects:
+      redirect_maps:
+        overview/working-directory.md: operate/working-directory.md
+        reference/troubleshooting.md: operate/troubleshooting.md
+        install/performance.md: operate/performance.md
   - print-site:
       add_to_navigation: true
 
@@ -161,9 +168,9 @@ nav:
     - Planet (stage by stage): walkthroughs/planet.md
   - Operate:
     - operate/index.md
-    - Working Directory: overview/working-directory.md
-    - Troubleshooting: reference/troubleshooting.md
-    - Performance & Sizing: install/performance.md
+    - Working Directory: operate/working-directory.md
+    - Troubleshooting: operate/troubleshooting.md
+    - Performance & Sizing: operate/performance.md
   - Pipeline Stages:
     - pipeline/index.md
     - Download: pipeline/download.md

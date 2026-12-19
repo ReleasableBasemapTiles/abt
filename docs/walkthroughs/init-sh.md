@@ -57,7 +57,7 @@ The values at the top of the script come from the environment where there's a va
 
 With the monorepo cloned to `/rbt` (`git clone ... /rbt && /rbt/setup_ubuntu.sh`), the defaults come to the values `init.sh` always had; from a clone anywhere else, the code paths follow the clone. A host set up with, say, `ABT_WORKSPACE_DIR=/data PG_DB=planet ./setup_ubuntu.sh` runs `ABT_WORKSPACE_DIR=/data PG_DB=planet ./init.sh`.
 
-`init.sh` sources `/etc/profile.d/99-abt-io-tuning.sh` itself when that file is readable, and prints the values in effect as it starts. That's the file `setup_ubuntu.sh` writes with the host's [tool I/O settings](../install/performance.md#tool-io-settings) for GDAL, SQLite and imposm, so a build started from cron or a systemd unit gets them without a login shell. The file sets only the variables that aren't already set, so a value you export yourself wins. A file written by a `setup_ubuntu.sh` from before this behaviour assigns each variable outright and replaces your value; re-run `setup_ubuntu.sh` once to rewrite it.
+`init.sh` sources `/etc/profile.d/99-abt-io-tuning.sh` itself when that file is readable, and prints the values in effect as it starts. That's the file `setup_ubuntu.sh` writes with the host's [tool I/O settings](../operate/performance.md#tool-io-settings) for GDAL, SQLite and imposm, so a build started from cron or a systemd unit gets them without a login shell. The file sets only the variables that aren't already set, so a value you export yourself wins. A file written by a `setup_ubuntu.sh` from before this behaviour assigns each variable outright and replaces your value; re-run `setup_ubuntu.sh` once to rewrite it.
 
 `init.sh` fixes one `ABT_DATA_VERSION` before any stage and exports it, so the three bundlers stamp the same version on their bundles even when they straddle midnight UTC, and `publish` finds one release. Set it yourself to rebuild on the same day (`2026-12-16.1`).
 
@@ -166,7 +166,7 @@ It needs `flock` from util-linux, which Ubuntu always has.
 
 A second full run (`--from download`) against a database that already holds an OSM import stops at `[2/7]`: `import` won't overwrite one without `--force`, which `init.sh` doesn't pass, since a planet import takes 24+ hours. `init.sh` has no start between `download` and `export`, so to redo `carto` on an existing import, run it by hand, delete each projection's `flatgeobuf/` and `mbtiles/` directories, and run `export` and `bundler` by hand too (see the [Planet walkthrough](planet.md)).
 
-`--from export` reruns only what's missing: `export` skips every `.fgb` and finished `.mbtiles` in place, and `--overture` skips every projection whose buildings file exists. [What reruns skip](../overview/working-directory.md#what-reruns-skip) has the rule for each stage.
+`--from export` reruns only what's missing: `export` skips every `.fgb` and finished `.mbtiles` in place, and `--overture` skips every projection whose buildings file exists. [What reruns skip](../operate/working-directory.md#what-reruns-skip) has the rule for each stage.
 
 ## Cleanup on exit
 
@@ -188,8 +188,8 @@ ABT_WORKSPACE_DIR=/data ./init.sh --no-upload  # data under /data, no publish st
 
 ## See also
 
-- [Troubleshooting](../reference/troubleshooting.md#initsh): the errors `init.sh` gives. Each stage it runs has its own section there, and [Start here](../reference/troubleshooting.md) says which log to open.
-- [Working Directory](../overview/working-directory.md#logs): the logs and `summary.json` each stage leaves in a run directory.
+- [Troubleshooting](../operate/troubleshooting.md#initsh): the errors `init.sh` gives. Each stage it runs has its own section there, and [Start here](../operate/troubleshooting.md) says which log to open.
+- [Working Directory](../operate/working-directory.md#logs): the logs and `summary.json` each stage leaves in a run directory.
 - [Publish](../pipeline/publish.md): the release layout, the manifest, and what to do if a publish stops part-way.
-- [Performance & Sizing](../install/performance.md): the host a planet build needs.
+- [Performance & Sizing](../operate/performance.md): the host a planet build needs.
 - [Ubuntu Setup](../install/ubuntu.md): setting that host up with `setup_ubuntu.sh`.
