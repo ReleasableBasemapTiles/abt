@@ -1,37 +1,87 @@
 # CLAUDE.md
 
-Instructions for coding agents in this repo. For background (domain terms, architecture, design
-rationale, history, known issues), read [CONTEXT.md](CONTEXT.md) before you change a pipeline
-stage or the schema. The human docs are in `docs/` and published at
+Rules and commands for coding agents in this repo. The background isn't loaded with this file.
+[CONTEXT.md](CONTEXT.md) explains the vocabulary, how the pieces fit together, and why they're
+built this way; [Background: `CONTEXT.md`](#background-contextmd) says which section to read for
+which task. The human docs are in `docs/`, published at
 <https://ReleasableBasemapTiles.github.io/abt/>.
 
 ## What this is
 
-ABT builds the RBT (Releasable Basemap Tiles) vector tileset. It takes OpenStreetMap and a set of
-auxiliary open datasets, loads them into PostGIS, exports one `.mbtiles` per layer, and joins
-those into a single `.mbtiles`. An optional last stage converts that file to an Esri Compact Cache
-V2 bundle. The pipeline is a fixed sequence of CLI stages, `download` → `import` → `carto` →
-`export` → `bundler` → `vundler`. Each stage reads `-s/--schema-dir` and writes under
-`-w/--working-dir`. Two more stages read the bundle: `pmtiles` converts it to a PMTiles archive, and
-`publish` puts a three-projection build into the S3 release layout.
+ABT builds the RBT (Releasable Basemap Tiles) vector tileset from OpenStreetMap and a set of
+auxiliary open datasets. The pipeline is a fixed sequence of CLI stages, `download` → `import` →
+`carto` → `export` → `bundler`. Each reads `-s/--schema-dir` and writes under
+`-w/--working-dir`. Three more stages read the bundle: `vundler` (Esri Compact Cache V2),
+`pmtiles` (a PMTiles archive), and `publish` (the S3 release layout).
 
-- `abtv2-tools/` is the engine: `abt-tools.py` (a Typer CLI), the `abt/` package, and `tests/`.
-  `vundler-rs/` is the Rust `abt-vundler` binary that the `vundler` stage shells out to.
-  `tilejoin-rs/` is the Rust `abt-tilejoin`, which `bundler --join-tool tilejoin-rs` runs in
-  place of `tile-join`. It is experimental and off by default; its benchmark scripts and
-  results are in `bench/`.
-- `rbt-schema/` is the content passed as `--schema-dir`. It holds imposm mappings
-  (`import/osm/`), aux-data configs (`import/aux_data/`), SQL transforms (`carto_sql/` plus
-  `execution_plan.yml`), per-layer tile configs (`export/`), and bundle metadata
-  (`tile-metadata/metadata.py`). It has no pipeline code except the standalone
-  `scripts/overture/`.
+- `abtv2-tools/` is the engine: `abt-tools.py` (a Typer CLI), the `abt/` package, `tests/`, and
+  two Rust crates. `vundler-rs/` is `abt-vundler`, which the `vundler` stage runs.
+  `tilejoin-rs/` is `abt-tilejoin`, which `bundler --join-tool tilejoin-rs` runs in place of
+  `tile-join`; it is experimental and off by default.
+- `rbt-schema/` is the content passed as `--schema-dir`: imposm mappings, aux-data configs, the
+  `carto_sql/` transforms and their `execution_plan.yml`, per-layer tile configs, and bundle
+  metadata. Its only code is the standalone `scripts/overture/`.
 - `tests/` at the root holds the checks that need both `abtv2-tools/` and `rbt-schema/`, and the
-  tests that run `init.sh`, functions lifted out of `setup_ubuntu.sh`, and the Overture `tile.sh`
+  tests that run `init.sh`, functions lifted out of `setup_ubuntu.sh`, and the Overture scripts
   against stub tools. It sits outside both mirrors.
 - `docs/` is the MkDocs site. The scripts in `docs/_hooks/` regenerate several pages from code and
   schema at build time.
 - `init.sh` is the production orchestrator and `setup_ubuntu.sh` is the host bootstrap. See
   [Don't run casually](#dont-run-casually).
+
+## Background: `CONTEXT.md`
+
+<!-- Maintainers: keep CONTEXT.md a link, never an `@CONTEXT.md` import. An import loads the
+     whole file into every session; a link costs nothing until a section is read. -->
+
+`CONTEXT.md` is about 600 lines, so don't read it whole for one task. Before you change code,
+read the sections this table names for the task. `grep -n '^##' CONTEXT.md` gives their line
+numbers. Skip it for a change this file covers by itself, such as a commit message or a typo.
+
+| Before you… | Read in `CONTEXT.md` |
+|---|---|
+| start a task and don't know which files it touches | [Where to start](CONTEXT.md#where-to-start) |
+| use a term you can't define, such as BTIS, aux cache, data version, or workspace | [Glossary](CONTEXT.md#glossary) |
+| change an output file, a default projection, or anything about licences | [What the project produces](CONTEXT.md#what-the-project-produces) |
+| change what a stage reads, writes, or skips on a rerun | [The pipeline](CONTEXT.md#the-pipeline) and [Working directory layout](CONTEXT.md#working-directory-layout) |
+| add a module to `abt/`, or move work between modules | [How `abtv2-tools` is put together](CONTEXT.md#how-abtv2-tools-is-put-together) |
+| change worker counts, threading, or how `carto` runs its groups | [Concurrency](CONTEXT.md#concurrency) |
+| change what a failed task does to its stage, or debug a failed run | [Failure semantics](CONTEXT.md#failure-semantics) |
+| change how anything connects to Postgres, or its roles, schemas, or extensions | [PostgreSQL](CONTEXT.md#postgresql) |
+| change anything under `rbt-schema/` | [The schema content model](CONTEXT.md#the-schema-content-model) |
+| touch a projection other than EPSG:3857, or the bundle's metadata | [Projections and the override trick](CONTEXT.md#projections-and-the-override-trick) |
+| change `init.sh` | [`init.sh`, the production orchestrator](CONTEXT.md#initsh-the-production-orchestrator) |
+| change `rbt-schema/scripts/overture/` | [Overture buildings](CONTEXT.md#overture-buildings) |
+| change a Rust crate | [vundler-rs](CONTEXT.md#vundler-rs) or [tilejoin-rs](CONTEXT.md#tilejoin-rs) |
+| change `setup_ubuntu.sh`, or size a host | [Hosts and sizing](CONTEXT.md#hosts-and-sizing) |
+| rework an area that has a design plan, or touch the mirrors, releases, or changelog | [Repository history and process](CONTEXT.md#repository-history-and-process) |
+| fix something that looks like an overlooked bug | [Known issues and open decisions](CONTEXT.md#known-issues-and-open-decisions) |
+
+Keep the two files apart, and current:
+
+- **One home for each fact.** A rule, a command, or a warning goes in this file or in a
+  [rule file](#rules-for-one-area-clauderules). What something is, how it works, and why it's
+  built that way go in `CONTEXT.md`. Link, don't repeat.
+- **Correct both in the PR that changes the code.** When your change makes a statement in either
+  file wrong, fix it there, and set the "last updated" date at the top of `CONTEXT.md`. Move its
+  "reviewed in full" date only after you've checked the whole file against the code.
+- **A new `CONTEXT.md` section needs a row in the table above,** or nothing sends a reader to it.
+
+## Rules for one area: `.claude/rules/`
+
+Four areas have a rule file of their own. Claude Code loads each one when you read or edit a file
+it covers, so it isn't in context before that. Read the file yourself when you plan work in its
+area before opening a file there, or when your tool doesn't load `.claude/rules/`.
+
+| Rule file | Rules for | Loads with |
+|---|---|---|
+| [schema.md](.claude/rules/schema.md) | Keeping the files in `rbt-schema/` consistent with each other, and the offline schema check | `rbt-schema/`, `docs/_hooks/gen_db_schema.py` |
+| [python.md](.claude/rules/python.md) | The shape of a stage, shared flags, run records, comments, and tests | `abtv2-tools/abt/`, `abt-tools.py`, both `tests/` directories |
+| [rust.md](.claude/rules/rust.md) | The frozen oracle, building `abt-tilejoin`, the benchmark results, and adding a crate | Both crates, and any `abtv2-tools/*/Cargo.toml` |
+| [docs.md](.claude/rules/docs.md) | Generated pages, the build environment, links, nav, and redirects | `docs/`, `mkdocs.yml`, `requirements-docs.txt`, `CONTRIBUTING.md`, and the code and schema that generated pages are built from |
+
+A rule that holds everywhere stays in this file. A rule for one area goes in that area's file.
+When you change a file's `paths`, or add a rule file, update this table.
 
 ## Commands
 
@@ -44,12 +94,13 @@ versions. None of these commands need Postgres, GDAL, tippecanoe, or network acc
 # pythonpath=["."] is what makes `abt` importable, so run pytest from this directory.
 cd abtv2-tools
 pip install -r requirements-dev.txt     # or: conda env create -f env.yaml && conda activate abtv2
-pytest                                  # a few seconds; two tests skip without duckdb and ogr2ogr on PATH
+pytest                                  # a few seconds; two tests skip without duckdb (with its
+                                        # spatial extension) and ogr2ogr on PATH
 pytest tests/test_carto_processing_model.py -k plan
 
 # Cross-component checks (layer names, shard counts, the carto plan, imposm tags) and the
-# init.sh, setup_ubuntu.sh and Overture tile.sh tests, from the root
-pytest tests                            # a few seconds; same requirements-dev.txt
+# init.sh, setup_ubuntu.sh and Overture script tests, from the root
+pytest tests                            # about half a minute; same requirements-dev.txt
 
 # Shell checks, as CI runs them, from the repo root
 shellcheck init.sh setup_ubuntu.sh .github/scripts/subtree-sync.sh
@@ -75,30 +126,45 @@ git config core.hooksPath .githooks     # optional: reject non-conventional comm
 
 ## CI: what it checks and what it doesn't
 
+`docs/project/testing.md` lists each workflow's triggers and steps. What you need to know before
+you push:
+
 - **Lint PR** checks that the PR title and every commit are Conventional Commits.
 - **Subtree sync** reports what merging would publish to each mirror, and fails if a mirror has
   diverged from abt.
-- **Docs** runs `mkdocs build --strict` on every push to `main`, then publishes the site. On a PR
-  it runs only if the PR touches one of these:
-  - `docs/`, `mkdocs.yml`, `requirements-docs.txt`, or the workflow file itself
-  - `CONTRIBUTING.md`, whose commit rules `docs/project/contributing.md` includes by snippet
-  - `CLAUDE.md`, whose offline schema check `docs/schema/adding-a-layer.md` includes the same way
-  - `abtv2-tools/`
-  - one of `rbt-schema/{export,import/aux_data,tile-metadata,carto_sql}/`
-
-  On a PR it uploads the built site as the `docs-site` artifact, then fails if the build changed
-  anything under `docs/`: a generated page whose source the PR edited without committing the
-  regenerated page (see [Docs gotchas](#docs-gotchas)).
-- **Tests** runs on every push to `main`, and on a PR that touches `abtv2-tools/`,
-  `rbt-schema/`, `tests/`, `init.sh`, `setup_ubuntu.sh`, `.github/scripts/`, or its workflow
-  file. On Python 3.15 it runs `pytest` in `abtv2-tools/` and `pytest tests` at the root. It
-  runs `cargo test --locked` for `abt-vundler`, builds it, and runs the golden tests. It runs
-  `cargo test --locked` for `abt-tilejoin`, in the crate's directory. It runs
-  `shellcheck` on `init.sh`, `setup_ubuntu.sh`, and `subtree-sync.sh`, then `bash init.sh --help`.
+- **Tests** runs the suites under [Commands](#commands) on Python 3.15: both `pytest` suites,
+  `cargo test --locked` for each crate, the golden tests, `shellcheck`, and `bash init.sh --help`.
+  On a PR it runs only when the PR touches `abtv2-tools/`, `rbt-schema/`, `tests/`, either
+  script, or `.github/scripts/`.
+- **Docs** runs `mkdocs build --strict`. On a PR it then fails if the build changed anything
+  under `docs/`: a generated page whose source the PR edited without committing the regenerated
+  page (see `.claude/rules/docs.md`). It runs on a PR that touches the docs, `abtv2-tools/`, or
+  a schema directory that a generated page reads.
+- **A PR that edits only `.claude/rules/schema.md` still runs Docs.**
+  `docs/schema/adding-a-layer.md` includes its offline schema check by snippet, as
+  `docs/project/contributing.md` includes the commit rules from `CONTRIBUTING.md`. The build
+  fails if a snippet's markers are gone.
 - **Nothing lints Python or runs clippy or rustfmt,** and `shellcheck` skips
   `rbt-schema/scripts/overture/`. Run the suites above before you push.
 
 ## Commits and PRs
+
+**Finish every task that changes files by committing, pushing, and opening a PR.** Do it without
+being asked, and don't end a task with the work uncommitted, unless the user says to hold off for
+that task. A task that changes no file needs none of this.
+
+1. Run the suites under [Commands](#commands) that cover what you changed.
+2. On `main`, create a branch first, named `type/short-description` (`docs/agent-rules`). Never
+   commit to `main` or push to it.
+3. Stage the files the task changed by path, not with `git add -A`, and commit them under the
+   rules below.
+4. Push the branch: `git push -u origin <branch>`.
+5. Open the PR against `main` with `gh pr create`. A branch that already has a PR needs only the
+   push; don't open a second.
+
+If a check fails and you can't fix it, still open the PR, as a draft, and say what fails in its
+test plan. If a commit or push itself fails, report that: never bypass a hook or commit signing
+(`--no-verify`, `--no-gpg-sign`). Leave merging to a person.
 
 - Use Conventional Commits: `type(scope): description`. The types are `feat fix docs style
   refactor perf test build ci chore revert`. Scope is optional; examples are `init`, `overture`,
@@ -129,185 +195,21 @@ Both directories are git subtrees. Every merge to `main` publishes each one, wit
 - Each directory's `LICENSE` must stay a byte-identical copy of the root `LICENSE`. Each `NOTICE`
   carries the part of the root `NOTICE` that applies to that directory.
 - Everything committed in these directories is published along with its history. Don't add large
-  files, credentials, or editor or agent scratch files. That's why this file lives at the root.
+  files, credentials, or editor or agent scratch files. That's why this file and `.claude/rules/`
+  live at the root.
 - Don't push to the mirror repos or open PRs against them. A PR that brings mirror history in
   (`git subtree pull`, `git merge -s ours`) must be merged with a merge commit, not squashed. See
   `docs/project/mirrors.md`.
 
-## Changing `rbt-schema/`
+## Known issues
 
-The step-by-step procedure for adding, changing, or disabling a layer, and for verifying the
-result, is `docs/schema/adding-a-layer.md`
-(<https://ReleasableBasemapTiles.github.io/abt/schema/adding-a-layer/>). The rules below are what
-it rests on.
-
-Schema files refer to each other only by name. `pytest tests`, from the repo root, checks most of
-those references offline, and CI runs it on every PR that touches `rbt-schema/`. `mkdocs build
---strict` checks the headers and `THEMES`. Anything else surfaces only in a real run, so keep the
-files consistent yourself:
-
-- **Export configs name views.** The `layer_id` field in each `export/*.json` file must name an
-  `export.<layer_id>` materialized view that some `carto_sql/*.sql` script creates. The field is
-  what counts, not the filename: `adm0_labels.json` has `layer_id` `adm0_label`.
-- **The execution plan lists every script.** Each `carto_sql/*.sql` must appear exactly once in
-  `carto_sql/execution_plan.yml`. `pytest tests` checks this. `carto` checks it only when it runs
-  groups (`-n` above 1); at `-n 1`, the default below 12 vCPUs, it runs every script in filename
-  order and ignores the plan.
-  - A new script normally gets a group of its own.
-  - If it reads a table or function that another script creates, put it after that script in the
-    same group.
-  - A new custom schema goes in `custom_schemas`, and a new extension in `extensions`. A group
-    script may create only the schemas and extensions the plan lists.
-  - `weights` may name only scripts that are in a group. When you rename, remove, or `.skip` a
-    script, update its weight too, or the plan check fails.
-  - The comments in `execution_plan.yml` explain these rules in detail.
-- **Layer scripts need a header and a theme.** Each script that builds a layer needs a header
-  with `-- LAYER:`, `-- Schema:`, `-- Intermediates:`, and `-- Sources:` lines. It also needs an
-  entry in `THEMES` in `docs/_hooks/gen_db_schema.py`. A script that builds no layer goes in
-  `NON_LAYER_SCRIPTS` in the same file instead. If any of this is missing,
-  `mkdocs build --strict` fails.
-- **Scripts must be re-runnable.** `carto` rebuilds everything from scratch on every run. Each
-  block follows this pattern: `BEGIN; DROP … IF EXISTS … CASCADE; CREATE MATERIALIZED VIEW
-  export.…; CREATE INDEX … USING gist (geometry); COMMIT;`.
-- **Load every tag key you read.** imposm drops each tag that no mapping loads while it reads the
-  PBF, so a `tags -> 'key'` lookup in `carto_sql`, or a mapping filter on an unloaded key, reads
-  NULL with no error. List such keys under `tags: include:` in `import/imposm_base.yml`, which
-  must not define `tables`. A change takes effect only after a fresh import (`import -d osm -f`).
-- **Never shard by a literal count.** A script that reads `abt.dissolve_shards` must compute its
-  shard column with `COALESCE(current_setting('abt.dissolve_shards', true)::int, 16)`, not a
-  literal `% 16`. Its fan-out loops stop at the setting, so a literal modulus silently drops every
-  shard past it.
-- **Disable a layer instead of deleting it.** Append `.skip` to the `.sql` or `.json` filename,
-  then remove the script from `execution_plan.yml` (its group and any weight) and from `THEMES`.
-- **Tiling-only changes stay in one file.** Changing zooms, attributes, or the tippecanoe filter
-  only touches that layer's `export/*.json` file.
-
-This offline check covers all three naming rules and doesn't need Postgres. Run it from
-`abtv2-tools/`:
-
-<!-- docs/schema/adding-a-layer.md includes the block between these two markers, so the check
-     exists in one place. Keep the markers outside the code fence. -->
-<!-- --8<-- [start:schema-check] -->
-```bash
-python - <<'EOF'
-import importlib.util, json, re
-from pathlib import Path
-from abt.carto_processing_model import CartoExecutionPlan, CartoProcessingModel
-from abt.schema import DataSchema
-from abt.utils.pg_config import PGConfig
-s = DataSchema(base_schema_dir=Path("../rbt-schema"))
-pg = PGConfig(host="-", port=0, user="-", password="-", database="-", log_path=Path("."))  # never connects
-# 1. every carto_sql/*.sql is in execution_plan.yml exactly once (`pytest tests` checks this too)
-CartoProcessingModel(sql_files=s.carto_sql_layers, pg_config=pg, log_dir=Path("."))._validate_plan_covers_all_files(
-    CartoExecutionPlan.load(s.carto_execution_plan_path))
-# 2. every export/*.json layer_id has a matching `CREATE MATERIALIZED VIEW export.<layer_id>`
-views = {v.lower() for f in s.carto_sql_layers for v in re.findall(
-    r"CREATE MATERIALIZED VIEW\s+(?:IF NOT EXISTS\s+)?export\.(\w+)", f.read_text(), re.I)}
-bad = sorted(i for i in (json.loads(p.read_text())["layer_id"] for p in s.export_layers) if i not in views)
-assert not bad, f"export/*.json layer_id with no export.<layer_id> view: {bad}"
-# 3. -- LAYER: headers + THEMES coverage (what `mkdocs build --strict` enforces)
-spec = importlib.util.spec_from_file_location("gen_db_schema", "../docs/_hooks/gen_db_schema.py")
-hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); hook._generate_page()
-print("schema OK")
-EOF
-```
-<!-- --8<-- [end:schema-check] -->
-
-## Python conventions (`abtv2-tools/abt/`)
-
-- **Every stage has the same shape.**
-  - `abt/cli_funcs/<stage>.py` holds the Typer command. Its `init_*()` function does the work.
-  - The `cli_*` wrapper exits with code 1 if `init_*()` raises, or if the run summary isn't
-    `SUCCESS`.
-  - Below that, an engine module runs the external tools through
-    `utils/subprocess_tools.run_subprocess`. That function streams tool output to a per-task log
-    and raises `CalledProcessError` on failure, with passwords redacted from both
-    (`redact_secrets`).
-  - A new sub-app must also be registered with `app.add_typer(...)` in `abt-tools.py`.
-- **Put `\f` before a command docstring's `Args:`.** `--help` and `docs/reference/cli.md` stop
-  there.
-- **Reuse the shared flags.** Use the `typer.Option` fields in `abt/utils/fields.py` instead of
-  defining flags again. `-n` means `--num-workers` in every command except `carto`, where it
-  means `--carto-concurrency`.
-- **Worker defaults depend on the host.** Each default is
-  `default_num_workers()` = `max(floor, os.cpu_count() // divisor)`, evaluated at import time.
-- **Paths and run records have fixed sources.**
-  - Get paths from `ProcessingDirectorySchema.init_working_directories()`. It gives each
-    invocation its own `logs/<run_id>/` directory.
-  - Fan out work with `ParallelExecutor`. It's a thread pool; the heavy work runs in subprocesses.
-  - Record task outcomes in a `RunReporter`, which writes `logs/<run_id>/summary.json`.
-  - Run a task's dependent steps through `run_stages`. It records each step as its own stage, and
-    records every step after a failure as `FAILED`, `not attempted (<stage> failed)`.
-- **Config uses Pydantic v2 models.** CLI parameters use `Annotated[...]`.
-- **Comments explain why.** Docstrings and comments give the failure, measurement, or constraint
-  behind the code; match that density. The repo has no formatter or linter config, so match the
-  surrounding style.
-- **Tests stop at the mockable boundary.** They never touch a live Postgres, the network, or S3;
-  mock with `monkeypatch` and use real files under `tmp_path`.
-  - Pin a known bug with `xfail` rather than asserting the wrong behavior.
-  - `abt-tools.py` can't be imported by name, so tests load it with
-    `importlib.util.spec_from_file_location`.
 - **Some known issues are unfixed on purpose.** They're waiting on a decision, and
   `docs/project/known-issues.md` lists them under "Don't fix in passing": R5 and R7–R10 (R1–R3
-  stand by design), L6 and L13, P30 and P32, and the SQL that changes tile output. One example
-  is the connection that each `PGConfig` query method except `table_sizes` leaks on every call
-  (R5). Raise these issues rather than fixing them in passing.
+  stand by design), L6 and L13, P30 and P32, and the SQL that changes tile output. Check that
+  list before you fix a bug you came across, and raise a listed one instead of fixing it.
 - **Keep `docs/project/known-issues.md` current.** When a change closes an item listed there,
   update its row in the same PR. The `code-review-*.md` pages are records: leave their findings
   as written, and add at most a dated *Since:* note.
-
-## Rust (`abtv2-tools/vundler-rs/`, `abtv2-tools/tilejoin-rs/`)
-
-- `vundler-rs/` is the crate `abt-vundler`, edition 2024. `abt/vundler.py` runs it as
-  `abt-vundler` from `PATH`.
-- `vundler-rs/tests/reference/vundler_reference.py` is a frozen transcription of the Python
-  implementation from before the port, and the golden tests use it as the oracle. **Never edit
-  it to match new output.** The golden tests compare semantically: per-tile payloads plus
-  `metadata.json`, not byte-identical bundle files.
-- `tilejoin-rs/` is the crate `abt-tilejoin`, edition 2024. `abt/export/bundler_model.py` builds
-  its command, and the bundler runs it from `PATH` only under `--join-tool tilejoin-rs`.
-  `docs/reference/tilejoin-rs.md` lists how its output differs from `tile-join`'s.
-- **Run cargo for `abt-tilejoin` from inside `tilejoin-rs/`.** cargo reads `.cargo/config.toml`
-  from the directory it runs in, and that file sets the SQLite build flags. A build made with
-  `--manifest-path` from elsewhere is correct but 3.7 times slower at 16 threads; `join` warns
-  about it, and one test in `tests/cli.rs` checks only a build that did read the file.
-- `tilejoin-rs/bench/` is a measurement harness that CI doesn't run. `bench/results/` holds the
-  numbers `docs/project/rust-assessment.md` quotes: don't regenerate or edit them.
-
-## Docs gotchas
-
-- **Generated pages: edit the source, not the page.** Then commit the regenerated page together
-  with its source. The Docs workflow fails a PR that leaves one stale; `mkdocs build --strict`
-  followed by `git diff --exit-code -- docs/` is the same check locally.
-
-  | Generated page (under `docs/`) | Source |
-  |---|---|
-  | `reference/cli.md` | CLI help text in `abt/cli_funcs/*.py` and `abt/utils/fields.py` |
-  | `schema/layers.md` | `export/*.json` |
-  | `overview/data-sources.md` | `import/aux_data/*.json` and `tile-metadata/metadata.py` |
-  | `schema/database.md` | the header comments in `carto_sql` |
-  | the marked block in `schema/carto-sql.md` | `execution_plan.yml` |
-
-- **The CLI reference is rendered for a 48 vCPU host.** `gen_cli_reference.py` sets
-  `PYTHON_CPU_COUNT=48`, so `[default: N]` in `docs/reference/cli.md` doesn't follow your CPU
-  count. Python 3.12 and older ignore the variable: build with 3.15, or don't commit that churn.
-- **The CLI reference is rendered by a pinned Typer.** `requirements-docs.txt` pins `typer` and
-  `rich` to exact versions, because a release of either can change how `docs/reference/cli.md`
-  reads and fail the stale-page check. Build the docs in an environment installed from that
-  file, or don't commit that churn. To bump a pin, regenerate and commit the page in the same PR.
-  The runtime requirement (`abtv2-tools/requirements-dev.txt`, `env.yaml`) stays unpinned.
-- **The strict build needs `unpkg.com`.** The mermaid2 plugin checks its script URL there. In a
-  network-restricted sandbox, `mkdocs build --strict` aborts on that single warning, and the
-  failure isn't caused by your change.
-- **The strict build checks links.** A link to a page or a heading that doesn't exist fails it
-  (`validation: links: anchors` in `mkdocs.yml`). So does a new page that isn't committed yet:
-  the revision-date plugin warns that it `has no git logs`. Build without `--strict` while you
-  write a new page, commit it, then run the strict build.
-- **A new page needs a `nav:` entry.** Each tab opens on its directory's `index.md`, which lists
-  the tab's pages with a line each. Add the page to both.
-- **Some prose has drifted from the code.** Trust code and config over prose. Fix any prose you
-  find stale in the files you touch. `docs/project/known-issues.md` lists the drift that's
-  already known.
 
 ## Don't run casually
 
@@ -330,6 +232,10 @@ EOF
   `initdb` on a cluster. By default every run re-tunes and restarts Postgres, with
   `wal_level=minimal` and `synchronous_commit=off`, which rule out replication and archiving
   (`PG_BULK_LOAD=false` opts out). Every run also:
+  - **deletes a Postgres cluster it finds outside `ABT_WORKSPACE_DIR`,** database included, and
+    starts an empty one in `$ABT_WORKSPACE_DIR/pgdata/<major>`. That covers the cluster its
+    `postgresql-rbt` unit runs, unless `PG_DATA_DIR` names it on that run, and Ubuntu's packaged
+    `<major>/main` cluster. Neither needs `FORCE_REINIT_POSTGRES`.
   - runs `apt-get upgrade` and moves each tool to its newest release (`UPGRADE_TOOLS=false` opts
     out), and adds the PGDG apt repository
   - reserves huge pages (`vm.nr_hugepages`) for `shared_buffers` of 32 GB or more

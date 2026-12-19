@@ -2,9 +2,14 @@
 
 This is background for anyone, human or agent, who is about to change this repo. It covers what
 the project produces, its vocabulary, how the pieces fit together, and why they are built the way
-they are. Operational rules and commands are in [CLAUDE.md](CLAUDE.md), and step-by-step guides
-are in `docs/`. It was last reviewed against the code on 2026-12-17. Where the prose docs
-and the code disagree, the code wins; `docs/project/known-issues.md` lists the drift that's known.
+they are. The rules to follow and the commands to run are in [CLAUDE.md](CLAUDE.md) and the rule
+files it lists under `.claude/rules/`. CLAUDE.md also says
+[which section here to read for which task](CLAUDE.md#background-contextmd). Step-by-step guides
+are in `docs/`.
+
+It was last reviewed in full against the code on 2026-12-17, and last updated on 2026-12-19.
+Where the prose docs and the code disagree, the code wins; `docs/project/known-issues.md` lists
+the drift that's known.
 
 ## What the project produces
 
@@ -55,6 +60,7 @@ data are under ODbL, which requires attribution and share-alike.
 | `rbt-schema` | The content: everything passed as `--schema-dir`. It defines *what* gets built. |
 | schema dir | A directory containing `import/osm/`, `import/aux_data/`, `export/`, and `carto_sql/`, which `DataSchema` validates. `bundler` also requires `tile-metadata/metadata.py`. |
 | working dir | The output tree for a run, passed as `-w`. See [Working directory layout](#working-directory-layout). |
+| workspace | `ABT_WORKSPACE_DIR` (`/rbt`), the directory a build host keeps its data under. It isn't a working dir: `init.sh` puts each projection's working dir in it (`run-planet`, `run-planet-<srs>`) and the Overture data (`overture`), and `setup_ubuntu.sh` puts the Postgres cluster there (`pgdata/<major>`). |
 | Geofabrik key | A region ID from Geofabrik's index, such as `norway`, passed as `-k`. The value `planet` means the full planet PBF, downloaded from several mirrors with `aria2c`. |
 | aux data | Any non-OSM source, with one `import/aux_data/*.json` config per source. `ogr2ogr` loads it into the `aux_data` schema. |
 | aux cache | Dated snapshots of the aux downloads in S3, `aux-cache/<data version>/<file>` beside the release layout. `download --aux-cache` takes a source that is down from the newest snapshot holding it; `--update-aux-cache` writes the run's snapshot. |
@@ -330,6 +336,12 @@ DuckDB's `ST_Transform`. `scripts/overture/check_proj_agreement.py` checks that 
 projection before any other work starts. It reports DuckDB's result but doesn't fail on it, since
 DuckDB doesn't reproject.
 
+DuckDB keeps its extensions per user and per DuckDB version, so the `spatial` extension that
+`setup_ubuntu.sh` installed can be missing for the user a build runs as, or after a DuckDB
+upgrade. The check then skips DuckDB, and every `shard.sh` worker downloads the extension at
+once. So `init.sh` runs `INSTALL spatial` before the check, whenever `duckdb` is on `PATH` and
+the run reprojects or fetches Overture. A failed install only warns.
+
 ## `init.sh`, the production orchestrator
 
 The script runs seven steps:
@@ -406,8 +418,8 @@ The scripts in `rbt-schema/scripts/overture/` build the buildings layer without 
    that path as finished: on a rerun it tiles only the projections that have none.
 
 `lock.sh` takes an `flock` on the data dir so that two runs can't write to it at the same time.
-The pipeline needs `duckdb` and the AWS CLI. That's why `setup_ubuntu.sh` installs both, even
-though `abt-tools.py` doesn't use either.
+The pipeline needs `duckdb`, with its `spatial` extension, and the AWS CLI. That's why
+`setup_ubuntu.sh` installs them, even though `abt-tools.py` uses neither.
 
 ## vundler-rs
 
@@ -460,6 +472,9 @@ default is `tile-join`.
 - It writes a plain `tiles` table, not `tile-join`'s deduplicated `map` and `images`.
 - It lists every tile of every input in memory before it merges, and keeps a connection to
   every input on every thread. Neither has been measured on a planet.
+- It reads each input's `bounds` and `json` metadata rows before the first tile, so a `json` row
+  that isn't JSON stops the join at once and not hours in. The metadata it writes describes the
+  tiles it wrote: an input with no tiles adds no layer, as under `bundler -z`.
 - **Build it from inside `tilejoin-rs/`.** cargo reads `.cargo/config.toml` from the directory
   it runs in. That file turns off the shared page cache in rusqlite's bundled SQLite, which
   otherwise puts every connection behind one lock (25.1 s against 6.8 s at 16 threads).
@@ -534,6 +549,18 @@ cover:
   environment. Every login shell sources it, and `init.sh` sources it itself when it can read
   it, so a build started from cron or a systemd unit gets the settings too.
 
+The cluster lives under the workspace, at `$ABT_WORKSPACE_DIR/pgdata/<major>`: the database is
+most of a build's I/O, and the workspace is where a build host's fast disks are. A cluster the
+script finds outside the workspace is replaced, with no `FORCE_REINIT_POSTGRES`:
+
+- The one the `postgresql-rbt` unit runs is stopped, a new, empty cluster is initialized under
+  the workspace, and the old directory is deleted once the new cluster runs. Only a `PG_DATA_DIR`
+  that names the old directory on that run keeps it.
+- Ubuntu's packaged `<major>/main` cluster, which the manual install steps create, is dropped.
+
+Either way the database goes, so `import` and `carto` have to run again. A cluster under the
+workspace is kept; moving it to another major, or wiping it, still takes `FORCE_REINIT_POSTGRES`.
+
 A fresh cluster gets a stock Ubuntu cluster's authentication: `peer` on the local socket and
 `scram-sha-256` over TCP (`PG_AUTH_LOCAL` and `PG_AUTH_HOST`; `trust` for both restores the rules
 of a bare `initdb`). The script sets them only when it runs `initdb`. It never edits an existing
@@ -556,20 +583,23 @@ Minimum tool versions: PostgreSQL 16 with PostGIS 3.4, GDAL 3.9.2, imposm3 0.14,
 ## Known issues and open decisions
 
 `docs/project/known-issues.md` is the one list of what is still open from the four code reviews,
-with each item's status. Its "Don't fix in passing" section holds the items that wait on a
-decision or change what a tile holds: R5 and R7-R10, L6 and L13, P30 and P32, and the SQL that
-changes output. Raise those rather than fixing them. The review pages themselves
-(`docs/project/code-review-*.md`) are records of their dates and aren't kept current.
+with each item's status:
 
-When you close an item, update its row on that page in the same change. Prose that disagrees
-with the code, and that you can't fix in the same change, goes in that page's "Known doc drift"
-section.
+- **"Don't fix in passing"** holds the items that wait on a decision or would change what a tile
+  holds: R5 and R7–R10, L6 and L13, P30 and P32, and the SQL that changes output.
+- **Reliability, Performance and Onboarding** hold the rest. No planet build has been timed, so
+  every performance gain listed there is an estimate.
+- **"Known doc drift"** holds prose that disagrees with the code and hasn't been fixed.
+
+The review pages themselves (`docs/project/code-review-*.md`) are records of their dates and
+aren't kept current. CLAUDE.md has the rules for working with the list: which items to raise and
+not fix, and when to update a row.
 
 ## Where to start
 
 | Task | Start with |
 |---|---|
-| Add or change a tile layer | `docs/schema/adding-a-layer.md`, then the schema checklist in CLAUDE.md |
+| Add or change a tile layer | `docs/schema/adding-a-layer.md`, then the rules in `.claude/rules/schema.md` |
 | Change how a layer tiles | `rbt-schema/export/<file>.json`, `abt/export/tile_layer_model.py` |
 | Debug a failing `carto` group | `logs/<run_id>/carto/`, `docs/operate/troubleshooting.md`, and the header of the failing script |
 | Speed up `carto` | The header and `weights` of `execution_plan.yml`, `group_guc_values` and `CartoProcessingModel._group_pg_configs`, the `carto_scripts` stage in a run's `summary.json`, `docs/operate/performance.md` |
@@ -577,6 +607,10 @@ section.
 | Add a data source | An existing `import/aux_data/*.json`, `abt/aux_data_model.py`, `debug_aux_import` |
 | Change bundle metadata or attribution | `rbt-schema/tile-metadata/metadata.py`, `abt/export/bundler.py` |
 | Add a projection | `docs/walkthroughs/init-sh.md`, `init.sh --projections`, `check_proj_agreement.py` |
+| Change `init.sh` | [`init.sh`, the production orchestrator](#initsh-the-production-orchestrator), `docs/walkthroughs/init-sh.md`, and `tests/init_harness.py`, which runs the script against stub tools |
+| Change `setup_ubuntu.sh` | [Hosts and sizing](#hosts-and-sizing), `docs/install/ubuntu.md`, the "Configuration" block at the top of the script, and `tests/setup_functions.py`, which lifts its functions out to test them |
+| Change what `publish` does or the release layout | `docs/pipeline/publish.md`, `abt/publish.py`, `abtv2-tools/tests/publish_fakes.py` |
+| Change the aux cache | `docs/pipeline/download.md`, `abt/download/aux_cache.py` |
 | Change vundler performance or output format | The doc comments in `vundler-rs/src/{main,bundle,db}.rs`, `bench/README.md` |
 | Change `abt-tilejoin`, or check its numbers | `docs/reference/tilejoin-rs.md`, the comments in `tilejoin-rs/src/main.rs`, `docs/project/rust-assessment.md`, `abtv2-tools/tilejoin-rs/bench/README.md` |
 | Fix a mirror sync failure | The "When a mirror has diverged" section of `docs/project/mirrors.md` |

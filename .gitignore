@@ -9,6 +9,11 @@ __pycache__/
 !.cursor/rules/
 !.cursor/rules/**
 
+# Claude Code local state (keep shared project rules)
+.claude/*
+!.claude/rules/
+!.claude/rules/**
+
 # MkDocs
 site/
 .docs-venv/

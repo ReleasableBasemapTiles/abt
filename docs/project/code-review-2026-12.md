@@ -30,7 +30,7 @@ This page answers the first two. The third has a page of its own, the [Rust Asse
 4. **Two columns are gone.** `export.road_line` has no `geom_len` and `water.water_surface` has no `area`. Neither was tiled or read by any script; a query of your own that names one will fail.
 5. **`005b_water_line.sql` no longer waits for `005a_water_polygon.sql`.** `water.classify_water_type()` moved to `001_set_schema.sql`, and `execution_plan.yml` has 32 groups.
 6. **The first Tests run after this merges rebuilds the cargo cache,** because the cache key now includes the compiler version.
-7. **The docs build needs MkDocs 1.6,** and fails on a link to a heading that doesn't exist. The Docs workflow also runs on a pull request that edits `CLAUDE.md`.
+7. **The docs build needs MkDocs 1.6,** and fails on a link to a heading that doesn't exist. The Docs workflow also runs on a pull request that edits `CLAUDE.md`. *Since:* the offline schema check that a docs page includes moved to `.claude/rules/schema.md`, and the workflow runs on that file instead.
 8. **Merge with a merge commit, not a squash,** so each change keeps its own changelog line. [`CONTRIBUTING.md`](contributing.md#merge-with-a-merge-commit) now says so.
 
 ## Fixed
