@@ -97,12 +97,13 @@ On every run, for an md RAID0 array under the workspace, the script sets:
 | Each member drive | `scheduler=none`, `rq_affinity=2`, `add_random=0`, `wbt_lat_usec=0` | NVMe has a queue per CPU and nothing to reorder. Writeback throttling holds back the bulk writes a build is made of. |
 | ext4 superblock | `stride` and `stripe_width`, with `tune2fs -E`, when they don't match the array; then a remount with `stripe=` | A filesystem made without the geometry allocates across stripe boundaries. `STORAGE_FS_TUNE=false` prints the commands instead. |
 | `fstrim.timer` | enabled, when the array's filesystem is ext4 | One weekly TRIM pass, instead of the `discard` mount option's TRIM with every delete. |
-| A new Postgres cluster | `PG_DATA_DIR` under the workspace, when `/var/lib` is on another device | The database is most of a build's I/O. |
 | Postgres | `io_combine_limit` of one chunk (`PG_IO_COMBINE_LIMIT_KB`) | A combined read lands on one drive. |
 
 The block-layer settings are written to sysfs for the running system and to `/etc/udev/rules.d/99-abt-storage.rules` for the next boot. The member rules match by the RAID signature on the disk, which is the same at every RAID level: they apply to any whole SSD in any md array on the host, and leave hard disks alone. For members that are partitions, rerun the script after a reboot. The script reports, but doesn't change, a mount without `noatime`, a mount with `discard`, and reserved blocks of 1% or more. It prints the `tune2fs -m 0` command for the last.
 
-On a filesystem other than ext4, or an md array that isn't RAID0, the script leaves the filesystem alone and says so. It writes the udev rules either way. `STORAGE_TUNE=false` skips the block-layer and filesystem rows; the two Postgres rows still apply, because the array is detected either way.
+On a filesystem other than ext4, or an md array that isn't RAID0, the script leaves the filesystem alone and says so. It writes the udev rules either way. `STORAGE_TUNE=false` skips the block-layer and filesystem rows; the Postgres row still applies, because the array is detected either way.
+
+The database is most of a build's I/O, so its cluster goes on the array too: on every host, array or not, the script keeps it under the workspace, at `$ABT_WORKSPACE_DIR/pgdata/<major>`. A cluster it finds anywhere else is deleted and replaced by an empty one there; see [`PG_DATA_DIR`](../install/configuration.md#postgresql-role-database).
 
 ## Tool I/O settings
 
