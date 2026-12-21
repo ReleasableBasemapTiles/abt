@@ -33,9 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Start the changelog workflow when a release is published
-- Drop dead lifecycle subclasses from the road tile filter
-- Generalize bathymetry for z0-z4
 - Install the pmtiles CLI
 - Describe the pmtiles and publish stages and the release layout
 - Describe the aux_data S3 cache
@@ -80,8 +77,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Correct the "Rocky Mountains" spelling in physical_labels
-- Import MIRTA areas from the FY25 DISDI release
 - Name the PG* variables a command is missing
 - Apply the host's tool I/O settings to a build started outside a login shell
 - Download the Overture data when AWS_PROFILE names a profile
@@ -92,6 +87,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Correct log paths, rerun behaviour and counts that had drifted
+
+## [2.2.2] - 2026-12-15
+
+### Changed
+
+- Start the changelog workflow when a release is published
+- Drop dead lifecycle subclasses from the road tile filter
+- Generalize bathymetry for z0-z4
+
+### Fixed
+
+- Correct the "Rocky Mountains" spelling in physical_labels
+- Import MIRTA areas from the FY25 DISDI release
 
 ## [2.2.1] - 2026-11-19
 
@@ -320,7 +328,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removed abt_ prefix from metadata.py
 
-[unreleased]: https://github.com/ReleasableBasemapTiles/abt/compare/v2.2.1..HEAD
+[unreleased]: https://github.com/ReleasableBasemapTiles/abt/compare/v2.2.2..HEAD
+[2.2.2]: https://github.com/ReleasableBasemapTiles/abt/compare/v2.2.1..v2.2.2
 [2.2.1]: https://github.com/ReleasableBasemapTiles/abt/compare/v2.2.0..v2.2.1
 [2.2.0]: https://github.com/ReleasableBasemapTiles/abt/compare/v2.1.0..v2.2.0
 [2.1.0]: https://github.com/ReleasableBasemapTiles/abt/compare/v2.0.0..v2.1.0
