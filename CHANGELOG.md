@@ -83,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Open inputs whose path contains #, ? or %
 - Read the inputs' metadata before joining and describe only the tiles written
 - Verify www.acq.osd.mil against its IdenTrust intermediate
+- Name each layer's import log <layer>_import.log
 
 ### Security
 
