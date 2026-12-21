@@ -1,7 +1,7 @@
 -- =============================================================================
 -- LAYER: Small-Scale Land Cover
 -- Schema:        export
--- Intermediates: landcover.small_leveled,
+-- Intermediates: landcover.small_leveled, landcover.small_generalized,
 --                landcover.small_src, landcover.small_urban (transient)
 -- Sources:       aux_data.overture_land_cover
 -- Depends on:    007_builtup_area.sql (landuse.builtuparea_overture)
@@ -23,9 +23,29 @@
 -- zoom level z (4–7) keeps the polygons at least 3 pixels across at that zoom,
 -- (3 * zres(z))² in Web Mercator area (= screen pixels at any latitude), and
 -- fills non-city holes under the same size so a dropped island takes its
--- surrounding class rather than leaving a gap. z0–z3 show the z4 level, and
--- z8–z9 the z7 level: the band has no detail beyond z7, so more levels would
--- only add rows.
+-- surrounding class rather than leaving a gap. z8–z9 show the z7 level: the
+-- band has no detail beyond z7, so more levels would only add rows.
+--
+-- z1–z3 get levels of their own too, and z0 shows z1's, but for those the
+-- edges are what matters. z0–z3 used to show level 4: 6.7k polygons with
+-- 2.07M vertices, most of them on the edges of large polygons (dropping
+-- fragments from level 7 to level 4 removes 69% of the polygons but 23% of the
+-- vertices). That made the z0 tile 237 KB and z0–z3 slow to draw on a phone.
+-- The band isn't a clean coverage, though: nearly every polygon's edges miss
+-- its neighbours' (ST_CoverageInvalidEdges flags 6.3k of the 6.7k), so
+-- simplifying classes one by one, as tippecanoe does, opens gaps and overlaps
+-- between them, and --detect-shared-borders finds no shared borders to keep.
+-- So each of these levels is, in Web Mercator:
+--
+--   1. cleaned into a coverage with ST_CoverageClean: overlaps go to one
+--      neighbour, and gaps up to the level's fragment size, including the ones
+--      dropped fragments leave, to the surrounding classes. That fills small
+--      city holes too, which is fine below z4, where built-up isn't drawn;
+--   2. simplified to 1 pixel with ST_CoverageSimplify, which moves each
+--      shared edge once, so neighbours still meet.
+--
+-- That leaves 69k vertices at z1, 84k at z2 and 131k at z3. Cleaning takes
+-- about 90 s a level.
 --
 -- urban is not a class here: builtup_polygon (007) draws cities, from
 -- generalized Overture urban areas at z4–z6 and OSM land use from z7. The
@@ -87,7 +107,7 @@ COMMIT;
 BEGIN;
 CREATE TABLE landcover.small_leveled AS
 WITH levels AS (
-    SELECT z, power(3 * zres(z), 2) AS min_area FROM generate_series(4, 7) AS z
+    SELECT z, power(3 * zres(z), 2) AS min_area FROM generate_series(1, 7) AS z
 ),
 src AS (
     SELECT subclass, geometry,
@@ -127,6 +147,37 @@ JOIN levels l ON s.area >= l.min_area;
 COMMIT;
 
 
+-- Levels 1–3, cleaned and simplified (see the top of the file). The coverage
+-- functions are window functions; each level is one coverage, so one partition.
+-- Clipped to Web Mercator's latitude limit before it's projected.
+BEGIN;
+DROP TABLE IF EXISTS landcover.small_generalized CASCADE;
+CREATE TABLE landcover.small_generalized AS
+WITH projected AS (
+    SELECT z_level, subclass,
+           ST_Transform(ST_Intersection(geometry,
+               ST_MakeEnvelope(-180, -85.0511, 180, 85.0511, 4326)), 3857) AS geometry
+    FROM landcover.small_leveled
+    WHERE z_level <= 3
+),
+cleaned AS (
+    SELECT z_level, subclass,
+           ST_CoverageClean(geometry, 3 * zres(z_level)) OVER (PARTITION BY z_level) AS geometry
+    FROM projected
+),
+simplified AS (
+    SELECT z_level, subclass,
+           ST_CoverageSimplify(geometry, zres(z_level)) OVER (PARTITION BY z_level) AS geometry
+    FROM cleaned
+    WHERE geometry IS NOT NULL AND NOT ST_IsEmpty(geometry)
+)
+SELECT z_level, subclass,
+       ST_Transform(d.geom, 4326)::geometry(Polygon, 4326)              AS geometry
+FROM simplified,
+     LATERAL ST_Dump(geometry) d
+WHERE ST_GeometryType(d.geom) = 'ST_Polygon';
+COMMIT;
+
 -- -----------------------------------------------------------------------------
 -- export.landcover_small_polygon
 -- -----------------------------------------------------------------------------
@@ -135,7 +186,11 @@ BEGIN;
 DROP MATERIALIZED VIEW IF EXISTS export.landcover_small_polygon CASCADE;
 CREATE MATERIALIZED VIEW export.landcover_small_polygon AS
 SELECT subclass, z_level, geometry
-FROM landcover.small_leveled;
+FROM landcover.small_leveled
+WHERE z_level >= 4
+UNION ALL
+SELECT subclass, z_level, geometry
+FROM landcover.small_generalized;
 
 CREATE INDEX idx_landcover_small_geometry ON export.landcover_small_polygon USING gist(geometry);
 CREATE INDEX idx_landcover_small_z_level  ON export.landcover_small_polygon USING btree(z_level);

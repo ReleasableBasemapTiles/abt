@@ -4,7 +4,7 @@
     "geometry_type": "polygon",
     "attributes": [
         {"name": "subclass", "type": "string", "description": "forest, grass, crop, barren, shrub or ice"},
-        {"name": "z_level",  "type": "int",    "description": "Zoom level this generalization is for (4-7); z0-z3 show level 4, z8-z9 level 7"}
+        {"name": "z_level",  "type": "int",    "description": "Zoom level this generalization is for (1-7); z0 shows level 1, z8-z9 level 7"}
     ],
     "source_attribution": "",
     "tippecanoe_options": {
@@ -14,7 +14,10 @@
         "filter": {
             "*": [
                 "any",
-                ["all", ["<=", "$zoom", 4], ["==", "z_level", 4]],
+                ["all", ["<=", "$zoom", 1], ["==", "z_level", 1]],
+                ["all", ["==", "$zoom", 2],  ["==", "z_level", 2]],
+                ["all", ["==", "$zoom", 3],  ["==", "z_level", 3]],
+                ["all", ["==", "$zoom", 4],  ["==", "z_level", 4]],
                 ["all", ["==", "$zoom", 5],  ["==", "z_level", 5]],
                 ["all", ["==", "$zoom", 6],  ["==", "z_level", 6]],
                 ["all", [">=", "$zoom", 7], ["==", "z_level", 7]]
