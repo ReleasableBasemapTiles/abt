@@ -123,7 +123,7 @@ class Importer(BaseModel):
                 run_subprocess(
                     cmd=self.importer.pre_cmd,
                     layer=self.layer,
-                    process_stage=f"{self.layer}_import",
+                    process_stage="import",
                     log_dir=self.log_dir,
                     tool_name="ogr2ogr (pre-conversion)",
                 )
@@ -135,7 +135,7 @@ class Importer(BaseModel):
         run_subprocess(
             cmd=self.importer.cmd,
             layer=self.layer,
-            process_stage=f"{self.layer}_import",
+            process_stage="import",
             log_dir=self.log_dir,
             tool_name=tool_name,
         )

@@ -56,3 +56,14 @@ def test_imposm_import_is_dispatched_as_imposm(tmp_path, recorded_runs):
     Importer(importer=imposm, layer="planet", log_dir=tmp_path).import_to_pg()
     assert recorded_runs[0]["tool_name"] == "imposm"
     assert recorded_runs[0]["cmd"][:2] == ["imposm", "import"]
+
+
+def test_both_steps_log_to_one_file_named_once(tmp_path, recorded_runs):
+    # get_logger names the file {layer}_{process_stage}.log, so a stage that
+    # repeated the layer gave ne_10m_bathymetry_h_3000_ne_10m_bathymetry_h_3000_import.log.
+    Importer(
+        importer=ImportOGR(cmd=["import"], pre_cmd=["convert"]),
+        layer="ne_10m_bathymetry_h_3000",
+        log_dir=tmp_path,
+    ).import_to_pg()
+    assert {(c["layer"], c["process_stage"]) for c in recorded_runs} == {("ne_10m_bathymetry_h_3000", "import")}
