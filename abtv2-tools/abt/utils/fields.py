@@ -62,6 +62,8 @@ vundler_input_aliases = ['-i', '--input-path']
 vundler_output_dir_aliases = ['-o', '--output-dir']
 pmtiles_input_aliases = ['-i', '--input-path']
 pmtiles_output_aliases = ['-o', '--output-path']
+trim_input_aliases = ['-i', '--input-path']
+trim_output_aliases = ['-o', '--output-path']
 
 # --- Field Options ---
 # These define the actual Typer options with their help text and default values.
@@ -286,6 +288,24 @@ pmtiles_output_field = typer.Option(
     *pmtiles_output_aliases,
     help="Path of the PMTiles archive to write. Its directory is also pmtiles' --tmpdir. "
          "Defaults to the input's name with a .pmtiles extension, in <working-dir>/bundled.",
+)
+
+trim_input_field = typer.Option(
+    ...,
+    *trim_input_aliases,
+    help="Path to the source .mbtiles file. Defaults to <working-dir>/bundled/joined.mbtiles.",
+)
+
+trim_output_field = typer.Option(
+    ...,
+    *trim_output_aliases,
+    help="Path of the cut .mbtiles file to write. Its directory is created if it isn't there.",
+)
+
+trim_max_zoom_field = typer.Option(
+    ...,
+    *max_zoom_aliases,
+    help="Keep the tiles at this zoom level and below.",
 )
 
 aux_cache_field = typer.Option(

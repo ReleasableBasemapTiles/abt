@@ -19,6 +19,7 @@ from abt.cli_funcs import (
     bundler,         # Bundles multiple tile sets into a single MBTiles file
     vundler,         # Converts a bundled mbtiles file into Esri Compact Cache V2 tile bundles
     pmtiles,         # Converts a bundled mbtiles file into a PMTiles archive
+    trim,            # Cuts a bundled mbtiles file at a zoom level (RBT-LITE)
     publish,         # Publishes a finished build to the release layout in S3
     import_aux_single
 )
@@ -51,6 +52,7 @@ app.add_typer(export_tiles.app)
 app.add_typer(bundler.app)
 app.add_typer(vundler.app)
 app.add_typer(pmtiles.app)
+app.add_typer(trim.app)
 app.add_typer(publish.app)
 app.add_typer(import_aux_single.app)
 

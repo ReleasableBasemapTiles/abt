@@ -7,7 +7,7 @@
 # `abt-tools` CLI Reference
 
 `abt-tools.py` is the single CLI for the ABT pipeline -- every stage
-(download, import, carto, export, bundler, vundler, pmtiles, publish) plus one
+(download, import, carto, export, bundler, vundler, pmtiles, trim, publish) plus one
 debug command dispatches through it. This page is generated from the CLI's own
 help text at docs build time, so it is always in sync with the code.
 
@@ -43,6 +43,7 @@ $ abt-tools [OPTIONS] COMMAND [ARGS]...
 * `bundler`: Join the per-layer MBTiles into one bundle...
 * `vundler`: Convert a bundled MBTiles file into Esri...
 * `pmtiles`: Convert a bundled MBTiles file into a...
+* `trim`: Cut a bundled MBTiles file at a zoom...
 * `publish`: Publish a finished build to the release...
 * `debug_aux_import`: Debug: import one auxiliary source into...
 
@@ -219,6 +220,30 @@ $ abt-tools pmtiles [OPTIONS]
 * `-w, --working-dir <path>`: Specifies the path to the directory for downloading, extracting, and building datasets. If the directory does not exist, it will be created automatically.  [required]
 * `-i, --input-path <path>`: Path to the source .mbtiles file. Defaults to &lt;working-dir&gt;/bundled/joined.mbtiles.
 * `-o, --output-path <path>`: Path of the PMTiles archive to write. Its directory is also pmtiles&#x27; --tmpdir. Defaults to the input&#x27;s name with a .pmtiles extension, in &lt;working-dir&gt;/bundled.
+* `--help`: Show this message and exit.
+
+## `abt-tools trim`
+
+Cut a bundled MBTiles file at a zoom level, as for the RBT-LITE variants.
+
+Copies the tiles at --max-zoom and below, with the metadata, into
+--output-path, and fits the metadata to the cut: maxzoom becomes the cap,
+each layer&#x27;s maxzoom is lowered to it, and a layer that starts above it
+is dropped. The file is written as &lt;output-path&gt;.partial and renamed when
+it is complete.
+
+**Usage**:
+
+```console
+$ abt-tools trim [OPTIONS]
+```
+
+**Options**:
+
+* `-w, --working-dir <path>`: Specifies the path to the directory for downloading, extracting, and building datasets. If the directory does not exist, it will be created automatically.  [required]
+* `-o, --output-path <path>`: Path of the cut .mbtiles file to write. Its directory is created if it isn&#x27;t there.  [required]
+* `-z, --max-zoom <int>`: Keep the tiles at this zoom level and below.  [required]
+* `-i, --input-path <path>`: Path to the source .mbtiles file. Defaults to &lt;working-dir&gt;/bundled/joined.mbtiles.
 * `--help`: Show this message and exit.
 
 ## `abt-tools publish`
