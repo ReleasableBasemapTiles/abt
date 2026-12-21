@@ -42,6 +42,13 @@ set -euo pipefail
 # abt-tilejoin (abtv2-tools/tilejoin-rs/). abt-tilejoin is experimental: it
 # was measured on a laptop test set and has not joined a planet. It stops if
 # two inputs bring a layer of the same name, where tile-join merges them.
+# --lite also cuts the finished 3857 bundle into the RBT-LITE variants at
+# [6/7]: RBT-LITE-Z10 (z0-z10) and RBT-LITE-Z9 (z0-z9), for programs that
+# need a small RBT.mbtiles. They are cut from joined.mbtiles with
+# `abt-tools.py trim`, not bundled again, and land in the 3857 workspace as
+# bundled/variants/<variant>/RBT.mbtiles. Nothing publishes them yet, and
+# the terrain each variant pairs with isn't made here (this pipeline doesn't
+# build terrain). Needs 3857 in --projections.
 # -h/--help prints the flags and the environment variables (see config).
 usage() {
     cat <<'USAGE'
@@ -86,6 +93,12 @@ Options:
                                 saves the aux downloads to the S3 cache, as
                                 <ABT_AUX_CACHE>/<ABT_DATA_VERSION>/
   --no-upload                   Skip the publish step, dry run included
+  --lite                        Also cut the finished 3857 bundle into the
+                                RBT-LITE variants: RBT-LITE-Z10 (zooms 0-10)
+                                and RBT-LITE-Z9 (zooms 0-9), as
+                                bundled/variants/<variant>/RBT.mbtiles in the
+                                3857 working directory. Not published. Needs
+                                3857 in --projections
   --join-tool tile-join|tilejoin-rs
                                 What the bundler joins the layers with:
                                 tile-join (the default), or tilejoin-rs to
@@ -147,6 +160,7 @@ START_STAGE="download"
 UPLOAD=true
 PUBLISH=false
 JOIN_TOOL="tile-join"
+LITE=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --overture)
@@ -196,6 +210,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --publish)
             PUBLISH=true
+            shift
+            ;;
+        --lite)
+            LITE=true
             shift
             ;;
         --join-tool)
@@ -259,6 +277,14 @@ if [[ "$PUBLISH" == true && "$IS_RELEASE_SET" != true ]]; then
     echo "ERROR: --publish needs --projections to be 3857 3395 4087, the three a release is made of (got '${PROJECTIONS[*]}')" >&2
     exit 1
 fi
+# --lite cuts the 3857 bundle, so a run without 3857 would only fail at
+# [6/7], after hours of building; it stops here instead.
+if [[ "$LITE" == true && " ${PROJECTIONS[*]} " != *" 3857 "* ]]; then
+    echo "ERROR: --lite cuts the 3857 bundle, but --projections doesn't list 3857 (got '${PROJECTIONS[*]}')" >&2
+    exit 1
+fi
+# The RBT-LITE variants --lite cuts at [6/7], as <name>:<max zoom>.
+LITE_VARIANTS=(RBT-LITE-Z10:10 RBT-LITE-Z9:9)
 # The projections that also ship a PMTiles archive, converted at [6/7].
 PMTILES_PROJECTIONS=()
 for srs in "${PROJECTIONS[@]}"; do
@@ -930,6 +956,11 @@ wait_jobs "${pids[@]}"
 # written, so its temp file -- about the size of the archive -- lands on the
 # build volume rather than in /tmp; each conversion needs about twice its
 # archive's size free there. Both run at once, each in its own workspace.
+#
+# With --lite, the RBT-LITE variants are cut from the 3857 bundle alongside
+# the conversions: each reads joined.mbtiles and writes its own file, so
+# they don't get in each other's way. --lite needs 3857, so there is always
+# a conversion to run them beside.
 if [[ "${#PMTILES_PROJECTIONS[@]}" -gt 0 ]]; then
     echo "[6/7] pmtiles (${PMTILES_PROJECTIONS[*]}, in parallel)"
     pids=()
@@ -937,6 +968,14 @@ if [[ "${#PMTILES_PROJECTIONS[@]}" -gt 0 ]]; then
         "$PYTHON" "$ABT_TOOLS" pmtiles -w "$(workspace_for "$srs")" &
         pids+=("$srs:$!")
     done
+    if [[ "$LITE" == true ]]; then
+        echo "[6/7] lite variants (3857: ${LITE_VARIANTS[*]%%:*}, in parallel)"
+        for variant in "${LITE_VARIANTS[@]}"; do
+            "$PYTHON" "$ABT_TOOLS" trim -w "$WORKSPACE" -z "${variant#*:}" \
+                -o "$WORKSPACE/bundled/variants/${variant%%:*}/RBT.mbtiles" &
+            pids+=("${variant%%:*}:$!")
+        done
+    fi
     wait_jobs "${pids[@]}"
 else
     echo "[6/7] pmtiles skipped: only 3857 and 4087 get a PMTiles archive, and neither is listed"
@@ -979,6 +1018,15 @@ else
     # disagree), so the message doesn't say the build is fine.
     "$PYTHON" "$ABT_TOOLS" publish -w "$WORKSPACE" --destination "$S3_BUCKET_PREFIX" \
         || echo "  the publish dry run failed (above): this build can't be published as it stands; its files are in place" >&2
+fi
+
+# publish doesn't upload the RBT-LITE variants, so a run that cut them names
+# them here, whichever way [7/7] went.
+if [[ "$LITE" == true ]]; then
+    echo "RBT-LITE variants (not published):"
+    for variant in "${LITE_VARIANTS[@]}"; do
+        echo "  ${variant%%:*}: $WORKSPACE/bundled/variants/${variant%%:*}/RBT.mbtiles"
+    done
 fi
 
 echo "done."

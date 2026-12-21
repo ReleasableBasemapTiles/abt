@@ -20,7 +20,7 @@ It always builds the planet, with data under `/rbt` by default, and runs for hou
 | `[3/7] carto` | `abt-tools.py carto` | Skipped entirely if `--from export` |
 | `[4/7] export` | `abt-tools.py export`, once per projection | Runs every listed projection **in parallel** |
 | `[5/7] bundler` | `abt-tools.py bundler`, once per projection | Runs in parallel; folds in the [contours](#contours), and Overture buildings when enabled, via `-q` |
-| `[6/7] pmtiles` | [`abt-tools.py pmtiles`](../pipeline/pmtiles.md), for 3857 and 4087 | Runs in parallel once every bundler has finished. Skipped when neither projection is listed |
+| `[6/7] pmtiles` | [`abt-tools.py pmtiles`](../pipeline/pmtiles.md), for 3857 and 4087; with `--lite`, also `abt-tools.py trim` for each RBT-LITE variant | Runs in parallel once every bundler has finished. Skipped when neither projection is listed |
 | `[7/7] publish` | [`abt-tools.py publish`](../pipeline/publish.md), once | A dry run: it checks the build and prints what publishing would do. Writes to S3 only with `--publish`. Skipped with `--no-upload`, and when the projections aren't `3857 3395 4087` |
 
 Before `[1/7]`, a run downloads the [contours](#contours) every `[5/7]` bundler folds in, unless `--contours` names local ones.
@@ -75,6 +75,7 @@ The published names don't depend on what the bundler names its output on disk (`
 | `--projections "<space-separated EPSG codes>"` | Overrides which EPSG codes `[4/7]`–`[6/7]` run for. Default: `3857 3395 4087`. |
 | `--contours <dir>` | Folds `contours_<srs>.mbtiles` from the given directory into each projection's bundle, in place of the contours downloaded from `ABT_CONTOURS_S3`. |
 | `--from {download\|export}` | Where to start the pipeline. Default: `download`. |
+| `--lite` | Also cuts the finished 3857 bundle into the [RBT-LITE variants](#-lite) at `[6/7]`. Needs 3857 in `--projections`. |
 | `--join-tool {tile-join\|tilejoin-rs}` | What each `[5/7]` bundler joins the layers with. Default: `tile-join`. `tilejoin-rs` runs [`abt-tilejoin`](../reference/tilejoin-rs.md), which is experimental. |
 | `--publish` | Makes `[7/7]` publish: it passes `--execute` to `publish`. Needs `--projections` to be `3857 3395 4087`, in any order, and a styles version, which `init.sh` finds when `ABT_STYLES_VERSION` isn't set. Also makes `[1/7]` save the aux downloads to the aux cache (`download --update-aux-cache`). |
 | `--no-upload` | Stops after `[6/7]`: no publish step, not even the dry run. Prints where each bundle and archive is instead. Can't be combined with `--publish`. |
@@ -159,11 +160,24 @@ python abtv2-tools/abt-tools.py publish -w /rbt/run-planet --styles-version 1.4.
 
 With `--publish`, `[1/7]` also uploads the aux downloads to `aux-cache/<ABT_DATA_VERSION>/`, the release they go into. This is the one thing a `--publish` run writes to S3 before `[7/7]`, and it stays in the bucket if the build fails later. The credentials therefore need to write under `aux-cache/` as well as `latest/` and `releases/`; the preflight below doesn't check that, and a refusal stops the run at `[1/7]`. `ABT_AUX_CACHE=` (empty) turns the cache off, for reading and writing.
 
+### `--lite`
+
+Some programs need a small `RBT.mbtiles` for testing and a first load. `--lite` cuts two from the finished 3857 bundle at `[6/7]`, beside the PMTiles conversions:
+
+| Variant | Zooms | File, in the 3857 working directory |
+|---|---|---|
+| `RBT-LITE-Z10` | 0–10 | `bundled/variants/RBT-LITE-Z10/RBT.mbtiles` |
+| `RBT-LITE-Z9` | 0–9 | `bundled/variants/RBT-LITE-Z9/RBT.mbtiles` |
+
+Each is [`abt-tools.py trim`](../reference/cli.md#abt-tools-trim) on `bundled/joined.mbtiles`: one SQLite copy of the tiles up to the cap, rather than another bundler run, so the contours, data version and `crs` come with it. The metadata is fitted to the cut: `maxzoom` is the cap, and a layer that starts above it, such as Overture buildings at z11, is left out of `vector_layers`.
+
+`publish` doesn't upload the variants, and the run lists where they are at the end. The terrain a variant pairs with isn't built by this pipeline, so it isn't made here either.
+
 ## Fail-fast preflight checks
 
 Before any multi-hour work starts, `init.sh` runs these checks in this order, and exits at the first that fails:
 
-1. **The flags.** Every `--projections` entry is a numeric EPSG code, `--from` is `download` or `export`, `--join-tool` is `tile-join` or `tilejoin-rs`, and `--publish` isn't combined with `--no-upload` or with a projection list other than `3857 3395 4087`.
+1. **The flags.** Every `--projections` entry is a numeric EPSG code, `--from` is `download` or `export`, `--join-tool` is `tile-join` or `tilejoin-rs`, `--publish` isn't combined with `--no-upload` or with a projection list other than `3857 3395 4087`, and `--lite` comes with 3857 in the list.
 2. **The configuration.** `ABT_JOBS` is a positive whole number, `ABT_DATA_VERSION` looks like `YYYY-MM-DD.N`, `$PYTHON` is on `PATH`, `$ABT_TOOLS` exists, and `$SCHEMA` has an `export/` directory. The run was given [contours](#contours): `--contours`, or an `ABT_CONTOURS_S3` that is an `s3://` address.
 3. **`pmtiles`**, if 3857 or 4087 is listed: it's on `PATH`.
 4. **`abt-tilejoin`**, if `--join-tool tilejoin-rs` was passed: it's on `PATH`.
