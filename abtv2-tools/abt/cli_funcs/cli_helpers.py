@@ -74,7 +74,7 @@ def get_tile_layers_for_bundler(
                 mbtiles_dir=processing_directory.mbtiles_dir,
                 flatgeobuf_dir=processing_directory.flatgeobuf_dir,
                 tmp_dir=processing_directory.tmp_dir,
-                log_dir=processing_directory.mbtiles_log_dir
+                log_dir=processing_directory.bundler_log_dir
             ),
             data_schema.export_layers
         )

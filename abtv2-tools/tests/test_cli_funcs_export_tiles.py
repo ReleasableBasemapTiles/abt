@@ -21,11 +21,12 @@ TABLE_SIZES = {"poi": 20, "road": 500, "water_polygon": 900}
 @pytest.fixture
 def tools(monkeypatch):
     """Stubs out Postgres and the tools. `tools.runs` lists each (tool,
-    layer) run in order; ogr2ogr fails for the layers in `tools.failing`."""
-    tools = SimpleNamespace(runs=[], failing=set())
+    layer) run in order and `tools.log_dirs` where each logged; ogr2ogr fails for the layers in `tools.failing`."""
+    tools = SimpleNamespace(runs=[], log_dirs=set(), failing=set())
 
     def run_subprocess(**kwargs):
         tools.runs.append((kwargs["tool_name"], kwargs["layer"]))
+        tools.log_dirs.add(kwargs["log_dir"])
         cmd = kwargs["cmd"]
         if kwargs["tool_name"] == "tippecanoe":
             con = sqlite3.connect(cmd[cmd.index("--output") + 1])
@@ -85,3 +86,10 @@ def test_a_failed_fgb_export_skips_only_that_layers_mbtiles(tmp_path, tools):
     assert len(stages["export_to_mbtiles"]) == 3
     assert mbtiles["road"]["error"] == "not attempted (export_to_fgb failed)"
     assert mbtiles["poi"]["status"] == "SUCCESS"
+
+
+def test_every_layers_logs_go_in_the_runs_export_directory(tmp_path, tools):
+    run_export(tmp_path)
+    (run_logs,) = (tmp_path / "work" / "logs").iterdir()
+    assert tools.log_dirs == {run_logs / "export"}
+    assert [path.name for path in run_logs.iterdir() if path.is_file()] == ["summary.json"]

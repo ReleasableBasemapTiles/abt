@@ -80,7 +80,7 @@ The bundler runs `abt-tilejoin join -n <name> --reader-cache-kb 512 --output <pa
 
 `--codec`, `--mode`, `--locking`, `--mmap-mb` and `--chunk` chose between implementations while the tool was tuned. Leave them at their defaults; `--mode gzip-members` writes tiles most clients can't read.
 
-`join` prints one line of JSON when it finishes: what it was run with, how many tiles it read, merged and wrote, and where the time went. The bundler's log, `bundled/joined_bundler.log`, keeps it.
+`join` prints one line of JSON when it finishes: what it was run with, how many tiles it read, merged and wrote, and where the time went. The bundler's log, `logs/<run_id>/bundler/joined_bundler.log`, keeps it.
 
 ### `compare`
 

@@ -24,7 +24,6 @@ Every command except `vundler` and `publish --preflight` creates the top-level f
 ├── mbtiles/<layer_id>.mbtiles     export, step 2: tippecanoe from the .fgb
 ├── bundled/
 │   ├── joined.mbtiles             bundler (or the name given to -o/--output-name)
-│   ├── joined_bundler.log         bundler: the join tool's output
 │   ├── joined.pmtiles             pmtiles: the bundle as a PMTiles archive
 │   ├── _tmp/                      bundler -z: the zoom-trimmed copies of its inputs, deleted after the join
 │   └── vundled/p12/               vundler: the Esri Compact Cache V2 tree, with a logs/ folder inside
@@ -77,11 +76,11 @@ Each command run (except `vundler` and `publish --preflight`) writes into a new 
 | `download/` | `download` | one log per source, including `planet_download.log` with every mirror a planet download queried |
 | `import/` | `import` | one log per source, and imposm's log |
 | `carto/` | `carto` | `<database>_pgconfig.log`, which records each script as it starts and ends, with the error of one that fails, and the group scheduler's log when groups run concurrently. The error is in `summary.json` and on the console too. |
-| `logs/<run_id>/` itself | `export`, `pmtiles` | each layer's `ogr2ogr` log (`<layer_id>_export_to_fgb.log`) and its `tippecanoe` log (`<layer_id>_export_to_mbtiles.log`), and `joined_pmtiles.log` |
-| `fgb/` | `export` | only its connection log, `<database>_pgconfig.log`. The folder's name is historical: no layer log goes here |
-| `mbtiles/` | nothing | created for every run and left empty |
+| `export/` | `export` | each layer's `ogr2ogr` log (`<layer_id>_export_to_fgb.log`) and its `tippecanoe` log (`<layer_id>_export_to_mbtiles.log`), and `<database>_pgconfig.log` |
+| `bundler/` | `bundler` | the join tool's log, `joined_bundler.log`, and with `-z`, `trim_bundler.log` |
+| `logs/<run_id>/` itself | `pmtiles` | `joined_pmtiles.log` |
 
-`bundler` writes its join tool's log into `bundled/` rather than into `logs/`, and `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](troubleshooting.md#start-here) has the same list by command.
+Every command that writes to `logs/<run_id>/` creates all of these folders in it, so most of them are empty in any one run. `vundler` writes its log into the output tree, at `bundled/vundled/p12/logs/`. Leave that folder out of anything you ship. [Troubleshooting](troubleshooting.md#start-here) has the same list by command.
 
 ## `summary.json`
 

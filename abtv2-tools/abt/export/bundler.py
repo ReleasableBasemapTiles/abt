@@ -126,7 +126,7 @@ def export_bundled(bundle: Bundler) -> None:
     trimmed_files: List[Path] = []
     try:
         if bundle.max_zoom is not None:
-            logger = get_logger("trim", bundle.bundled_dir, "bundler")
+            logger = get_logger("trim", bundle.log_dir, "bundler")
             tmp_dir = bundle.bundled_mbtiles_tmp
             for i, src in enumerate(tile_files):
                 dst = tmp_dir / f"{i:03d}_{src.name}"
@@ -139,7 +139,7 @@ def export_bundled(bundle: Bundler) -> None:
             cmd=bundle.build_join_cmd(tile_files, output=partial),
             layer="joined",
             process_stage="bundler",
-            log_dir=bundle.bundled_dir,
+            log_dir=bundle.log_dir,
             tool_name=bundle.join_tool.binary,
         )
     finally:

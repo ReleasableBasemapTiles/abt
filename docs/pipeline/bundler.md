@@ -88,7 +88,7 @@ and `tile-join` stays the default.
 
 The rest of the stage is the same: the inputs, `-q` and `-z`, the staging under
 `bundled/.partial/`, the metadata written after the join, and the log at
-`bundled/joined_bundler.log`. These things change:
+`logs/<run_id>/bundler/joined_bundler.log`. These things change:
 
 - **`abt-tilejoin` must be on `PATH`.** `setup_ubuntu.sh` builds it unless
   `INSTALL_TILEJOIN=false`.

@@ -53,7 +53,7 @@ def init_exporter(
     reporter = RunReporter(run_id=processing_directory.run_id, command="abt export")
     pg_config = get_pg_config(
         cli_input=pg_config_type,
-        log_dir=processing_directory.fgb_log_dir
+        log_dir=processing_directory.export_log_dir
     )
 
     # Initialize TileLayer objects from schema definitions
@@ -65,7 +65,7 @@ def init_exporter(
                 flatgeobuf_dir=processing_directory.flatgeobuf_dir,
                 mbtiles_dir=processing_directory.mbtiles_dir,
                 tmp_dir=processing_directory.tmp_dir,
-                log_dir=processing_directory.log_dir,
+                log_dir=processing_directory.export_log_dir,
                 max_detail_const=max_zoom,
                 projection_override=projection_override
             ),
@@ -78,7 +78,7 @@ def init_exporter(
     tile_layers = order_largest_first(tile_layers, pg_config)
     print(f"--- Exporting {len(tile_layers)} layer(s) to FlatGeobuf, then MBTiles, largest first ---")
     ParallelExecutor(
-        log_dir=processing_directory.log_dir,
+        log_dir=processing_directory.export_log_dir,
         max_workers=num_workers,
         instance='export'
     ).run(objects=tile_layers, action=partial(export_layer, reporter=reporter))
