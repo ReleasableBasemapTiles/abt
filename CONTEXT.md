@@ -7,7 +7,7 @@ files it lists under `.claude/rules/`. CLAUDE.md also says
 [which section here to read for which task](CLAUDE.md#background-contextmd). Step-by-step guides
 are in `docs/`.
 
-It was last reviewed in full against the code on 2026-12-17, and last updated on 2026-12-19.
+It was last reviewed in full against the code on 2026-12-17, and last updated on 2026-12-22.
 Where the prose docs and the code disagree, the code wins; `docs/project/known-issues.md` lists
 the drift that's known.
 
@@ -127,8 +127,8 @@ except `vundler`'s. `docs/operate/working-directory.md` lists every file:
   bundled/             joined.mbtiles and joined.pmtiles (each written in bundled/.partial/
                        first), vundled/p12/, and _tmp/ (bundler -z only)
   tmp/                 ogr_tmp/, tippecanoe_tmp/, per-layer temp dirs
-  logs/<run_id>/       one per invocation (YYYY-MM-DD_HHMMSS): download/ import/ carto/ fgb/
-                       mbtiles/, a *.log per task, and summary.json
+  logs/<run_id>/       one per invocation (YYYY-MM-DD_HHMMSS): download/ import/ carto/ export/
+                       bundler/, a *.log per task, and summary.json
 ```
 
 `.fgb` filenames don't include the projection, so each projection needs its own working dir.

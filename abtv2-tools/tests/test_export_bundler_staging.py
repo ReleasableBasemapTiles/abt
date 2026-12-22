@@ -38,6 +38,7 @@ def _bundle_over_a_previous_one(tmp_path: Path) -> Bundler:
     _make_input(src)
     bundle = Bundler(
         bundled_dir=tmp_path / "bundled",
+        log_dir=tmp_path,
         tile_layers=[],
         additional_mbtiles=[src],
         metadata={"name": "Test"},

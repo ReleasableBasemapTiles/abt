@@ -132,7 +132,7 @@ def test_trim_mbtiles_overwrites_a_stale_dst(tmp_path):
 # --- export_bundled: max_zoom pre-trim integration -----------------------
 
 def make_bundler(tmp_path: Path, **overrides) -> Bundler:
-    defaults = dict(bundled_dir=tmp_path / "bundled", tile_layers=[])
+    defaults = dict(bundled_dir=tmp_path / "bundled", log_dir=tmp_path, tile_layers=[])
     defaults.update(overrides)
     bundler = Bundler(**defaults)
     bundler.bundled_dir.mkdir(parents=True, exist_ok=True)

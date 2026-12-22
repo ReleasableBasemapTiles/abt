@@ -41,7 +41,7 @@ def _note_lines(out: str) -> list:
 
 
 def make_bundler(tmp_path: Path, **overrides) -> Bundler:
-    defaults = dict(bundled_dir=tmp_path, tile_layers=[])
+    defaults = dict(bundled_dir=tmp_path, log_dir=tmp_path, tile_layers=[])
     defaults.update(overrides)
     return Bundler(**defaults)
 

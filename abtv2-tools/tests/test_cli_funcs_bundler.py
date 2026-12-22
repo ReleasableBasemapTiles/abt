@@ -88,6 +88,15 @@ def test_init_bundler_rejects_a_malformed_version_before_creating_anything(run, 
     assert not (tmp_path / "work").exists()
 
 
+def test_init_bundler_logs_under_the_runs_own_log_directory(run, tmp_path):
+    # In bundled/ every run wrote joined_bundler.log, so a second bundle at
+    # another zoom replaced the first one's log.
+    bundle = run()
+    (summary,) = (tmp_path / "work" / "logs").glob("*/summary.json")
+    assert bundle.log_dir == summary.parent / "bundler"
+    assert bundle.log_dir.is_dir()
+
+
 def _join_task(working_dir):
     summary = json.loads(next((working_dir / "logs").glob("*/summary.json")).read_text())
     (stage,) = summary["stages"]

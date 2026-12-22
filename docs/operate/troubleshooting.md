@@ -11,10 +11,10 @@ Start with the run's `summary.json`, which names each failed task and its error,
 | Command | Logs are in | Files |
 |---|---|---|
 | `download` | `logs/<run_id>/download/` | `<file>_download.log` for each source. `planet_download.log` lists every mirror a planet download asked. |
-| `import` | `logs/<run_id>/import/` | `<layer>_<layer>_import.log` for each aux layer, and one named after the PBF for imposm. |
+| `import` | `logs/<run_id>/import/` | `<layer>_import.log` for each aux layer, and one named after the PBF for imposm. |
 | `carto` | `logs/<run_id>/carto/` | `<database>_pgconfig.log` records each script as it starts and ends, with the error of one that fails. The group scheduler's log is beside it when groups run concurrently. |
-| `export` | `logs/<run_id>/` | `<layer_id>_export_to_fgb.log` (`ogr2ogr`) and `<layer_id>_export_to_mbtiles.log` (`tippecanoe`). The `fgb/` and `mbtiles/` folders beside them hold no layer logs. |
-| `bundler` | `<working_dir>/bundled/` | `joined_bundler.log` (`tile-join`, or `abt-tilejoin` under `--join-tool tilejoin-rs`). |
+| `export` | `logs/<run_id>/export/` | `<layer_id>_export_to_fgb.log` (`ogr2ogr`) and `<layer_id>_export_to_mbtiles.log` (`tippecanoe`). |
+| `bundler` | `logs/<run_id>/bundler/` | `joined_bundler.log` (`tile-join`, or `abt-tilejoin` under `--join-tool tilejoin-rs`). |
 | `vundler` | `<output dir>/logs/`, which is `bundled/vundled/p12/logs/` by default | `vundler_vundler.log`. There is no `summary.json`. |
 | `pmtiles` | `logs/<run_id>/` | `<archive name>_pmtiles.log`. |
 | `publish` | none | The console and `summary.json`. |
@@ -191,7 +191,7 @@ A database needs all four of `postgis`, `hstore`, `dblink` and `pg_trgm`; see [C
 
 **Cause.** Exit 111 is tippecanoe's "couldn't open a file". It starts one reader per CPU core and opens about ten files for each before it reads any input, so on a many-core host it needs more open files than the limit allows, and every layer fails the same way within seconds. `abt-tools.py` already raises its soft limit to the hard limit when it starts, and prints the result as `--- Open file limit: <now> (was <before>) ---`, so what's too low is the hard limit: check it with `ulimit -Hn`.
 
-**Log.** `logs/<run_id>/<layer_id>_export_to_mbtiles.log`.
+**Log.** `logs/<run_id>/export/<layer_id>_export_to_mbtiles.log`.
 
 **Fix.**
 
@@ -222,7 +222,7 @@ The first is from `bundler --join-tool tilejoin-rs`, the second from `init.sh`, 
 
 **Fix.** Run the bundler without `--join-tool`, or leave one of the two files out.
 
-**Log.** `bundled/joined_bundler.log`.
+**Log.** `logs/<run_id>/bundler/joined_bundler.log`.
 
 ### `this join keeps N inputs open on each of M threads` { #tilejoin-open-files }
 
@@ -236,7 +236,7 @@ The first is from `bundler --join-tool tilejoin-rs`, the second from `init.sh`, 
 
 **Fix.** Rebuild it from inside the crate's directory and install it again: see [Building](../reference/tilejoin-rs.md#building).
 
-**Log.** `bundled/joined_bundler.log`.
+**Log.** `logs/<run_id>/bundler/joined_bundler.log`.
 
 ### `No joined.mbtiles or joined.btis found in <working_dir>/bundled` from `vundler` { #no-joined-bundle }
 

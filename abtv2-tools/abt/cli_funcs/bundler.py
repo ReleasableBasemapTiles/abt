@@ -97,7 +97,7 @@ def init_bundler(
     joined_metadata = {**_load_metadata(schema_dir), "version": version}
     print(f"--- Data version: {version} ---")
 
-    pg_config = get_pg_config(cli_input=pg_config_type, log_dir=processing_directory.carto_log_dir)
+    pg_config = get_pg_config(cli_input=pg_config_type, log_dir=processing_directory.bundler_log_dir)
 
     tile_layers = get_tile_layers_for_bundler(
         data_schema=data_schema,
@@ -107,6 +107,7 @@ def init_bundler(
 
     bundle = Bundler(
         bundled_dir=processing_directory.bundled_dir,
+        log_dir=processing_directory.bundler_log_dir,
         tile_layers=tile_layers,
         additional_mbtiles=additional_mbtiles or [],
         metadata=joined_metadata,
@@ -115,7 +116,7 @@ def init_bundler(
         join_tool=join_tool,
     )
     print(f"--- Bundling tile layers with {join_tool.binary} ---")
-    print(f"--- Log directory: {bundle.bundled_dir} ---")
+    print(f"--- Log directory: {bundle.log_dir} ---")
     # Timed like every other stage's tasks. The join is this command's only
     # task and runs for hours on a planet bundle; without a duration its
     # summary can't show where the bundler stands among the stages. The task

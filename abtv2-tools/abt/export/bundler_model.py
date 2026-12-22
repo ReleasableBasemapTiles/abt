@@ -58,6 +58,8 @@ class Bundler(BaseModel):
 
     Attributes:
         bundled_dir: The directory where the final bundled MBTiles file will be saved.
+        log_dir: This run's directory for the join tool's log. Not bundled_dir, where
+            every run wrote the same file name and so replaced the last run's log.
         package_name: The filename for the final output (e.g., "joined.mbtiles").
         tile_layers: A list of TileLayer objects to be included in the bundle.
         additional_mbtiles: Paths to externally-produced mbtiles files to fold into the
@@ -77,6 +79,7 @@ class Bundler(BaseModel):
         join_tool: The program that does the join. See JoinTool.
     """
     bundled_dir: Path
+    log_dir: Path
     package_name: str = "joined.mbtiles"
     tile_layers: List[TileLayer]
     additional_mbtiles: List[Path] = []

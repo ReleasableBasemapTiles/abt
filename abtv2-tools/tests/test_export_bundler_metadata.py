@@ -32,6 +32,7 @@ def _bundle_with_fake_tile_join(tmp_path: Path, monkeypatch, crs=None) -> Bundle
     _make_input(src, crs)
     bundle = Bundler(
         bundled_dir=tmp_path / "bundled",
+        log_dir=tmp_path,
         tile_layers=[],
         additional_mbtiles=[src],
         metadata={"name": "Test", "version": "2026-10-08.0"},
@@ -95,6 +96,7 @@ def _bundle_with_fake_tilejoin_rs(tmp_path: Path, monkeypatch, crs=None, metadat
     _make_input(src, crs)
     bundle = Bundler(
         bundled_dir=tmp_path / "bundled",
+        log_dir=tmp_path,
         tile_layers=[],
         additional_mbtiles=[src],
         metadata=metadata or {"name": "Test", "version": "2026-10-08.0"},

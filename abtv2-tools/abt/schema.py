@@ -52,8 +52,8 @@ class ProcessingDirectorySchema(BaseModel):
     download_log_dir: Path
     import_log_dir: Path
     carto_log_dir: Path
-    fgb_log_dir: Path
-    mbtiles_log_dir: Path
+    export_log_dir: Path
+    bundler_log_dir: Path
 
     @classmethod
     def init_working_directories(cls, working_dir: Path) -> "ProcessingDirectorySchema":
@@ -94,8 +94,8 @@ class ProcessingDirectorySchema(BaseModel):
         dirs["download_log_dir"] = dirs["log_dir"] / "download"
         dirs["import_log_dir"] = dirs["log_dir"] / "import"
         dirs["carto_log_dir"] = dirs["log_dir"] / "carto"
-        dirs["fgb_log_dir"] = dirs["log_dir"] / "fgb"
-        dirs["mbtiles_log_dir"] = dirs["log_dir"] / "mbtiles"
+        dirs["export_log_dir"] = dirs["log_dir"] / "export"
+        dirs["bundler_log_dir"] = dirs["log_dir"] / "bundler"
 
         # Create all directories on the filesystem
         for path in dirs.values():
